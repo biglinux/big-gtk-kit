@@ -1033,6 +1033,15 @@ fn build_command(spec: &BigSubprocessSpec) -> std::process::Command {
     cmd.stdout(stdio_for(spec.stdout));
     cmd.stderr(stdio_for(spec.stderr));
     #[cfg(unix)]
+    set_child_setup(&mut cmd, spec);
+    give_back_limits(&mut cmd);
+    cmd
+}
+
+/// What the child does between fork and exec, for the settings of `spec`
+/// that need it.
+#[cfg(unix)]
+fn set_child_setup(cmd: &mut std::process::Command, spec: &BigSubprocessSpec) {
     if spec.unix_process_group
         || spec.die_with_parent
         || spec.default_interrupt
@@ -1124,8 +1133,6 @@ fn build_command(spec: &BigSubprocessSpec) -> std::process::Command {
             });
         }
     }
-    give_back_limits(&mut cmd);
-    cmd
 }
 
 /// Lower this process's soft address-space limit without ever raising an
