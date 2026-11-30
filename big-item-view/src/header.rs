@@ -376,11 +376,7 @@ impl ColumnHeader {
             Key::Left | Key::KP_Left => rtl,
             _ => return false,
         };
-        let modifiers = state
-            & (ModifierType::ALT_MASK
-                | ModifierType::SHIFT_MASK
-                | ModifierType::CONTROL_MASK
-                | ModifierType::SUPER_MASK);
+        let modifiers = state & gtk::accelerator_get_default_mod_mask();
         let columns = view.geometry().columns;
         let Some(index) = columns.iter().position(|column| column.id == id) else {
             return false;
