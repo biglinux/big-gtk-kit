@@ -5,6 +5,8 @@
 //! orientation tag. Every read is bounded by the slice; a file this cannot
 //! rewrite in place answers `None`.
 
+use crate::exif::Reader;
+
 /// How a JPEG's stored pixels are shown, after an EXIF orientation: quarter
 /// turns clockwise after an optional mirror left to right, as `(turns, mirrored)`.
 const ORIENTATIONS: [(u8, bool); 8] = [
@@ -59,22 +61,11 @@ pub fn turned_jpeg(bytes: &[u8], quarter_turns: u8, mirrored: bool) -> Option<Ve
         let segment = bytes.get(at + 4..at + 2 + length)?;
         if marker == 0xE1 && segment.starts_with(b"Exif\0\0") {
             let tiff = at + 4 + 6;
-            let value = orientation_offset(bytes.get(tiff..at + 2 + length)?)? + tiff;
-            let big_endian = bytes[tiff] == b'M';
-            let read = [bytes[value], bytes[value + 1]];
-            let current = if big_endian {
-                u16::from_be_bytes(read)
-            } else {
-                u16::from_le_bytes(read)
-            };
-            let next = composed(current, quarter_turns, mirrored);
+            let reader = crate::exif::tiff_reader(bytes.get(tiff..at + 2 + length)?)?;
+            let value = orientation_offset(&reader)?;
+            let next = composed(reader.u16_at(value)?, quarter_turns, mirrored);
             let mut turned = bytes.to_vec();
-            let written = if big_endian {
-                next.to_be_bytes()
-            } else {
-                next.to_le_bytes()
-            };
-            turned[value..value + 2].copy_from_slice(&written);
+            turned[tiff + value..tiff + value + 2].copy_from_slice(&reader.short(next));
             return Some(turned);
         }
         if marker == 0xE0 {
@@ -89,48 +80,18 @@ pub fn turned_jpeg(bytes: &[u8], quarter_turns: u8, mirrored: bool) -> Option<Ve
     Some(turned)
 }
 
-/// Where in `tiff` the orientation tag's value is.
-fn orientation_offset(tiff: &[u8]) -> Option<usize> {
-    let big_endian = match tiff.get(..2)? {
-        b"MM" => true,
-        b"II" => false,
-        _ => return None,
-    };
-    let u16_at = |offset: usize| {
-        let pair = [*tiff.get(offset)?, *tiff.get(offset + 1)?];
-        Some(if big_endian {
-            u16::from_be_bytes(pair)
-        } else {
-            u16::from_le_bytes(pair)
-        })
-    };
-    let u32_at = |offset: usize| {
-        let quad = [
-            *tiff.get(offset)?,
-            *tiff.get(offset + 1)?,
-            *tiff.get(offset + 2)?,
-            *tiff.get(offset + 3)?,
-        ];
-        Some(if big_endian {
-            u32::from_be_bytes(quad)
-        } else {
-            u32::from_le_bytes(quad)
-        })
-    };
-    // The magic 42 is what tells a TIFF header from two coincidental letters.
-    if u16_at(2)? != 42 {
-        return None;
-    }
-    let directory = usize::try_from(u32_at(4)?).ok()?;
-    let count = usize::from(u16_at(directory)?).min(MAX_ENTRIES);
+/// Where in the TIFF block `reader` reads the orientation tag's value is.
+fn orientation_offset(reader: &Reader<'_>) -> Option<usize> {
+    let directory = usize::try_from(reader.u32_at(4)?).ok()?;
+    let count = usize::from(reader.u16_at(directory)?).min(MAX_ENTRIES);
     // One SHORT is held in the entry itself; more are elsewhere, at an offset.
     (0..count).find_map(|index| {
         let entry = directory + 2 + index * 12;
-        (u16_at(entry)? == ORIENTATION_TAG
-            && u16_at(entry + 2)? == SHORT
-            && u32_at(entry + 4)? == 1)
+        (reader.u16_at(entry)? == ORIENTATION_TAG
+            && reader.u16_at(entry + 2)? == SHORT
+            && reader.u32_at(entry + 4)? == 1)
             .then_some(entry + 8)
-            .filter(|value| value + 2 <= tiff.len())
+            .filter(|value| reader.u16_at(*value).is_some())
     })
 }
 
@@ -190,7 +151,8 @@ mod tests {
             .expect("an EXIF block")
             + 6;
         let tiff = &bytes[start..];
-        let value = orientation_offset(tiff).expect("an orientation");
+        let reader = crate::exif::tiff_reader(tiff).expect("a TIFF block");
+        let value = orientation_offset(&reader).expect("an orientation");
         if &tiff[..2] == b"MM" {
             u16::from_be_bytes([tiff[value], tiff[value + 1]])
         } else {
