@@ -208,11 +208,32 @@ fn first_field(dialog: &adw::Dialog) -> Option<gtk::Widget> {
     })
 }
 
+/// Give the keyboard, at each map of `dialog`, to its field, else its default
+/// answer: libadwaita focuses only the first map, and prefers a destructive answer.
+pub(crate) fn focus_on_map(dialog: &impl IsA<adw::Dialog>) {
+    let mapped_before = Cell::new(false);
+    dialog.as_ref().connect_map(move |dialog| {
+        let asked_again = mapped_before.replace(true);
+        let field = dialog
+            .focus()
+            .filter(|focus| !focus.is::<gtk::Button>())
+            .or_else(|| first_field(dialog));
+        match field.or_else(|| dialog.default_widget()) {
+            Some(target) => {
+                target.grab_focus();
+            }
+            None if asked_again => {
+                dialog.grab_focus();
+            }
+            None => {}
+        }
+    });
+}
+
 /// Hand `dialog` to `give_back` once it has closed and left its window: at the
 /// end of its closing, or with its window. Not at `closed`, which comes as the
 /// closing starts and before the `response` that closed an alert; in an idle,
 /// because one closing without animation leaves before that `response` too.
-/// Each map places the focus, which libadwaita does only on the first.
 ///
 /// Only for a dialog made for [`presents_in_window`]. One that was shown in a
 /// window of its own all the same (its parent's window changed) is never given
@@ -232,31 +253,6 @@ pub(crate) fn give_back_once_left<D: IsA<adw::Dialog> + IsA<gtk::Widget>>(
             let windowed =
                 WidgetExt::parent(dialog).is_some_and(|parent| parent.is::<gtk::Window>());
             closing.reusable.set(!windowed);
-        });
-    // libadwaita takes the focus into a dialog only the first time it maps and
-    // when it is presented while shown, so one asked again opens with none, and
-    // on that first map it prefers a destructive answer to the default one. So
-    // each map gives the focus to the field set as the dialog's focus, else to
-    // the first shown field that takes typing, else to the default answer; a
-    // dialog asked again with none of them takes it itself.
-    let mapped_before = Cell::new(false);
-    dialog
-        .upcast_ref::<adw::Dialog>()
-        .connect_map(move |dialog| {
-            let asked_again = mapped_before.replace(true);
-            let field = dialog
-                .focus()
-                .filter(|focus| !focus.is::<gtk::Button>())
-                .or_else(|| first_field(dialog));
-            match field.or_else(|| dialog.default_widget()) {
-                Some(target) => {
-                    target.grab_focus();
-                }
-                None if asked_again => {
-                    dialog.grab_focus();
-                }
-                None => {}
-            }
         });
     let give_back = Rc::new(give_back);
     let leaving = Rc::clone(opening);
@@ -356,6 +352,7 @@ impl Dialog {
         let dialog = adw::Dialog::new();
         let opening = Rc::<Opening>::default();
         if pooled {
+            focus_on_map(&dialog);
             let kept = Rc::clone(&opening);
             give_back_once_left(&dialog, &opening, move |dialog, number| {
                 Dialog {

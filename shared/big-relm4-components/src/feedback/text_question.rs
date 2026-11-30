@@ -63,7 +63,6 @@ pub fn ask_text(
             }
         }
     });
-    super::confirm::focus_default_on_map(&alert);
     alert.choose(move |response| {
         answered((response == ACCEPT).then(|| entry.text().trim().to_owned()));
     });
