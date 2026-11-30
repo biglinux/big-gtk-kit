@@ -186,14 +186,20 @@ impl Probes {
         let colors: Vec<Probe> = ROLES.iter().map(|role| Probe::new(role.class())).collect();
         let title = Probe::new(TITLE_FONT);
         let caption = Probe::new(CAPTION_FONT);
-        for probe in colors.iter().chain([&title, &caption]) {
-            probe.set_parent(view);
-        }
-        Self {
+        let probes = Self {
             colors,
             title,
             caption,
+        };
+        for probe in probes.all() {
+            probe.set_parent(view);
         }
+        probes
+    }
+
+    /// Every probe: the colors, then the title and caption fonts.
+    fn all(&self) -> impl Iterator<Item = &Probe> {
+        self.colors.iter().chain([&self.title, &self.caption])
     }
 
     pub(crate) fn read(&self) -> Palette {
@@ -216,20 +222,20 @@ impl Probes {
     /// flag forever and its restyle (a theme, accent or contrast change) never
     /// reaches the view: the colors change and nothing is redrawn.
     pub(crate) fn snapshot(&self, parent: &impl IsA<gtk::Widget>, snapshot: &gtk::Snapshot) {
-        for probe in self.colors.iter().chain([&self.title, &self.caption]) {
+        for probe in self.all() {
             parent.snapshot_child(probe, snapshot);
         }
     }
 
     /// Give every probe a size, so it stays mapped: zero, where nothing sees it.
     pub(crate) fn allocate(&self) {
-        for probe in self.colors.iter().chain([&self.title, &self.caption]) {
+        for probe in self.all() {
             probe.allocate(0, 0, -1, None);
         }
     }
 
     pub(crate) fn unparent(&self) {
-        for probe in self.colors.iter().chain([&self.title, &self.caption]) {
+        for probe in self.all() {
             probe.unparent();
         }
     }

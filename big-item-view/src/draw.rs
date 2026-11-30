@@ -516,10 +516,7 @@ fn draw_cells(snapshot: &gtk::Snapshot, item: &Item<'_>) {
     if geometry.columns.is_empty() {
         return;
     }
-    let mut color = item.palette.get(Role::Text);
-    if item.content.dimmed {
-        color.set_alpha(color.alpha() * 0.7);
-    }
+    let color = dimmed_if(item, item.palette.get(Role::Text));
     let pad = geometry.padding as f32;
     let spans = column_spans(geometry, item.size.0, item.rtl);
     for ((column, (x, width)), layout) in geometry.columns.iter().zip(spans).zip(item.cells) {
@@ -709,16 +706,18 @@ fn append_texture(
     }
 }
 
+/// `color`, faded for an item shown dimmed.
+fn dimmed_if(item: &Item<'_>, mut color: gdk::RGBA) -> gdk::RGBA {
+    if item.content.dimmed {
+        color.set_alpha(color.alpha() * 0.7);
+    }
+    color
+}
+
 fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
     let geometry = item.geometry;
     let palette = item.palette;
     let words = text_box(geometry, item.primary.1, item.rtl);
-    let dim = |mut color: gdk::RGBA| {
-        if item.content.dimmed {
-            color.set_alpha(color.alpha() * 0.7);
-        }
-        color
-    };
     let (_, title) = item.title.pixel_extents();
     let title_h = title.height() as f32;
     let title_color = if item.content.emphasized {
@@ -736,7 +735,7 @@ fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
     };
     snapshot.save();
     snapshot.translate(&graphene::Point::new(words.x(), top));
-    snapshot.append_layout(item.title, &dim(title_color));
+    snapshot.append_layout(item.title, &dimmed_if(item, title_color));
     snapshot.restore();
     if let Some(subtitle) = item.subtitle {
         // Right under the name, whatever lines it took: a grid row is as tall
@@ -744,7 +743,7 @@ fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
         // lines a short name does not have would fall outside it.
         snapshot.save();
         snapshot.translate(&graphene::Point::new(words.x(), top + title_h));
-        snapshot.append_layout(subtitle, &dim(palette.get(Role::TextDim)));
+        snapshot.append_layout(subtitle, &dimmed_if(item, palette.get(Role::TextDim)));
         snapshot.restore();
     }
 }
