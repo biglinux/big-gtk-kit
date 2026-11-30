@@ -818,19 +818,13 @@ fn draw_badge(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect, 
         }
         Glyph::Icon(name) => {
             let side = (d * 0.7).round();
-            let paintable = crate::icons::symbolic(item.display, name, side as i32, item.scale);
-            snapshot.save();
-            snapshot.translate(&graphene::Point::new(
+            let spot = graphene::Rect::new(
                 disc.x() + (d - side) / 2.0,
                 disc.y() + (d - side) / 2.0,
-            ));
-            paintable.snapshot_symbolic(
-                snapshot.upcast_ref::<gdk::Snapshot>(),
-                f64::from(side),
-                f64::from(side),
-                &[gdk::RGBA::WHITE],
+                side,
+                side,
             );
-            snapshot.restore();
+            symbolic_at(snapshot, item, name, &spot, gdk::RGBA::WHITE);
         }
     }
 }
@@ -871,29 +865,18 @@ fn draw_tick(snapshot: &gtk::Snapshot, item: &Item<'_>, on: bool) {
         ring(snapshot, &disc, d / 2.0, 1.0, palette.get(Role::TickBorder));
     }
     let side = 12.0;
-    let paintable = crate::icons::symbolic(
-        item.display,
-        "object-select-symbolic",
-        side as i32,
-        item.scale,
-    );
     let fg = if on {
         palette.get(Role::TickOnFg)
     } else {
         palette.get(Role::TickBorder)
     };
-    snapshot.save();
-    snapshot.translate(&graphene::Point::new(
+    let spot = graphene::Rect::new(
         disc.x() + (d - side) / 2.0,
         disc.y() + (d - side) / 2.0,
-    ));
-    paintable.snapshot_symbolic(
-        snapshot.upcast_ref::<gdk::Snapshot>(),
-        f64::from(side),
-        f64::from(side),
-        &[fg],
+        side,
+        side,
     );
-    snapshot.restore();
+    symbolic_at(snapshot, item, "object-select-symbolic", &spot, fg);
 }
 
 /// A layout for the item's name in `width` pixels.
