@@ -684,17 +684,8 @@ impl SandboxedAnimation {
                 }
             })?;
         validate_display_dimensions(frame.width(), frame.height())?;
-        let frame_width =
-            i32::try_from(frame.width()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let frame_height =
-            i32::try_from(frame.height()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let stride =
-            usize::try_from(frame.stride()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let mut image = pack_rows_to_rgba(frame.buf_slice(), frame_width, frame_height, stride)
-            .ok_or(BigImageError::InvalidBytePixels)?;
-        image.cicp = super::frame_cicp(&frame);
         Ok(super::BigAnimationFrame {
-            image,
+            image: pack_frame(&frame)?,
             delay: super::displayed_delay(frame.delay()),
         })
     }
@@ -787,16 +778,7 @@ impl SandboxedRegionDecoder {
             .await
             .map_err(|_| BigImageError::SandboxedDecodeFailed)?;
         validate_display_dimensions(frame.width(), frame.height())?;
-        let frame_width =
-            i32::try_from(frame.width()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let frame_height =
-            i32::try_from(frame.height()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let stride =
-            usize::try_from(frame.stride()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let mut image = pack_rows_to_rgba(frame.buf_slice(), frame_width, frame_height, stride)
-            .ok_or(BigImageError::InvalidBytePixels)?;
-        image.cicp = super::frame_cicp(&frame);
-        Ok(image)
+        pack_frame(&frame)
     }
 }
 
@@ -876,6 +858,15 @@ fn frame_to_rgba(
     if frame_width > target_width || frame_height > target_height {
         return frame_to_rgba_scaled(frame, target_width, target_height);
     }
+    pack_frame(frame)
+}
+
+/// Pack a delivered RGB or RGBA glycin frame as it is into a
+/// [`BigRgbaImage`], with its color space.
+fn pack_frame(frame: &glycin::Frame) -> Result<BigRgbaImage, BigImageError> {
+    let frame_width = i32::try_from(frame.width()).map_err(|_| BigImageError::InvalidBytePixels)?;
+    let frame_height =
+        i32::try_from(frame.height()).map_err(|_| BigImageError::InvalidBytePixels)?;
     let stride = usize::try_from(frame.stride()).map_err(|_| BigImageError::InvalidBytePixels)?;
     let opaque = frame.memory_format() == glycin::MemoryFormat::R8g8b8;
     let mut image = if opaque {
