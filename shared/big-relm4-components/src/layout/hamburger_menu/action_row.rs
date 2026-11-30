@@ -670,14 +670,7 @@ fn mark(color: &str, item: &BigMenuActionItem) -> gtk::Overlay {
         .content_height(16)
         .build();
     disc.set_draw_func(move |_, cr, width, height| {
-        let radius = f64::from(width.min(height)) / 2.0;
-        cr.arc(
-            f64::from(width) / 2.0,
-            f64::from(height) / 2.0,
-            radius,
-            0.0,
-            std::f64::consts::TAU,
-        );
+        crate::shape::disc(cr, width, height, 0.0);
         cr.set_source_color(&fill);
         let _ = cr.fill();
     });
