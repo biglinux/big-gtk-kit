@@ -367,15 +367,7 @@ fn raster_texture(
     key: String,
     deliver: impl FnOnce(Option<gdk::Texture>) + 'static,
 ) {
-    if let Some(texture) = memory_hit(&key) {
-        deliver(Some(texture));
-        return;
-    }
-    if failed_lately(&key) {
-        deliver(None);
-        return;
-    }
-    if !join_waiters(&key, Box::new(deliver)) {
+    if !wait_for_texture(&key, Box::new(deliver)) {
         return;
     }
     glib::spawn_future_local(async move {
@@ -408,9 +400,18 @@ fn raster_texture(
     });
 }
 
-/// Wait for `key` with the decode already asked for, or be the first: `true`
-/// when the caller has to start it.
-fn join_waiters(key: &str, waiter: Waiter) -> bool {
+/// Answer `waiter` at once from memory or from a failure kept for `key`, else
+/// wait with the decode already asked for, or be the first: `true` when the
+/// caller has to start it.
+fn wait_for_texture(key: &str, waiter: Waiter) -> bool {
+    if let Some(texture) = memory_hit(key) {
+        waiter(Some(texture));
+        return false;
+    }
+    if failed_lately(key) {
+        waiter(None);
+        return false;
+    }
     WAITERS.with(|waiters| {
         let mut waiters = waiters.borrow_mut();
         let entry = waiters.entry(key.to_owned()).or_default();
@@ -571,15 +572,7 @@ fn svg_answer(
     height_px: i32,
     deliver: impl FnOnce(Option<gdk::Texture>) + 'static,
 ) {
-    if let Some(texture) = memory_hit(&key) {
-        deliver(Some(texture));
-        return;
-    }
-    if failed_lately(&key) {
-        deliver(None);
-        return;
-    }
-    if !join_waiters(&key, Box::new(deliver)) {
+    if !wait_for_texture(&key, Box::new(deliver)) {
         return;
     }
     // The bitmap already on disk is read off the main thread, where a slow
