@@ -689,6 +689,12 @@ impl SandboxedAnimation {
     }
 }
 
+/// Whether a source of `mime` type is decoded by our reduce-decoding JPEG
+/// loader, which honors a clip and a bound on the stored pixels.
+fn reduce_loader_serves(mime: &str) -> bool {
+    mime == "image/jpeg" && crate::large_jpeg_source_enabled()
+}
+
 /// Stage `spec` for an animated decode; blocking, so it belongs on a worker.
 pub(super) fn stage_animation(spec: &BigImageSpec) -> Result<StagedRequest, BigImageError> {
     stage_request(spec)
@@ -722,7 +728,7 @@ impl SandboxedRegionDecoder {
         let mut loader = staged_loader(&spec);
         loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
         let image = loader.load().await.map_err(load_failure)?;
-        if !(image.mime_type().as_str() == "image/jpeg" && crate::large_jpeg_source_enabled()) {
+        if !reduce_loader_serves(image.mime_type().as_str()) {
             return Ok(None);
         }
         // A clip is in the source's stored pixels, but glycin turns the delivered
@@ -960,7 +966,7 @@ async fn load_frame_sandboxed(
     // delivers a small frame from a huge source, so the source-pixel cap that
     // guards against full-resolution decodes can be lifted for JPEG then. The
     // delivered frame is then held to `max_pixels` below.
-    let large_jpeg = mime.as_str() == "image/jpeg" && crate::large_jpeg_source_enabled();
+    let large_jpeg = reduce_loader_serves(mime.as_str());
     let source_cap = if large_jpeg {
         LARGE_JPEG_MAX_SOURCE_PIXELS
     } else {
