@@ -387,16 +387,7 @@ fn raster_texture(
         let texture = pixels.map(|(width, height, stride, pixels)| {
             texture_from_rgba(width, height, stride, pixels)
         });
-        match &texture {
-            Some(texture) => {
-                if fresh {
-                    disk_put(&key, texture);
-                }
-                memory_put(key.clone(), texture.clone());
-            }
-            None => record_failure(key.clone()),
-        }
-        answer_waiters(&key, texture.as_ref());
+        finish_texture(&key, texture.as_ref(), fresh);
     });
 }
 
@@ -418,6 +409,22 @@ fn wait_for_texture(key: &str, waiter: impl FnOnce(Option<gdk::Texture>) + 'stat
         entry.push(Box::new(waiter));
         entry.len() == 1
     })
+}
+
+/// Keep what `key`'s lookup gave, on disk too when it was `decoded` rather
+/// than read back from there, or remember the failure; then hand it to
+/// everybody waiting.
+fn finish_texture(key: &str, texture: Option<&gdk::Texture>, decoded: bool) {
+    match texture {
+        Some(texture) => {
+            if decoded {
+                disk_put(key, texture);
+            }
+            memory_put(key.to_owned(), texture.clone());
+        }
+        None => record_failure(key.to_owned()),
+    }
+    answer_waiters(key, texture);
 }
 
 /// Hand everybody waiting for `key` what its decode gave.
@@ -579,8 +586,7 @@ fn svg_answer(
             gio::spawn_blocking(move || read_disk_rgba(&cache_key)).await
         {
             let texture = texture_from_rgba(width, height, stride, pixels);
-            memory_put(key.clone(), texture.clone());
-            answer_waiters(&key, Some(&texture));
+            finish_texture(&key, Some(&texture), false);
             return;
         }
         if let SvgSource::Bytes(bytes) = &source {
@@ -640,14 +646,7 @@ fn start_pending_decodes() {
                 None => None,
             };
             IN_FLIGHT.with(|count| count.set(count.get().saturating_sub(1)));
-            match &texture {
-                Some(texture) => {
-                    memory_put(job.key.clone(), texture.clone());
-                    disk_put(&job.key, texture);
-                }
-                None => record_failure(job.key.clone()),
-            }
-            answer_waiters(&job.key, texture.as_ref());
+            finish_texture(&job.key, texture.as_ref(), true);
             start_pending_decodes();
         });
     }
