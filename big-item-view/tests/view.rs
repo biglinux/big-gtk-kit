@@ -494,6 +494,7 @@ fn headings_resize_and_move_by_keys() {
     let focused = gtk::prelude::GtkWindowExt::focus(&window).expect("a focused heading");
     assert_eq!(heading_title(&focused).as_deref(), Some("Size"));
     assert_eq!(headings()[2], focused, "the moved heading kept the focus");
+    assert_eq!(focused, size, "the moved heading is the same button");
     assert!(
         press(&focused, gdk::Key::Right, both),
         "the last place is an edge"
@@ -503,6 +504,27 @@ fn headings_resize_and_move_by_keys() {
         gdk::Key::Right,
         gdk::ModifierType::CONTROL_MASK
     ));
+
+    // Sorting by a column marks its heading in place; a column taken away
+    // takes its heading with it.
+    let mut geometry = view.geometry();
+    geometry.columns[2].sort = Some(gtk::SortType::Descending);
+    view.set_geometry(geometry);
+    assert_eq!(headings()[2], size, "a sorted heading is the same button");
+    let arrow = size.first_child().and_then(|content| content.last_child());
+    assert!(
+        arrow.is_some_and(|arrow| arrow.is::<gtk::Image>()),
+        "no sort arrow"
+    );
+    let mut geometry = view.geometry();
+    let kind = headings()[1].clone();
+    geometry.columns.remove(1);
+    view.set_geometry(geometry);
+    assert_eq!(headings(), [headings()[0].clone(), size]);
+    assert!(
+        kind.parent().is_none(),
+        "the heading of a removed column stayed"
+    );
 
     let asked = Rc::new(Cell::new(0));
     let seen = Rc::clone(&asked);

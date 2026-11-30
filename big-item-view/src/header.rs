@@ -21,7 +21,7 @@ use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
-use crate::ItemView;
+use crate::{Column, ItemView};
 
 /// How close to a column's edge a press starts resizing it.
 const EDGE: f64 = 5.0;
@@ -261,9 +261,12 @@ impl ColumnHeader {
         self.queue_allocate();
     }
 
-    /// A button per column, when the columns are not the ones already shown.
+    /// A heading per column, kept by column id: a moved column's heading keeps
+    /// its place in the Tab order and the focus, and only what the column
+    /// shows changes on it.
     fn rebuild(&self) {
-        let Some(view) = self.imp().view.upgrade() else {
+        let imp = self.imp();
+        let Some(view) = imp.view.upgrade() else {
             return;
         };
         let columns = view.geometry().columns;
@@ -271,95 +274,78 @@ impl ColumnHeader {
             .iter()
             .map(|column| (column.id, column.title.clone(), column.sort))
             .collect();
-        if *self.imp().built_for.borrow() == wanted {
+        if *imp.built_for.borrow() == wanted {
             self.queue_allocate();
             return;
         }
-        // A heading moved by the keyboard keeps the focus in its new place.
-        let focused = self
-            .imp()
-            .buttons
+        let mut old: Vec<(u32, gtk::Button)> = imp
+            .built_for
             .borrow()
             .iter()
-            .zip(self.imp().built_for.borrow().iter())
-            .find(|(button, _)| button.is_focus())
-            .map(|(_, (id, _, _))| *id);
-        for button in self.imp().buttons.take() {
-            button.unparent();
-        }
+            .map(|(id, _, _)| *id)
+            .zip(imp.buttons.take())
+            .collect();
         let mut buttons = Vec::with_capacity(columns.len());
+        let mut previous: Option<gtk::Widget> = None;
         for column in &columns {
-            let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            let title = gtk::Label::builder()
-                .label(&column.title)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .hexpand(true)
-                .xalign(column.xalign)
-                .build();
-            content.append(&title);
-            let sort = match column.sort {
-                None => gtk::AccessibleSort::None,
-                Some(gtk::SortType::Ascending) => gtk::AccessibleSort::Ascending,
-                Some(_) => gtk::AccessibleSort::Descending,
+            let button = match old.iter().position(|(id, _)| *id == column.id) {
+                Some(at) => old.remove(at).1,
+                None => self.heading(column.id),
             };
-            if let Some(order) = column.sort {
-                content.append(&gtk::Image::from_icon_name(match order {
-                    gtk::SortType::Ascending => "pan-up-symbolic",
-                    _ => "pan-down-symbolic",
-                }));
-            }
-            let button = gtk::Button::builder()
-                .child(&content)
-                .accessible_role(gtk::AccessibleRole::ColumnHeader)
-                .build();
-            button.update_property(&[
-                gtk::accessible::Property::Label(&column.title),
-                gtk::accessible::Property::Sort(sort),
-                gtk::accessible::Property::KeyShortcuts(KEY_SHORTCUTS),
-            ]);
-            let (weak, id) = (self.downgrade(), column.id);
-            button.connect_clicked(move |_| {
-                if let Some(header) = weak.upgrade() {
-                    header.emit_by_name::<()>("sort-requested", &[&id]);
-                }
-            });
-            let keys = gtk::EventControllerKey::new();
-            let (weak, id) = (self.downgrade(), column.id);
-            keys.connect_key_pressed(move |controller, key, _, state| {
-                if let Some(header) = weak.upgrade()
-                    && header.key_on_heading(id, key, state)
-                {
-                    return glib::Propagation::Stop;
-                }
-                // The column's menu from the keyboard, on the heading that has it.
-                let menu = big_gtk_kit::menu::is_context_menu_key(key, state);
-                if let (true, Some(header), Some(button)) =
-                    (menu, weak.upgrade(), controller.widget())
-                {
-                    let at = button
-                        .compute_point(
-                            &header,
-                            &gtk::graphene::Point::new(0.0, button.height() as f32),
-                        )
-                        .unwrap_or(gtk::graphene::Point::zero());
-                    header.emit_by_name::<()>(
-                        "context-menu",
-                        &[&id, &f64::from(at.x()), &f64::from(at.y())],
-                    );
-                    return glib::Propagation::Stop;
-                }
-                glib::Propagation::Proceed
-            });
-            button.add_controller(keys);
-            button.set_parent(self);
-            if focused == Some(column.id) {
-                button.grab_focus();
-            }
+            show_column(&button, column);
+            button.insert_after(self, previous.as_ref());
+            previous = Some(button.clone().upcast());
             buttons.push(button);
         }
-        self.imp().buttons.replace(buttons);
-        self.imp().built_for.replace(wanted);
+        for (_, gone) in old {
+            gone.unparent();
+        }
+        imp.buttons.replace(buttons);
+        imp.built_for.replace(wanted);
         self.queue_resize();
+    }
+
+    /// The heading of column `id`: a click sorts by it, and its keys resize,
+    /// move or ask for the columns' menu.
+    fn heading(&self, id: u32) -> gtk::Button {
+        let button = gtk::Button::builder()
+            .accessible_role(gtk::AccessibleRole::ColumnHeader)
+            .build();
+        button.update_property(&[gtk::accessible::Property::KeyShortcuts(KEY_SHORTCUTS)]);
+        let weak = self.downgrade();
+        button.connect_clicked(move |_| {
+            if let Some(header) = weak.upgrade() {
+                header.emit_by_name::<()>("sort-requested", &[&id]);
+            }
+        });
+        let keys = gtk::EventControllerKey::new();
+        let weak = self.downgrade();
+        keys.connect_key_pressed(move |controller, key, _, state| {
+            if let Some(header) = weak.upgrade()
+                && header.key_on_heading(id, key, state)
+            {
+                return glib::Propagation::Stop;
+            }
+            // The column's menu from the keyboard, on the heading that has it.
+            let menu = big_gtk_kit::menu::is_context_menu_key(key, state);
+            if let (true, Some(header), Some(button)) = (menu, weak.upgrade(), controller.widget())
+            {
+                let at = button
+                    .compute_point(
+                        &header,
+                        &gtk::graphene::Point::new(0.0, button.height() as f32),
+                    )
+                    .unwrap_or(gtk::graphene::Point::zero());
+                header.emit_by_name::<()>(
+                    "context-menu",
+                    &[&id, &f64::from(at.x()), &f64::from(at.y())],
+                );
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        button.add_controller(keys);
+        button
     }
 
     /// Alt with an arrow on the heading of column `id`: narrow or widen it,
@@ -585,4 +571,33 @@ impl ColumnHeader {
         });
         self.add_controller(drag);
     }
+}
+
+/// Show `column`'s title, and its sort order as an arrow, on its `heading`.
+fn show_column(heading: &gtk::Button, column: &Column) {
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    content.append(
+        &gtk::Label::builder()
+            .label(&column.title)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .hexpand(true)
+            .xalign(column.xalign)
+            .build(),
+    );
+    let sort = match column.sort {
+        None => gtk::AccessibleSort::None,
+        Some(gtk::SortType::Ascending) => gtk::AccessibleSort::Ascending,
+        Some(_) => gtk::AccessibleSort::Descending,
+    };
+    if let Some(order) = column.sort {
+        content.append(&gtk::Image::from_icon_name(match order {
+            gtk::SortType::Ascending => "pan-up-symbolic",
+            _ => "pan-down-symbolic",
+        }));
+    }
+    heading.set_child(Some(&content));
+    heading.update_property(&[
+        gtk::accessible::Property::Label(&column.title),
+        gtk::accessible::Property::Sort(sort),
+    ]);
 }
