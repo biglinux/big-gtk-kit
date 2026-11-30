@@ -11,6 +11,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use big_gtk_kit::menu::is_context_menu_key;
 use relm4::gtk;
 use relm4::gtk::gio;
 use relm4::gtk::glib;
@@ -263,8 +264,6 @@ impl BigContextMenu {
         &self.popover
     }
 }
-
-pub use big_gtk_kit::menu::is_context_menu_key;
 
 /// Open `menu` on `widget` for secondary click, long press, Menu and Shift+F10.
 ///

@@ -696,11 +696,12 @@ pub(crate) fn tree_key(view: &ItemView, opens: bool) -> bool {
 fn install_keys(view: &ItemView) {
     let keys = gtk::EventControllerKey::new();
     let weak = view.downgrade();
-    keys.connect_key_pressed(move |controller, key, _, state| {
+    keys.connect_key_pressed(move |_, key, _, state| {
         let Some(view) = weak.upgrade() else {
             return glib::Propagation::Proceed;
         };
-        let (ctrl, shift) = modifiers(controller);
+        let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+        let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
         let rtl = view.direction() == gtk::TextDirection::Rtl;
         let (back, forward) = if rtl {
             (Step::Next, Step::Previous)

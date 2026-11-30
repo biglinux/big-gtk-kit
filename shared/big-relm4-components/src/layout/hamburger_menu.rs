@@ -40,7 +40,6 @@ pub use cascade::SUBMENU_CSS_CLASS;
 pub use context_menu::{
     BigContextMenu, BigContextMenuContent, BigMenuFocusReturn, CONTEXT_MENU_CONTROLLER,
     attach_context_menu, connect_context_menu_request, context_menu_request_controllers,
-    is_context_menu_key,
 };
 pub use menu_model::{
     BIG_COLOR_ATTRIBUTE, BIG_DESTRUCTIVE_ATTRIBUTE, BIG_ICON_ATTRIBUTE, BIG_KEYWORDS_ATTRIBUTE,
