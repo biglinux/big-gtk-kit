@@ -416,10 +416,23 @@ impl Metrics {
         let last = self.n - 1;
         let from = from.min(last);
         let lanes = self.lanes.max(1);
-        let page_lines = match self.flow {
-            Flow::RowMajor { .. } => (self.viewport.1 / self.pitch_y).floor().max(1.0) as u32,
-            Flow::ColumnMajor => (self.viewport.0 / self.pitch_x).floor().max(1.0) as u32,
+        let room = match self.flow {
+            Flow::RowMajor { .. } => self.viewport.1,
+            Flow::ColumnMajor => self.viewport.0,
         };
+        // A page is the whole lines a screenful holds from the cursor's line
+        // on, or back to and including it.
+        let line = from / lanes;
+        let (start, size) = self.line(line);
+        let page_forward = self.line_at(start + room).saturating_sub(line).max(1);
+        let edge = start + size - room;
+        let first = self.line_at(edge);
+        let first = if self.line(first).0 < edge {
+            first + 1
+        } else {
+            first
+        };
+        let page_back = (line + 1).saturating_sub(first).max(1);
         let (along_line, across_line) = match self.flow {
             // Along the line = the horizontal neighbors in a grid.
             Flow::RowMajor { .. } => (1, lanes),
@@ -439,8 +452,8 @@ impl Metrics {
             Step::Next => (0, along_line),
             Step::Up => (across_line, 0),
             Step::Down => (0, across_line),
-            Step::PageBack => (page_lines * lanes, 0),
-            Step::PageForward => (0, page_lines * lanes),
+            Step::PageBack => (page_back * lanes, 0),
+            Step::PageForward => (0, page_forward * lanes),
             Step::First => return Some(0),
             Step::Last => return Some(last),
         };
