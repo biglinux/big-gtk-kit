@@ -175,87 +175,56 @@ impl Metrics {
     /// is left as it is.
     #[must_use]
     pub fn fit_rows(mut self, height: impl Fn(u32) -> f32) -> Self {
-        if !matches!(self.flow, Flow::RowMajor { .. }) {
-            return self;
+        if matches!(self.flow, Flow::RowMajor { .. }) {
+            self.row_starts = Some(self.line_starts(height, self.pitch_y));
         }
-        let lanes = self.lanes.max(1);
-        let mut starts = Vec::with_capacity(self.lines() as usize + 1);
-        let mut y = 0.0_f32;
-        starts.push(y);
-        for line in 0..self.lines() {
-            let first = line * lanes;
-            let last = (first + lanes).min(self.n);
-            y += (first..last)
-                .map(&height)
-                .fold(1.0_f32, f32::max)
-                .min(self.pitch_y);
-            starts.push(y);
-        }
-        self.row_starts = Some(starts.into());
         self
     }
 
     /// Where row `line` of a grid starts and how tall it is.
     fn row(&self, line: u32) -> (f32, f32) {
-        match &self.row_starts {
-            Some(starts) => {
-                let at = |index: u32| starts.get(index as usize).copied().unwrap_or(0.0);
-                (at(line), at(line + 1) - at(line))
-            }
-            None => (line as f32 * self.pitch_y, self.pitch_y),
-        }
+        span(self.row_starts.as_deref(), self.pitch_y, line)
     }
 
     /// The grid row that `y` falls in, which may be one past the last.
     fn row_at(&self, y: f32) -> u32 {
-        match &self.row_starts {
-            Some(starts) => starts
-                .partition_point(|start| *start <= y)
-                .saturating_sub(1) as u32,
-            None => (y / self.pitch_y).floor() as u32,
-        }
+        line_at(self.row_starts.as_deref(), self.pitch_y, y)
     }
 
     /// Give each column of a column flow the width of its widest item,
     /// `width(position)`, and never less than one pixel. A grid is left as it is.
     #[must_use]
     pub fn fit_columns(mut self, width: impl Fn(u32) -> f32) -> Self {
-        if self.flow != Flow::ColumnMajor {
-            return self;
+        if self.flow == Flow::ColumnMajor {
+            self.starts = Some(self.line_starts(width, f32::INFINITY));
         }
-        let lanes = self.lanes.max(1);
-        let mut starts = Vec::with_capacity(self.lines() as usize + 1);
-        let mut x = 0.0_f32;
-        starts.push(x);
-        for line in 0..self.lines() {
-            let first = line * lanes;
-            let last = (first + lanes).min(self.n);
-            x += (first..last).map(&width).fold(1.0_f32, f32::max);
-            starts.push(x);
-        }
-        self.starts = Some(starts.into());
         self
     }
 
     /// Where column `line` starts and how wide it is.
     fn column(&self, line: u32) -> (f32, f32) {
-        match &self.starts {
-            Some(starts) => {
-                let at = |index: u32| starts.get(index as usize).copied().unwrap_or(0.0);
-                (at(line), at(line + 1) - at(line))
-            }
-            None => (line as f32 * self.pitch_x, self.pitch_x),
-        }
+        span(self.starts.as_deref(), self.pitch_x, line)
     }
 
     /// The column that `x` falls in, which may be one past the last.
     fn column_at(&self, x: f32) -> u32 {
-        match &self.starts {
-            Some(starts) => starts
-                .partition_point(|start| *start <= x)
-                .saturating_sub(1) as u32,
-            None => (x / self.pitch_x).floor() as u32,
+        line_at(self.starts.as_deref(), self.pitch_x, x)
+    }
+
+    /// Where each line starts, then where the last one ends: each as large as
+    /// the largest `extent` of its items, at least one pixel and at most `most`.
+    fn line_starts(&self, extent: impl Fn(u32) -> f32, most: f32) -> Rc<[f32]> {
+        let lanes = self.lanes.max(1);
+        let mut starts = Vec::with_capacity(self.lines() as usize + 1);
+        let mut at = 0.0_f32;
+        starts.push(at);
+        for line in 0..self.lines() {
+            let first = line * lanes;
+            let last = (first + lanes).min(self.n);
+            at += (first..last).map(&extent).fold(1.0_f32, f32::max).min(most);
+            starts.push(at);
         }
+        starts.into()
     }
 
     /// How many items there are.
@@ -853,6 +822,28 @@ pub fn remap(old: u32, position: u32, removed: u32, added: u32) -> Option<u32> {
         Some(old - removed + added)
     } else {
         None
+    }
+}
+
+/// Where line `line` starts and how large it is: from `starts` when the lines
+/// were fitted, else `pitch` apart.
+fn span(starts: Option<&[f32]>, pitch: f32, line: u32) -> (f32, f32) {
+    match starts {
+        Some(starts) => {
+            let at = |index: u32| starts.get(index as usize).copied().unwrap_or(0.0);
+            (at(line), at(line + 1) - at(line))
+        }
+        None => (line as f32 * pitch, pitch),
+    }
+}
+
+/// The line that `offset` falls in, which may be one past the last.
+fn line_at(starts: Option<&[f32]>, pitch: f32, offset: f32) -> u32 {
+    match starts {
+        Some(starts) => starts
+            .partition_point(|start| *start <= offset)
+            .saturating_sub(1) as u32,
+        None => (offset / pitch).floor() as u32,
     }
 }
 
