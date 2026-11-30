@@ -22,6 +22,8 @@ use gtk::{gdk, glib};
 
 use crate::widget_tree::descendants;
 
+/// The class every choice tile carries, which the card's keys look for.
+const TILE_CSS_CLASS: &str = "side-card-tile";
 /// The card's width; [`card`] holds its content to it.
 pub const CARD_WIDTH: i32 = 340;
 /// The space between the row and its card, crossed by the bridge, and the
@@ -188,7 +190,7 @@ impl SideCards {
                             .and_then(|card| card.root())
                             .and_then(|root| root.focus())
                             .and_downcast::<gtk::CheckButton>()
-                            .filter(|tile| tile.has_css_class("side-card-tile"))
+                            .filter(|tile| tile.has_css_class(TILE_CSS_CLASS))
                         else {
                             return glib::Propagation::Proceed;
                         };
@@ -502,7 +504,7 @@ pub fn tile(name: &str, detail: &str) -> gtk::CheckButton {
     );
     let tile = gtk::CheckButton::builder()
         .child(&text)
-        .css_classes(["side-card-tile"])
+        .css_classes([TILE_CSS_CLASS])
         .build();
     // Named by its name alone: GTK would run both labels together.
     tile.update_property(&[gtk::accessible::Property::Label(name)]);
@@ -536,7 +538,7 @@ fn set_detail(tile: &gtk::CheckButton, detail: &str) {
 fn tiles(widget: &gtk::Widget) -> Vec<gtk::CheckButton> {
     descendants(widget)
         .filter_map(|widget| widget.downcast::<gtk::CheckButton>().ok())
-        .filter(|tile| tile.has_css_class("side-card-tile"))
+        .filter(|tile| tile.has_css_class(TILE_CSS_CLASS))
         .collect()
 }
 
