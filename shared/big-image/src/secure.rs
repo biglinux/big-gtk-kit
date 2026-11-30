@@ -438,12 +438,10 @@ fn stage_source(path: &Path, max_bytes: u64) -> Result<StagedSource, BigImageErr
 }
 
 fn link_private_decode_path(source_path: &Path, file: File) -> std::io::Result<StagedSource> {
-    use std::os::fd::AsRawFd as _;
-
     let private_directory = create_private_directory()?;
     let decode_path = private_directory.join(format!("image{}", safe_decode_suffix(source_path)));
     if let Err(error) =
-        std::os::unix::fs::symlink(format!("/proc/self/fd/{}", file.as_raw_fd()), &decode_path)
+        std::os::unix::fs::symlink(big_os_kit::file_io::descriptor_path(&file), &decode_path)
     {
         let _ = std::fs::remove_dir(&private_directory);
         return Err(error);

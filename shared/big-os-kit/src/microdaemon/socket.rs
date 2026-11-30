@@ -97,11 +97,7 @@ fn through_short_path<T>(
         .read(true)
         .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
         .open(parent)?;
-    use_path(
-        &Path::new("/proc/self/fd")
-            .join(directory.as_raw_fd().to_string())
-            .join(name),
-    )
+    use_path(&crate::file_io::descriptor_path(&directory).join(name))
 }
 
 /// Create or validate an owner-only directory used for microdaemon state.

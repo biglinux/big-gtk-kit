@@ -30,7 +30,7 @@ impl CurlRequestConfig {
                     error,
                 })?;
         Ok(Self {
-            path: PathBuf::from(format!("/proc/self/fd/{}", descriptor.as_raw_fd())),
+            path: crate::file_io::descriptor_path(&descriptor),
             descriptor,
         })
     }

@@ -251,10 +251,10 @@ fn open_owned_folder<Fd: std::os::fd::AsFd, P: rustix::path::Arg>(
         ));
     }
     // Through the descriptor, so the folder opened is the one whose mode changed.
-    let named = format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&place));
-    rustix::fs::chmod(named.as_str(), Mode::RWXU)?;
+    let named = descriptor_path(&place);
+    rustix::fs::chmod(&named, Mode::RWXU)?;
     Ok(rustix::fs::open(
-        named.as_str(),
+        &named,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )?)
@@ -487,7 +487,6 @@ pub fn read_bounded_from(file: File, max_bytes: u64) -> Result<Vec<u8>, BigBound
 /// The open error; `InvalidInput` for anything but a regular file, which is
 /// never opened; `Unsupported` where `/proc` is not mounted.
 pub fn open_regular(path: &Path) -> std::io::Result<File> {
-    use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let named = fs::OpenOptions::new()
         .read(true)
@@ -502,7 +501,7 @@ pub fn open_regular(path: &Path) -> std::io::Result<File> {
     fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOCTTY)
-        .open(format!("/proc/self/fd/{}", named.as_raw_fd()))
+        .open(descriptor_path(&named))
         .map_err(|error| {
             // The descriptor's link names the inode even once it is unlinked,
             // so a missing link is a missing /proc.
@@ -630,6 +629,14 @@ fn directory_entry_paths_with_limit(
 pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
     #[expect(clippy::disallowed_methods, reason = "the owner of a move")]
     fs::rename(from, to)
+}
+
+/// The `/proc/self/fd` path naming `descriptor`'s open file, which keeps
+/// reaching that file once it is renamed or unlinked.
+#[must_use]
+pub fn descriptor_path(descriptor: impl std::os::fd::AsFd) -> PathBuf {
+    use std::os::fd::AsRawFd as _;
+    PathBuf::from(format!("/proc/self/fd/{}", descriptor.as_fd().as_raw_fd()))
 }
 
 /// Atomically rename a filesystem entry without replacing an existing target.
