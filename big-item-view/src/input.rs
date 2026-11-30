@@ -387,10 +387,7 @@ fn install_band(view: &ItemView) {
         );
         let drawn_only = view.hits_drawn_only();
         let met: Vec<u32> = imp
-            .sections
-            .borrow()
-            .over(&imp.metrics.borrow().clone())
-            .positions_in(&rect)
+            .with_runs(|runs| runs.positions_in(&rect))
             .into_iter()
             .filter(|position| {
                 !drawn_only
@@ -549,12 +546,7 @@ fn install_motion(view: &ItemView) {
 /// Scroll just enough for the item at `position` to be wholly on screen.
 pub(crate) fn bring_into_view(view: &ItemView, position: u32) {
     let imp = view.imp();
-    let Some(rect) = imp
-        .sections
-        .borrow()
-        .over(&imp.metrics.borrow().clone())
-        .rect(position)
-    else {
+    let Some(rect) = imp.with_runs(|runs| runs.rect(position)) else {
         return;
     };
     let Some(adjustment) = imp.adjustment_along() else {
@@ -565,13 +557,7 @@ pub(crate) fn bring_into_view(view: &ItemView, position: u32) {
         crate::Flow::RowMajor { .. } => (rect.y, rect.height),
         crate::Flow::ColumnMajor => (rect.x, rect.width),
     };
-    let (start, end) = (f64::from(start), f64::from(start + extent));
-    let (value, page) = (adjustment.value(), adjustment.page_size());
-    if start < value {
-        adjustment.set_value(start);
-    } else if end > value + page {
-        adjustment.set_value(end - page);
-    }
+    scroll_into_view(&adjustment, f64::from(start), f64::from(start + extent));
 }
 
 /// The same for a view that does not scroll itself (a band on a page): the
@@ -599,8 +585,15 @@ fn bring_into_outer_view(view: &ItemView, rect: &Rect) {
     ) else {
         return;
     };
-    let adjustment = scroller.vadjustment();
-    let (start, end) = (f64::from(top.y()), f64::from(top.y() + rect.height));
+    scroll_into_view(
+        &scroller.vadjustment(),
+        f64::from(top.y()),
+        f64::from(top.y() + rect.height),
+    );
+}
+
+/// Scroll `adjustment` the least that shows `start..end` on its page.
+fn scroll_into_view(adjustment: &gtk::Adjustment, start: f64, end: f64) {
     let (value, page) = (adjustment.value(), adjustment.page_size());
     if start < value {
         adjustment.set_value(start);
@@ -616,12 +609,7 @@ fn move_cursor(view: &ItemView, step: Step, ctrl: bool, shift: bool) -> bool {
         return false;
     }
     let from = imp.cursor.get().unwrap_or(0);
-    let Some(target) = imp
-        .sections
-        .borrow()
-        .over(&imp.metrics.borrow().clone())
-        .step(from, step)
-    else {
+    let Some(target) = imp.with_runs(|runs| runs.step(from, step)) else {
         return false;
     };
     if shift {

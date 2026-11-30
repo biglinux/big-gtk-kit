@@ -208,11 +208,7 @@ impl ItemView {
     #[must_use]
     pub fn item_rect(&self, position: u32) -> Option<graphene::Rect> {
         let imp = self.imp();
-        let rect = imp
-            .sections
-            .borrow()
-            .over(&imp.metrics.borrow().clone())
-            .rect(position)?;
+        let rect = imp.with_runs(|runs| runs.rect(position))?;
         let scroll = imp.scroll();
         Some(graphene::Rect::new(
             rect.x - scroll.0,
@@ -227,11 +223,8 @@ impl ItemView {
     pub fn position_at(&self, x: f64, y: f64) -> Option<u32> {
         let imp = self.imp();
         let scroll = imp.scroll();
-        let position = imp
-            .sections
-            .borrow()
-            .over(&imp.metrics.borrow().clone())
-            .position_at(x as f32 + scroll.0, y as f32 + scroll.1)?;
+        let position =
+            imp.with_runs(|runs| runs.position_at(x as f32 + scroll.0, y as f32 + scroll.1))?;
         if !self.hits_drawn_only() {
             return Some(position);
         }
