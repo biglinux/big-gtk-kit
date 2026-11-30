@@ -1,0 +1,20 @@
+id: context-menu-key
+valid:
+  - |
+    fn p(key: gdk::Key, state: gdk::ModifierType) -> bool {
+        big_gtk_kit::menu::is_context_menu_key(key, state)
+    }
+  - |
+    fn p(key: gdk::Key) -> bool { key == gdk::Key::F1 || key == gdk::Key::Menu_ }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn t() { let _ = (gdk::Key::Menu, gdk::Key::F10); }
+    }
+invalid:
+  - |
+    fn p(key: gdk::Key) -> bool { key == gtk::gdk::Key::Menu }
+  - |
+    fn p(key: gdk::Key, shift: bool) -> bool { matches!(key, gdk::Key::F10) && shift }
+  - |
+    fn p(key: gdk::Key) { match key { gdk::Key::Menu => {} _ => {} } }

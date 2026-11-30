@@ -332,9 +332,7 @@ impl ColumnHeader {
                     return glib::Propagation::Stop;
                 }
                 // The column's menu from the keyboard, on the heading that has it.
-                let menu = key == gtk::gdk::Key::Menu
-                    || (key == gtk::gdk::Key::F10
-                        && state.contains(gtk::gdk::ModifierType::SHIFT_MASK));
+                let menu = big_gtk_kit::menu::is_context_menu_key(key, state);
                 if let (true, Some(header), Some(button)) =
                     (menu, weak.upgrade(), controller.widget())
                 {

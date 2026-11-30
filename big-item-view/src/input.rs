@@ -696,7 +696,7 @@ pub(crate) fn tree_key(view: &ItemView, opens: bool) -> bool {
 fn install_keys(view: &ItemView) {
     let keys = gtk::EventControllerKey::new();
     let weak = view.downgrade();
-    keys.connect_key_pressed(move |controller, key, _, _| {
+    keys.connect_key_pressed(move |controller, key, _, state| {
         let Some(view) = weak.upgrade() else {
             return glib::Propagation::Proceed;
         };
@@ -759,11 +759,7 @@ fn install_keys(view: &ItemView) {
                     return glib::Propagation::Stop;
                 }
             }
-            gdk::Key::Menu => {
-                emit_menu_at_cursor(&view);
-                return glib::Propagation::Stop;
-            }
-            gdk::Key::F10 if shift => {
+            _ if big_gtk_kit::menu::is_context_menu_key(key, state) => {
                 emit_menu_at_cursor(&view);
                 return glib::Propagation::Stop;
             }

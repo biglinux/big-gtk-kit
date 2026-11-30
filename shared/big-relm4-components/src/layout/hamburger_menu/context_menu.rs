@@ -264,15 +264,7 @@ impl BigContextMenu {
     }
 }
 
-/// The keys that ask the focused widget for its context menu: the Menu key and
-/// Shift+F10. Lock modifiers do not hide them; with Ctrl, Alt or Super they stay
-/// the shortcuts they are.
-#[must_use]
-pub fn is_context_menu_key(key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> bool {
-    let modifiers = modifiers & gtk::accelerator_get_default_mod_mask();
-    (key == gtk::gdk::Key::Menu && modifiers.is_empty())
-        || (key == gtk::gdk::Key::F10 && modifiers == gtk::gdk::ModifierType::SHIFT_MASK)
-}
+pub use big_gtk_kit::menu::is_context_menu_key;
 
 /// Open `menu` on `widget` for secondary click, long press, Menu and Shift+F10.
 ///

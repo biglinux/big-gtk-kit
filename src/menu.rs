@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 BigLinux contributors
 // SPDX-License-Identifier: MIT
 
-//! Menu sections made once per process.
+//! Menu sections made once per process, and the keys that ask for a context
+//! menu.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use gtk::gio;
 use gtk::gio::prelude::*;
+use gtk::{gdk, gio};
 
 thread_local! {
     static SECTIONS: RefCell<HashMap<&'static str, gio::Menu>> = RefCell::default();
@@ -66,6 +67,16 @@ pub fn append_refilled_section(
         )]
         menu.append_section(label, &section);
     }
+}
+
+/// The keys that ask the focused widget for its context menu: the Menu key and
+/// Shift+F10. Lock modifiers do not hide them; with Ctrl, Alt or Super they stay
+/// the shortcuts they are.
+#[must_use]
+pub fn is_context_menu_key(key: gdk::Key, modifiers: gdk::ModifierType) -> bool {
+    let modifiers = modifiers & gtk::accelerator_get_default_mod_mask();
+    (key == gdk::Key::Menu && modifiers.is_empty())
+        || (key == gdk::Key::F10 && modifiers == gdk::ModifierType::SHIFT_MASK)
 }
 
 #[cfg(test)]

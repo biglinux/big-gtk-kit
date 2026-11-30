@@ -136,6 +136,44 @@ fn cursor_follows_its_item() {
     window.destroy();
 }
 
+/// The keys that ask for a context menu everywhere else (the Menu key and
+/// Shift+F10, under Caps Lock too) ask for the item's here; with Ctrl or Alt
+/// they stay shortcuts.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn menu_keys_ask_for_item_menu() {
+    let (window, view, _, _) = shown(10);
+    view.scroll_to(3, gtk::ListScrollFlags::FOCUS);
+    let asked = Rc::new(Cell::new(None));
+    let seen = Rc::clone(&asked);
+    view.connect_context_menu(move |_, position, _, _| seen.set(Some(position)));
+    let none = gdk::ModifierType::empty();
+    let (shift, ctrl, alt, lock) = (
+        gdk::ModifierType::SHIFT_MASK,
+        gdk::ModifierType::CONTROL_MASK,
+        gdk::ModifierType::ALT_MASK,
+        gdk::ModifierType::LOCK_MASK,
+    );
+    for (key, state, opens) in [
+        (gdk::Key::Menu, none, true),
+        (gdk::Key::Menu, lock, true),
+        (gdk::Key::Menu, ctrl, false),
+        (gdk::Key::Menu, alt, false),
+        (gdk::Key::F10, shift, true),
+        (gdk::Key::F10, none, false),
+        (gdk::Key::F10, shift | ctrl, false),
+    ] {
+        asked.set(None);
+        let handled = press(view.upcast_ref(), key, state);
+        assert_eq!(
+            (handled, asked.get()),
+            (opens, opens.then_some(3)),
+            "{key:?} with {state:?}"
+        );
+    }
+    window.destroy();
+}
+
 /// The item proxies assistive technology sees, in order.
 fn proxies(view: &ItemView) -> Vec<gtk::Accessible> {
     let mut found = Vec::new();
@@ -367,14 +405,14 @@ fn heading_title(button: &gtk::Widget) -> Option<String> {
     Some(label.downcast_ref::<gtk::Label>()?.label().to_string())
 }
 
-/// Press `key` with `state` on the focused heading, as the keyboard does.
-fn press(heading: &gtk::Widget, key: gdk::Key, state: gdk::ModifierType) -> bool {
-    let keys = heading
+/// Press `key` with `state` on the focused `widget`, as the keyboard does.
+fn press(widget: &gtk::Widget, key: gdk::Key, state: gdk::ModifierType) -> bool {
+    let keys = widget
         .observe_controllers()
         .into_iter()
         .filter_map(Result::ok)
         .find_map(|controller| controller.downcast::<gtk::EventControllerKey>().ok())
-        .expect("the heading's keys");
+        .expect("the widget's keys");
     keys.emit_by_name::<bool>("key-pressed", &[&key.into_glib(), &0_u32, &state])
 }
 
@@ -465,6 +503,17 @@ fn headings_resize_and_move_by_keys() {
         gdk::Key::Right,
         gdk::ModifierType::CONTROL_MASK
     ));
+
+    let asked = Rc::new(Cell::new(0));
+    let seen = Rc::clone(&asked);
+    header.connect_context_menu(move |_, _, _, _| seen.set(seen.get() + 1));
+    assert!(!press(
+        &focused,
+        gdk::Key::Menu,
+        gdk::ModifierType::CONTROL_MASK
+    ));
+    assert!(press(&focused, gdk::Key::Menu, gdk::ModifierType::empty()));
+    assert_eq!(asked.get(), 1, "only the bare Menu key asks for the menu");
     window.destroy();
 }
 
