@@ -367,7 +367,7 @@ fn raster_texture(
     key: String,
     deliver: impl FnOnce(Option<gdk::Texture>) + 'static,
 ) {
-    if !wait_for_texture(&key, Box::new(deliver)) {
+    if !wait_for_texture(&key, deliver) {
         return;
     }
     glib::spawn_future_local(async move {
@@ -403,7 +403,7 @@ fn raster_texture(
 /// Answer `waiter` at once from memory or from a failure kept for `key`, else
 /// wait with the decode already asked for, or be the first: `true` when the
 /// caller has to start it.
-fn wait_for_texture(key: &str, waiter: Waiter) -> bool {
+fn wait_for_texture(key: &str, waiter: impl FnOnce(Option<gdk::Texture>) + 'static) -> bool {
     if let Some(texture) = memory_hit(key) {
         waiter(Some(texture));
         return false;
@@ -415,7 +415,7 @@ fn wait_for_texture(key: &str, waiter: Waiter) -> bool {
     WAITERS.with(|waiters| {
         let mut waiters = waiters.borrow_mut();
         let entry = waiters.entry(key.to_owned()).or_default();
-        entry.push(waiter);
+        entry.push(Box::new(waiter));
         entry.len() == 1
     })
 }
@@ -484,10 +484,6 @@ pub fn file_texture(
         return;
     }
     let key = source_key(path, height, "");
-    if let Some(texture) = memory_hit(&key) {
-        deliver(texture);
-        return;
-    }
     svg_answer(
         key,
         SvgSource::File(path.to_path_buf()),
@@ -572,7 +568,7 @@ fn svg_answer(
     height_px: i32,
     deliver: impl FnOnce(Option<gdk::Texture>) + 'static,
 ) {
-    if !wait_for_texture(&key, Box::new(deliver)) {
+    if !wait_for_texture(&key, deliver) {
         return;
     }
     // The bitmap already on disk is read off the main thread, where a slow
