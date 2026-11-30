@@ -282,7 +282,7 @@ impl ColumnHeader {
             .borrow()
             .iter()
             .zip(self.imp().built_for.borrow().iter())
-            .find(|(button, _)| button.has_focus())
+            .find(|(button, _)| button.is_focus())
             .map(|(_, (id, _, _))| *id);
         for button in self.imp().buttons.take() {
             button.unparent();
