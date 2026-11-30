@@ -126,32 +126,6 @@ impl HistoryChart {
         self.push(&vec![None; series]);
     }
 
-    /// Replace every series at once: a graph built after its readings began
-    /// opens full rather than empty.
-    pub fn replace(&self, series: &[Vec<f64>]) {
-        self.fill(series);
-    }
-
-    /// Replace every series with `series`, gaps included: a graph of slots
-    /// of time, some of which nothing was read in.
-    pub fn set_samples(&self, series: &[Vec<Option<f64>>]) {
-        self.fill(series);
-    }
-
-    /// Each series' latest samples from `series`, as many as the graph holds.
-    fn fill<T: Copy + Into<Option<f64>>>(&self, series: &[Vec<T>]) {
-        {
-            let mut state = self.state.borrow_mut();
-            let capacity = state.capacity;
-            for ((_, samples), values) in state.series.iter_mut().zip(series) {
-                let skip = values.len().saturating_sub(capacity);
-                *samples = values[skip..].iter().map(|&value| value.into()).collect();
-            }
-            rescale(&mut state);
-        }
-        self.redraw();
-    }
-
     /// Each series' samples, oldest first, `None` for a gap: what a table
     /// of the graph lists.
     #[must_use]
@@ -543,22 +517,6 @@ mod tests {
     fn failed_reading_is_a_gap() {
         let runs = runs(&[Some(1.0), Some(2.0), None, Some(3.0)]);
         assert_eq!(runs, vec![vec![(0, 1.0), (1, 2.0)], vec![(3, 3.0)]]);
-    }
-
-    /// More readings than the graph holds keep the latest, gaps included; a
-    /// series given nothing stays as it was.
-    #[test]
-    fn filled_graph_keeps_latest_samples() {
-        big_testkit::harness::require_gtk_test(|| {
-            let chart = HistoryChart::new(&[Ink::Accent, Ink::Accent], 3, Scale::Auto, 20);
-            chart.replace(&[vec![1.0, 2.0, 3.0, 4.0]]);
-            assert_eq!(
-                chart.samples(),
-                [vec![Some(2.0), Some(3.0), Some(4.0)], Vec::new()]
-            );
-            chart.set_samples(&[vec![None, Some(5.0)], vec![Some(6.0)]]);
-            assert_eq!(chart.samples(), [vec![None, Some(5.0)], vec![Some(6.0)]]);
-        });
     }
 
     #[test]
