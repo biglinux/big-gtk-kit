@@ -540,7 +540,7 @@ fn tiles(widget: &gtk::Widget) -> Vec<gtk::CheckButton> {
         .collect()
 }
 
-pub(crate) fn install_css() {
+fn install_css() {
     // Below application priority, so a product's own sheet wins.
     crate::css::install(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
 }
@@ -549,7 +549,7 @@ pub(crate) fn install_css() {
 /// has room, else below the row without the bridge, always inside the
 /// overlay; `false`, and nothing shown, when the row is not on the overlay.
 /// A card taller than the overlay scrolls.
-pub(crate) fn place_beside(
+fn place_beside(
     layer: &gtk::Overlay,
     row: &gtk::Widget,
     card: &gtk::ScrolledWindow,
@@ -646,8 +646,6 @@ pub(crate) fn place_beside(
 mod tests {
     use std::cell::RefCell;
 
-    use gtk::glib::translate::IntoGlib;
-
     use super::*;
 
     struct Fixture {
@@ -703,16 +701,11 @@ mod tests {
 
         /// Press `key` on the open card.
         fn press(&mut self, key: gdk::Key) {
-            let card = &self.cards.layer.cards[0];
-            let keys = card
-                .observe_controllers()
-                .iter::<glib::Object>()
-                .filter_map(Result::ok)
-                .find_map(|controller| controller.downcast::<gtk::EventControllerKey>().ok())
-                .expect("the card's keys");
-            keys.emit_by_name::<bool>(
-                "key-pressed",
-                &[&key.into_glib(), &0_u32, &gdk::ModifierType::empty()],
+            big_testkit::harness::press_key(
+                &self.cards.layer.cards[0],
+                None,
+                key,
+                gdk::ModifierType::empty(),
             );
             let events: Vec<_> = self.events.borrow_mut().drain(..).collect();
             for event in events {
@@ -780,11 +773,11 @@ mod tests {
             assert!(big_testkit::harness::pump_frame(&fixture.window));
             let layer = fixture.cards.layer.overlay.clone();
             let center = |widget: &gtk::Widget| {
-                let bounds = widget.compute_bounds(&layer).expect("bounds on the layer");
-                (
-                    f64::from(bounds.x() + bounds.width() / 2.0),
-                    f64::from(bounds.y() + bounds.height() / 2.0),
-                )
+                let center = widget
+                    .compute_bounds(&layer)
+                    .expect("bounds on the layer")
+                    .center();
+                (f64::from(center.x()), f64::from(center.y()))
             };
             let on_card = center(fixture.cards.layer.cards[0].upcast_ref());
             let on_row = center(fixture.row.row.upcast_ref());

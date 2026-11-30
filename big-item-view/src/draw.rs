@@ -818,13 +818,13 @@ fn draw_badge(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect, 
         }
         Glyph::Icon(name) => {
             let side = (d * 0.7).round();
-            let spot = graphene::Rect::new(
-                disc.x() + (d - side) / 2.0,
-                disc.y() + (d - side) / 2.0,
-                side,
-                side,
+            symbolic_at(
+                snapshot,
+                item,
+                name,
+                &fitted((side, side), &disc),
+                gdk::RGBA::WHITE,
             );
-            symbolic_at(snapshot, item, name, &spot, gdk::RGBA::WHITE);
         }
     }
 }
@@ -870,12 +870,7 @@ fn draw_tick(snapshot: &gtk::Snapshot, item: &Item<'_>, on: bool) {
     } else {
         palette.get(Role::TickBorder)
     };
-    let spot = graphene::Rect::new(
-        disc.x() + (d - side) / 2.0,
-        disc.y() + (d - side) / 2.0,
-        side,
-        side,
-    );
+    let spot = fitted((side, side), &disc);
     symbolic_at(snapshot, item, "object-select-symbolic", &spot, fg);
 }
 
