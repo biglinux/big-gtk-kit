@@ -35,12 +35,7 @@ pub fn open_regular_no_follow(path: &Path) -> std::io::Result<File> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "expected a regular file",
-        ));
-    }
+    refuse_irregular(&file)?;
     Ok(file)
 }
 
@@ -460,13 +455,7 @@ pub fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, BigBoundedRe
 /// regular file, or for a read failure; [`BigBoundedReadError::TooLarge`]
 /// when it holds more than `max_bytes`, even when it grows while read.
 pub fn read_bounded_from(file: File, max_bytes: u64) -> Result<Vec<u8>, BigBoundedReadError> {
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "expected a regular file",
-        )
-        .into());
-    }
+    refuse_irregular(&file)?;
     let mut bytes = Vec::new();
     let mut limited: Take<File> = file.take(max_bytes.saturating_add(1));
     limited.read_to_end(&mut bytes)?;
@@ -492,12 +481,7 @@ pub fn open_regular(path: &Path) -> std::io::Result<File> {
         .read(true)
         .custom_flags(libc::O_PATH)
         .open(path)?;
-    if !named.metadata()?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "expected a regular file",
-        ));
-    }
+    refuse_irregular(&named)?;
     fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOCTTY)
@@ -629,6 +613,18 @@ fn directory_entry_paths_with_limit(
 pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
     #[expect(clippy::disallowed_methods, reason = "the owner of a move")]
     fs::rename(from, to)
+}
+
+/// `InvalidInput` unless `file` is a regular file.
+fn refuse_irregular(file: &File) -> std::io::Result<()> {
+    if file.metadata()?.is_file() {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "expected a regular file",
+        ))
+    }
 }
 
 /// The `/proc/self/fd` path naming `descriptor`'s open file, which keeps
