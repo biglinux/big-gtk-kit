@@ -1182,13 +1182,41 @@ fn lower_file_size_limit(max_bytes: u64) -> std::io::Result<()> {
     Ok(setrlimit(Resource::Fsize, lowered)?)
 }
 
+/// Write `bytes` to the child's nonblocking `stdin` on a thread of its own,
+/// until every reader of the pipe has gone or `deadline`; the receiver hears
+/// when the thread is done.
+fn feed_stdin(
+    bytes: Vec<u8>,
+    mut stdin: std::process::ChildStdin,
+    deadline: Deadline,
+) -> std::sync::mpsc::Receiver<()> {
+    use std::io::Write;
+
+    let (sent, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut rest = bytes.as_slice();
+        while !rest.is_empty() && matches!(deadline.ready(stdin.as_fd(), PollFlags::OUT), Ok(true))
+        {
+            match stdin.write(rest) {
+                Ok(written) => rest = &rest[written..],
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                // A child that exits without reading gives EPIPE, which is its
+                // answer, not our failure.
+                Err(_) => break,
+            }
+        }
+        drop(stdin);
+        let _ = sent.send(());
+    });
+    received
+}
+
 fn run_validated(
     spec: &BigSubprocessSpec,
     cancel: &AtomicBool,
     mut observer: Option<&mut dyn FnMut() -> std::io::Result<()>>,
 ) -> Result<BigSubprocessOutput, BigSubprocessError> {
-    use std::io::Write;
-
     // A cancel that came during the preparation: a child started now could
     // finish its work before the loop below looks at the flag.
     if cancel.load(Ordering::Relaxed) {
@@ -1240,30 +1268,12 @@ fn run_validated(
     // deadline loop either. It ends when every reader of the pipe has gone or
     // at the deadline.
     let stdin_writer = match (spec.stdin.clone(), child.stdin.take()) {
-        (Some(bytes), Some(mut stdin)) => {
+        (Some(bytes), Some(stdin)) => {
             // Only our end: the child's is another open file of the pipe.
             fcntl_getfl(&stdin)
                 .and_then(|flags| fcntl_setfl(&stdin, flags | OFlags::NONBLOCK))
                 .map_err(|error| BigSubprocessError::Io(error.into()))?;
-            let (sent, received) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let mut rest = bytes.as_slice();
-                while !rest.is_empty()
-                    && matches!(deadline.ready(stdin.as_fd(), PollFlags::OUT), Ok(true))
-                {
-                    match stdin.write(rest) {
-                        Ok(written) => rest = &rest[written..],
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                        // A child that exits without reading gives EPIPE,
-                        // which is its answer, not our failure.
-                        Err(_) => break,
-                    }
-                }
-                drop(stdin);
-                let _ = sent.send(());
-            });
-            Some(received)
+            Some(feed_stdin(bytes, stdin, deadline))
         }
         _ => None,
     };
