@@ -24,7 +24,7 @@ use std::time::Duration;
 use gtk::glib;
 use gtk::prelude::*;
 
-use crate::side_card::{place_beside, scrolling_card};
+use crate::side_card::{CardLayer, scrolling_card};
 use crate::timer::OnceTimer;
 
 /// How long the pointer rests on another row before its card replaces the
@@ -67,10 +67,7 @@ enum Opener {
 
 /// The rows, their cards, which card is open and what opened it.
 pub struct HoverCards {
-    layer: gtk::Overlay,
-    rows: Vec<gtk::Widget>,
-    cards: Vec<gtk::ScrolledWindow>,
-    bridge: gtk::Box,
+    layer: CardLayer,
     open: Option<(usize, Opener)>,
     /// The row under the pointer, if any.
     hovered: Option<usize>,
@@ -98,7 +95,6 @@ impl HoverCards {
         cards: Vec<gtk::Widget>,
         emit: impl Fn(CardEvent) + 'static,
     ) -> Self {
-        crate::side_card::install_css();
         let emit: Rc<dyn Fn(CardEvent)> = Rc::new(emit);
         for (index, row) in rows.iter().enumerate() {
             let motion = gtk::EventControllerMotion::new();
@@ -107,13 +103,17 @@ impl HoverCards {
             let leave = emit.clone();
             motion.connect_leave(move |_| leave(CardEvent::Left(index)));
             row.add_controller(motion);
-            row.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
         }
-        let cards: Vec<gtk::ScrolledWindow> = cards.iter().map(scrolling_card).collect();
-        for card in &cards {
-            card.set_visible(false);
-            card.set_halign(gtk::Align::Start);
-            card.set_valign(gtk::Align::Start);
+        let left = Rc::clone(&emit);
+        let pressed = Rc::clone(&emit);
+        let layer = CardLayer::new(
+            layer,
+            rows,
+            cards.iter().map(scrolling_card).collect(),
+            move || left(CardEvent::FocusLeft),
+            move |x, y| pressed(CardEvent::Pressed(x, y)),
+        );
+        for card in &layer.cards {
             let motion = gtk::EventControllerMotion::new();
             let enter = emit.clone();
             motion.connect_enter(move |_, _, _| enter(CardEvent::CardEntered));
@@ -130,34 +130,10 @@ impl HoverCards {
                 glib::Propagation::Proceed
             });
             card.add_controller(keys);
-            let focus = gtk::EventControllerFocus::new();
-            let left = emit.clone();
-            focus.connect_leave(move |_| left(CardEvent::FocusLeft));
-            card.add_controller(focus);
-            layer.add_overlay(card);
         }
-        let bridge = gtk::Box::builder()
-            .visible(false)
-            .halign(gtk::Align::Start)
-            .valign(gtk::Align::Start)
-            .can_target(false)
-            .css_classes(["side-card-bridge"])
-            .build();
-        layer.add_overlay(&bridge);
-
-        // Observes presses without claiming them, so the press still reaches
-        // what is under it.
-        let presses = gtk::GestureClick::new();
-        presses.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let pressed = emit.clone();
-        presses.connect_pressed(move |_, _, x, y| pressed(CardEvent::Pressed(x, y)));
-        layer.add_controller(presses);
 
         Self {
-            layer: layer.clone(),
-            rows,
-            cards,
-            bridge,
+            layer,
             open: None,
             hovered: None,
             settle_to: None,
@@ -220,22 +196,21 @@ impl HoverCards {
             CardEvent::Escape => {
                 if let Some(index) = self.open() {
                     self.close();
-                    self.rows[index].grab_focus();
+                    self.layer.rows[index].grab_focus();
                 }
             }
             CardEvent::FocusLeft => {
                 // A card closed for the next one reports leaving after that one
                 // opened: only a focus outside the open card closes it.
                 if let Some((index, Opener::Keyboard)) = self.open
-                    && !crate::focus::holds_focus(&self.cards[index])
+                    && self.layer.focus_outside(index)
                 {
                     self.close();
                 }
             }
             CardEvent::Pressed(x, y) => {
                 if let Some(index) = self.open()
-                    && !self.contains(self.cards[index].upcast_ref(), x, y)
-                    && !self.contains(&self.rows[index], x, y)
+                    && self.layer.pressed_outside(index, x, y)
                 {
                     self.close();
                 }
@@ -249,12 +224,8 @@ impl HoverCards {
     pub fn close(&mut self) {
         self.cancel();
         if let Some((index, _)) = self.open.take() {
-            self.cards[index].set_visible(false);
-            self.bridge.set_visible(false);
-            let row = &self.rows[index];
-            row.remove_css_class("card-open");
-            row.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
-            self.layer.remove_css_class("cards-open");
+            self.layer.hide(index);
+            self.layer.overlay.remove_css_class("cards-open");
         }
     }
 
@@ -265,23 +236,12 @@ impl HoverCards {
         if self.open.map(|(open, _)| open) != Some(index) {
             self.close();
         }
-        let (Some(row), Some(card)) = (self.rows.get(index), self.cards.get(index)) else {
-            return false;
-        };
-        if !place_beside(&self.layer, row, card, &self.bridge) {
+        if !self.layer.show(index) {
             return false;
         }
-        row.add_css_class("card-open");
-        row.update_state(&[gtk::accessible::State::Expanded(Some(true))]);
-        self.layer.add_css_class("cards-open");
+        self.layer.overlay.add_css_class("cards-open");
         self.open = Some((index, opener));
         true
-    }
-
-    fn contains(&self, widget: &gtk::Widget, x: f64, y: f64) -> bool {
-        widget
-            .compute_bounds(&self.layer)
-            .is_some_and(|b| b.contains_point(&gtk::graphene::Point::new(x as f32, y as f32)))
     }
 
     fn schedule(&mut self, delay: Duration, settle_to: Option<usize>) {
