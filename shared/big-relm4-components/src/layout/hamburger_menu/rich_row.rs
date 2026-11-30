@@ -362,12 +362,7 @@ fn swatch(color: &str) -> gtk::DrawingArea {
             0.0,
             std::f64::consts::TAU,
         );
-        cr.set_source_rgba(
-            f64::from(fill.red()),
-            f64::from(fill.green()),
-            f64::from(fill.blue()),
-            f64::from(fill.alpha()),
-        );
+        cr.set_source_color(&fill);
         let _ = cr.fill_preserve();
         cr.set_source_rgba(0.0, 0.0, 0.0, 0.18);
         cr.set_line_width(1.0);

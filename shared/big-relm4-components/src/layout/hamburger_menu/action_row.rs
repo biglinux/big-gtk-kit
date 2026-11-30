@@ -345,8 +345,12 @@ pub(super) fn refresh_action_row_accelerators(
         let Some(action_name) = button.action_name() else {
             continue;
         };
-        let detailed_action =
-            gio::Action::print_detailed_name(&action_name, button.action_target_value().as_ref());
+        let Some(detailed_action) = super::menu_model::detailed_action_name(
+            &action_name,
+            button.action_target_value().as_ref(),
+        ) else {
+            continue;
+        };
         let primary = application
             .accels_for_action(&detailed_action)
             .into_iter()
@@ -674,12 +678,7 @@ fn mark(color: &str, item: &BigMenuActionItem) -> gtk::Overlay {
             0.0,
             std::f64::consts::TAU,
         );
-        cr.set_source_rgba(
-            f64::from(fill.red()),
-            f64::from(fill.green()),
-            f64::from(fill.blue()),
-            f64::from(fill.alpha()),
-        );
+        cr.set_source_color(&fill);
         let _ = cr.fill();
     });
     let overlay = gtk::Overlay::builder()
