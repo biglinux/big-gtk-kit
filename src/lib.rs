@@ -21,6 +21,7 @@ pub mod hover_card;
 pub mod immersion;
 pub mod list;
 pub mod menu;
+pub mod notice;
 pub mod password;
 pub mod popover;
 mod shadow;

@@ -1,0 +1,72 @@
+/* SPDX-FileCopyrightText: 2026 BigLinux contributors
+   SPDX-License-Identifier: MIT */
+
+/* The BigLinux inline alert, built by `notice.rs`: a light tint of its kind's
+   color edged with it, and the icon on a disc of the kind's full color. Read
+   from libadwaita's named colors, so dark follows them; BigStyle's radius and
+   spacing tokens where it publishes them. */
+
+.big-notice {
+  padding: var(--space-12, 12px) var(--space-16, 16px);
+  border-spacing: var(--space-12, 12px);
+  border-radius: var(--r-card, 12px);
+}
+
+.big-notice > .big-notice-words {
+  border-spacing: var(--space-4, 4px);
+}
+
+.big-notice > .big-notice-icon {
+  padding: 8px;
+  border-radius: 9999px;
+}
+
+.big-notice.big-notice-accent {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 8%, var(--card-bg-color));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-bg-color) 30%, transparent);
+}
+
+.big-notice.big-notice-good {
+  background-color: color-mix(in srgb, var(--success-bg-color) 8%, var(--card-bg-color));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success-bg-color) 30%, transparent);
+}
+
+/* Yellow takes a larger share: at 8% it barely shows on white. */
+.big-notice.big-notice-warn {
+  background-color: color-mix(in srgb, var(--warning-bg-color) 10%, var(--card-bg-color));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning-bg-color) 35%, transparent);
+}
+
+.big-notice.big-notice-bad {
+  background-color: color-mix(in srgb, var(--error-bg-color) 8%, var(--card-bg-color));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--error-bg-color) 30%, transparent);
+}
+
+.big-notice.big-notice-accent > .big-notice-icon {
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}
+
+.big-notice.big-notice-good > .big-notice-icon {
+  background-color: var(--success-bg-color);
+  color: var(--success-fg-color);
+}
+
+.big-notice.big-notice-warn > .big-notice-icon {
+  background-color: var(--warning-bg-color);
+  color: var(--warning-fg-color);
+}
+
+.big-notice.big-notice-bad > .big-notice-icon {
+  background-color: var(--error-bg-color);
+  color: var(--error-fg-color);
+}
+
+@media (prefers-contrast: more) {
+  .big-notice.big-notice-accent,
+  .big-notice.big-notice-good,
+  .big-notice.big-notice-warn,
+  .big-notice.big-notice-bad {
+    box-shadow: inset 0 0 0 1px currentColor;
+  }
+}

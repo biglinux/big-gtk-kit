@@ -182,6 +182,16 @@ deriving the accessible name and description from the tooltip.
 `cargo run --example tooltip_demo` shows every case (`BIG_DEMO_DARK=1` for the
 dark card, `BIG_DEMO_FOLLOW=1` to follow the pointer).
 
+## Notices
+
+`notice::build(kind, title, text, action)` makes the BigLinux inline alert: a
+light tint of its kind's color (`Kind::Accent`, `Good`, `Warn`, `Bad`) edged
+with it, the icon on a disc of that color, the title over an optional text,
+and an optional button at the end. Under high contrast the edge takes the text
+color. A screen reader hears a status, an alert for `Bad`, named by the title.
+Use it in place of a box a program paints itself; `adw::Banner` stays the
+choice for a bar at the top of a page.
+
 ## Option cards
 
 A row that shows a setting's value opens a card of choices beside it, on the
