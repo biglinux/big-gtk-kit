@@ -196,6 +196,10 @@ choice for a bar at the top of a page.
 symbolic icon on a disc of the kind's color, so a failure's page reads as one
 instead of libadwaita's dimmed icon; `None` gives that icon back.
 
+`cargo run --example notice_demo` shows the four kinds beside a failure's
+page (`ADW_DEBUG_COLOR_SCHEME=prefer-dark` for dark,
+`ADW_DEBUG_HIGH_CONTRAST=1` for high contrast).
+
 ## Option cards
 
 A row that shows a setting's value opens a card of choices beside it, on the
