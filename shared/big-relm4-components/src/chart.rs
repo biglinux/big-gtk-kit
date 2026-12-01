@@ -11,7 +11,7 @@
 //! reads anything or keeps a timer of its own.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
@@ -40,6 +40,20 @@ pub enum Ink {
     Waiting,
 }
 
+/// One line of the readout at the marked moment, for the caller to put into
+/// words.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reading {
+    /// The heading: the moment is this many samples before the newest.
+    Ago(usize),
+    /// What the series at this index of the graph's inks read there; `None`
+    /// where it read nothing.
+    Value(usize, Option<f64>),
+}
+
+/// The caller's words for each line of the readout.
+type Words = Rc<dyn Fn(Reading) -> String>;
+
 struct State {
     series: Vec<(Ink, Vec<Option<f64>>)>,
     capacity: usize,
@@ -50,6 +64,11 @@ struct State {
     neutral: bool,
     /// The legend's keys, drawn in the graph's colors.
     keys: Vec<glib::WeakRef<gtk::DrawingArea>>,
+    readout: Option<Words>,
+    /// The slot the readout shows, counted from the left edge in samples.
+    marker: Option<usize>,
+    /// The accessible label while no marker shows.
+    description: String,
 }
 
 /// One graph and its samples.
@@ -74,6 +93,9 @@ impl HistoryChart {
             },
             neutral: false,
             keys: Vec::new(),
+            readout: None,
+            marker: None,
+            description: String::new(),
         }));
         let area = gtk::DrawingArea::builder()
             .content_height(height)
@@ -116,6 +138,7 @@ impl HistoryChart {
             }
             rescale(&mut state);
         }
+        self.reread();
         self.redraw();
     }
 
@@ -149,6 +172,7 @@ impl HistoryChart {
             }
             rescale(&mut state);
         }
+        self.reread();
         self.redraw();
     }
 
@@ -200,10 +224,85 @@ impl HistoryChart {
         area
     }
 
-    /// What a screen reader says for the graph.
+    /// What a screen reader says for the graph; the readout at the marker
+    /// takes its place while one shows.
     pub fn set_description(&self, text: &str) {
-        self.area
-            .update_property(&[gtk::accessible::Property::Label(text)]);
+        let marked = {
+            let mut state = self.state.borrow_mut();
+            text.clone_into(&mut state.description);
+            state.marker.is_some()
+        };
+        if !marked {
+            self.area
+                .update_property(&[gtk::accessible::Property::Label(text)]);
+        }
+    }
+
+    /// Read the graph out at a moment: resting the pointer on it draws a line
+    /// there, a dot on each series, and the tooltip card with `words` for
+    /// each [`Reading`], the [`Reading::Ago`] heading first. The card stands
+    /// at the pointer's column in a program that turned
+    /// `big_gtk_kit::tooltip::set_follow_pointer` on. The readout owns the
+    /// graph's tooltip.
+    ///
+    /// The graph also takes keyboard focus: Left and Right move the marker a
+    /// sample, Home and End to the oldest and newest, and Escape or focus
+    /// moving on takes it away. The accessible label carries the readout
+    /// while the marker shows, and each move by key is announced.
+    pub fn set_readout(&self, words: impl Fn(Reading) -> String + 'static) {
+        let first = self
+            .state
+            .borrow_mut()
+            .readout
+            .replace(Rc::new(words))
+            .is_none();
+        if first {
+            let state = Rc::downgrade(&self.state);
+            let motion = gtk::EventControllerMotion::new();
+            let hover = {
+                let state = state.clone();
+                move |motion: &gtk::EventControllerMotion, x: f64, _: f64| {
+                    if let Some((area, state)) = served(motion, &state) {
+                        let slot = slot_at(&state.borrow(), x, f64::from(area.width()));
+                        mark(&area, &state, slot);
+                    }
+                }
+            };
+            motion.connect_enter(hover.clone());
+            motion.connect_motion(hover);
+            let weak = state.clone();
+            motion.connect_leave(move |motion| unmark(motion, &weak));
+            self.area.add_controller(motion);
+
+            let keys = gtk::EventControllerKey::new();
+            let weak = state.clone();
+            keys.connect_key_pressed(move |keys, key, _, modifiers| {
+                served(keys, &weak)
+                    .is_some_and(|(area, state)| press(&area, &state, key, modifiers))
+                    .into()
+            });
+            self.area.add_controller(keys);
+            // A marker left behind would be read out again on return.
+            let focus = gtk::EventControllerFocus::new();
+            focus.connect_leave(move |focus| unmark(focus, &state));
+            self.area.add_controller(focus);
+            self.area.set_focusable(true);
+            crate::css::install(FOCUS_CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
+        }
+        say(&self.area, &self.state);
+    }
+
+    /// Keep the marker on the samples after they changed, and its words
+    /// current: the pointer still rests where it was.
+    fn reread(&self) {
+        let marked = {
+            let mut state = self.state.borrow_mut();
+            state.marker = state.marker.and_then(|slot| nearest(&state, slot));
+            state.marker.is_some()
+        };
+        if marked {
+            say(&self.area, &self.state);
+        }
     }
 
     fn redraw(&self) {
@@ -211,6 +310,170 @@ impl HistoryChart {
             self.area.queue_draw();
         }
     }
+}
+
+/// The theme's focus ring, which it draws only on its own controls; inside the
+/// graph's edge, which a card's rounded corners would cut.
+const FOCUS_CSS: &str = "
+.big-history-chart:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent-color) 50%, transparent);
+    outline-offset: -2px;
+}
+@media (prefers-contrast: more) {
+    .big-history-chart:focus-visible {
+        outline-color: color-mix(in srgb, var(--accent-color) 80%, transparent);
+    }
+}
+";
+
+/// The graph `controller` serves and its state, while both live.
+fn served(
+    controller: &impl IsA<gtk::EventController>,
+    state: &Weak<RefCell<State>>,
+) -> Option<(gtk::DrawingArea, Rc<RefCell<State>>)> {
+    Some((controller.widget().and_downcast()?, state.upgrade()?))
+}
+
+/// Take the marker off the graph `controller` serves.
+fn unmark(controller: &impl IsA<gtk::EventController>, state: &Weak<RefCell<State>>) {
+    if let Some((area, state)) = served(controller, state) {
+        mark(&area, &state, None);
+    }
+}
+
+/// Move the marker as `key` asks and announce where it landed; false for a
+/// key the graph leaves to others.
+fn press(
+    area: &gtk::DrawingArea,
+    state: &RefCell<State>,
+    key: gdk::Key,
+    modifiers: gdk::ModifierType,
+) -> bool {
+    let chords = gdk::ModifierType::SHIFT_MASK
+        | gdk::ModifierType::CONTROL_MASK
+        | gdk::ModifierType::ALT_MASK
+        | gdk::ModifierType::SUPER_MASK;
+    if modifiers.intersects(chords) {
+        return false;
+    }
+    if key == gdk::Key::Escape {
+        // Escape with nothing marked still reaches the window: it may close.
+        let marked = state.borrow().marker.is_some();
+        mark(area, state, None);
+        return marked;
+    }
+    let Some(slot) = keyed(&state.borrow(), key) else {
+        return false;
+    };
+    if let Some(words) = mark(area, state, Some(slot)) {
+        area.announce(&words, gtk::AccessibleAnnouncementPriority::Medium);
+    }
+    true
+}
+
+/// Where `key` moves the marker, from the newest sample when none shows;
+/// `None` for another key or a graph without samples.
+fn keyed(state: &State, key: gdk::Key) -> Option<usize> {
+    let newest = state.capacity - 1;
+    let slot = match key {
+        gdk::Key::Home | gdk::Key::KP_Home => 0,
+        gdk::Key::End | gdk::Key::KP_End => newest,
+        gdk::Key::Left | gdk::Key::KP_Left => {
+            state.marker.map_or(newest, |slot| slot.saturating_sub(1))
+        }
+        gdk::Key::Right | gdk::Key::KP_Right => state.marker.map_or(newest, |slot| slot + 1),
+        _ => return None,
+    };
+    nearest(state, slot)
+}
+
+/// The sample slot nearest to `x` on a graph `width` wide, or `None` when
+/// there is no sample.
+fn slot_at(state: &State, x: f64, width: f64) -> Option<usize> {
+    if width <= 0.0 {
+        return None;
+    }
+    let step = width / (state.capacity - 1) as f64;
+    // Saturating: left of the graph is slot 0, a NaN too.
+    nearest(state, (x / step).round().max(0.0) as usize)
+}
+
+/// The slot with a sample nearest to `slot`: series are right-aligned, so
+/// the slots left of the longest series hold nothing.
+fn nearest(state: &State, slot: usize) -> Option<usize> {
+    let longest = state
+        .series
+        .iter()
+        .map(|(_, samples)| samples.len())
+        .max()?;
+    let newest = state.capacity - 1;
+    let oldest = state.capacity.checked_sub(longest)?;
+    (longest > 0).then(|| slot.clamp(oldest, newest))
+}
+
+/// A series' sample at `slot`.
+fn value_at(samples: &[Option<f64>], capacity: usize, slot: usize) -> Option<f64> {
+    let first = capacity.saturating_sub(samples.len());
+    slot.checked_sub(first)
+        .and_then(|index| samples.get(index).copied().flatten())
+}
+
+/// The readout at `slot`: its moment, then each series' value.
+fn readings(state: &State, slot: usize) -> Vec<Reading> {
+    let mut readings = vec![Reading::Ago(state.capacity - 1 - slot)];
+    for (index, (_, samples)) in state.series.iter().enumerate() {
+        readings.push(Reading::Value(
+            index,
+            value_at(samples, state.capacity, slot),
+        ));
+    }
+    readings
+}
+
+/// The tooltip card's markup for the readout's `lines`: the first one as
+/// its heading.
+fn card_markup(lines: &[String]) -> String {
+    let mut markup = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        let line = glib::markup_escape_text(line);
+        if index == 0 {
+            markup.push_str(&format!("<b>{line}</b>"));
+        } else {
+            markup.push('\n');
+            markup.push_str(&line);
+        }
+    }
+    markup
+}
+
+/// Put the marker at `slot`, or take it away, and show what it reads: the
+/// readout's words when the marker moved to a sample.
+fn mark(area: &gtk::DrawingArea, state: &RefCell<State>, slot: Option<usize>) -> Option<String> {
+    if std::mem::replace(&mut state.borrow_mut().marker, slot) == slot {
+        return None;
+    }
+    area.queue_draw();
+    say(area, state)
+}
+
+/// Show the readout at the marker as `area`'s tooltip and accessible label,
+/// or at rest no tooltip and the description; the readout's words, if any.
+fn say(area: &gtk::DrawingArea, state: &RefCell<State>) -> Option<String> {
+    let (words, readings, description) = {
+        let state = state.borrow();
+        let readings = state.marker.map(|slot| readings(&state, slot));
+        (state.readout.clone(), readings, state.description.clone())
+    };
+    // Called with no borrow held: the caller's words may ask the graph.
+    let lines: Option<Vec<String>> = words
+        .zip(readings)
+        .map(|(words, readings)| readings.into_iter().map(|reading| words(reading)).collect());
+    area.set_tooltip_markup(lines.as_deref().map(card_markup).as_deref());
+    let spoken = lines.map(|lines| lines.join("\n"));
+    area.update_property(&[gtk::accessible::Property::Label(
+        spoken.as_deref().unwrap_or(&description),
+    )]);
+    spoken
 }
 
 /// Keep an automatic ceiling round, and still: it grows at once when a sample
@@ -266,8 +529,16 @@ fn draw(
     context.move_to(0.0, height - 0.5);
     context.line_to(width, height - 0.5);
     let _ = context.stroke();
+    // Faint rules at a quarter, half and three quarters, on pixel rows: where
+    // a value sits on the scale, without a figure.
+    set(context, ink, 0.08);
+    for fraction in [0.25, 0.5, 0.75] {
+        let y = (height * fraction).floor() + 0.5;
+        context.move_to(0.0, y);
+        context.line_to(width, y);
+    }
+    let _ = context.stroke();
 
-    let step = width / (state.capacity - 1) as f64;
     // Each series as the points of its unbroken stretches, the waiting first:
     // it goes under the lines it explains.
     let mut traced: Vec<(Ink, Vec<Vec<(f64, f64)>>)> = state
@@ -276,23 +547,14 @@ fn draw(
         .map(|(series_ink, samples)| {
             // Right-aligned: the newest sample is always at the right edge.
             let first = state.capacity.saturating_sub(samples.len());
-            let ceiling = if *series_ink == Ink::Waiting {
-                100.0
-            } else {
-                state.ceiling
-            };
-            let point = |index: usize, value: f64| {
-                (
-                    (first + index) as f64 * step,
-                    height - (value / ceiling).clamp(0.0, 1.0) * (height - 2.0) - 1.0,
-                )
-            };
             let stretches = runs(samples)
                 .into_iter()
                 .filter(|run| run.len() >= 2)
                 .map(|run| {
                     run.iter()
-                        .map(|(index, value)| point(*index, *value))
+                        .map(|(index, value)| {
+                            spot(state, *series_ink, first + index, *value, (width, height))
+                        })
                         .collect()
                 })
                 .collect();
@@ -360,6 +622,95 @@ fn draw(
         }
     }
     context.set_dash(&[], 0.0);
+    let Some(slot) = state.marker else {
+        // The newest reading of the series that matters, marked where it ends.
+        for (series_ink, samples) in &state.series {
+            if *series_ink == Ink::Accent
+                && let Some(Some(value)) = samples.last()
+            {
+                let end = spot(
+                    state,
+                    Ink::Accent,
+                    state.capacity - 1,
+                    *value,
+                    (width, height),
+                );
+                ring(context, end, (width, height), accent);
+            }
+        }
+        return;
+    };
+    // The marked moment: a line on its pixel column, a dot on each series.
+    let x = spot(state, Ink::Accent, slot, 0.0, (width, height)).0;
+    let x = (x.floor() + 0.5).clamp(0.5, (width - 0.5).max(0.5));
+    set(context, ink, 0.4);
+    context.set_line_width(1.0);
+    context.move_to(x, 0.0);
+    context.line_to(x, height);
+    let _ = context.stroke();
+    for (series_ink, samples) in &state.series {
+        let Some(value) = value_at(samples, state.capacity, slot) else {
+            continue;
+        };
+        let y = spot(state, *series_ink, slot, value, (width, height)).1;
+        if *series_ink == Ink::Accent {
+            ring(context, (x, y), (width, height), accent);
+        } else {
+            const DOT: f64 = 2.5;
+            let y = y.clamp(DOT, (height - DOT).max(DOT));
+            context.arc(x, y, DOT, 0.0, std::f64::consts::TAU);
+            set(context, ink, 0.6);
+            let _ = context.fill();
+        }
+    }
+}
+
+/// Where `value` of a series drawn in `series` sits at `slot`, counted from
+/// the left edge in samples.
+fn spot(
+    state: &State,
+    series: Ink,
+    slot: usize,
+    value: f64,
+    (width, height): (f64, f64),
+) -> (f64, f64) {
+    let ceiling = if series == Ink::Waiting {
+        100.0
+    } else {
+        state.ceiling
+    };
+    let step = width / (state.capacity - 1) as f64;
+    (
+        slot as f64 * step,
+        height - (value / ceiling).clamp(0.0, 1.0) * (height - 2.0) - 1.0,
+    )
+}
+
+/// A ring at `center` cut out of what is drawn under it, in `accent`, moved
+/// inside the edges so it shows whole.
+fn ring(
+    context: &cairo::Context,
+    center: (f64, f64),
+    (width, height): (f64, f64),
+    accent: gdk::RGBA,
+) {
+    const RADIUS: f64 = 3.5;
+    const LINE: f64 = 1.5;
+    let reach = RADIUS + LINE / 2.0;
+    let x = center.0.clamp(reach, (width - reach).max(reach));
+    let y = center.1.clamp(reach, (height - reach).max(reach));
+    context.new_sub_path();
+    context.arc(x, y, RADIUS, 0.0, std::f64::consts::TAU);
+    // Cleared rather than painted: the card under the graph shows through, in
+    // whatever color the theme gives it.
+    let _ = context.save();
+    context.set_operator(cairo::Operator::Clear);
+    let _ = context.fill_preserve();
+    let _ = context.restore();
+    set(context, accent, 1.0);
+    context.set_line_width(LINE);
+    context.set_dash(&[], 0.0);
+    let _ = context.stroke();
 }
 
 /// The unbroken stretches of a series, with each sample's position.
@@ -570,6 +921,9 @@ mod tests {
             ceiling: 100.0,
             neutral: true,
             keys: Vec::new(),
+            readout: None,
+            marker: None,
+            description: String::new(),
         };
         let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 40, 20).unwrap();
         {
@@ -602,6 +956,9 @@ mod tests {
             ceiling: 1.0,
             neutral: false,
             keys: Vec::new(),
+            readout: None,
+            marker: None,
+            description: String::new(),
         };
         rescale(&mut state);
         assert_eq!(state.ceiling, 10.0, "the waiting leaves the ceiling");
@@ -619,7 +976,8 @@ mod tests {
         let inked = |row: usize| (0..40).any(|column| pixels[row * stride + column * 4 + 3] > 0);
         // 25 % of the 38 px drawn above the baseline's pixel: rows 29 and below.
         assert!(inked(32), "the bottom quarter hatched");
-        assert!(!inked(20), "nothing at half height");
+        // Row 20 carries the faint rule at half height.
+        assert!(!inked(21), "nothing just under half height");
     }
 
     /// A quiet line below the waiting level runs through a gap in the
@@ -636,6 +994,9 @@ mod tests {
             ceiling: 100.0,
             neutral: false,
             keys: Vec::new(),
+            readout: None,
+            marker: None,
+            description: String::new(),
         };
         let (width, height) = (200, 100);
         let mut surface =
@@ -663,6 +1024,246 @@ mod tests {
         );
     }
 
+    /// At rest: faint rules on the rows at a quarter, half and three
+    /// quarters of a 40 px graph, and the newest accent sample ringed, its
+    /// middle cleared down to the card.
+    #[test]
+    fn rest_shows_grid_and_latest_mark() {
+        let state = State {
+            series: vec![(Ink::Accent, vec![Some(25.0); 4])],
+            capacity: 4,
+            scale: Scale::Fixed(100.0),
+            ceiling: 100.0,
+            neutral: false,
+            keys: Vec::new(),
+            readout: None,
+            marker: None,
+            description: String::new(),
+        };
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 80, 40).unwrap();
+        {
+            let context = cairo::Context::new(&surface).unwrap();
+            let black = gdk::RGBA::new(0.0, 0.0, 0.0, 1.0);
+            let red = gdk::RGBA::new(1.0, 0.0, 0.0, 1.0);
+            draw(&context, (80.0, 40.0), &state, black, red);
+        }
+        let stride = usize::try_from(surface.stride()).unwrap();
+        let pixels = surface.data().unwrap();
+        let pixel = |row: usize, column: usize| &pixels[row * stride + column * 4..][..4];
+        // 8 % of opaque black is alpha 20; the line at 25 % and its fill stay
+        // below rows 10 and 20.
+        for row in [10, 20] {
+            assert_eq!(pixel(row, 5)[3], 20, "rule at row {row}");
+            assert_eq!(pixel(row - 2, 5)[3], 0, "clear above rule at row {row}");
+        }
+        // The line at 25 % runs at 40 - 0.25 * 38 - 1 = 29.5; the ring's
+        // center moves in to 80 - 4.25 = 75.75 and its 3.5 px radius reaches
+        // column 72 and row 26.
+        assert_eq!(pixel(29, 75)[3], 0, "ring's middle cleared");
+        let red = |row: usize, column: usize| {
+            let [blue, green, red, alpha] = pixel(row, column).try_into().unwrap();
+            alpha > 128 && red > 128 && green < 64 && blue < 64
+        };
+        assert!(red(29, 72), "ring's left edge in the accent");
+        assert!(red(26, 75), "ring's top edge in the accent");
+    }
+
+    fn graph(series: Vec<(Ink, Vec<Option<f64>>)>, capacity: usize) -> State {
+        State {
+            series,
+            capacity,
+            scale: Scale::Fixed(100.0),
+            ceiling: 100.0,
+            neutral: false,
+            keys: Vec::new(),
+            readout: None,
+            marker: None,
+            description: String::new(),
+        }
+    }
+
+    /// Five slots 25 px apart on a 100 px graph, the three newest holding
+    /// samples: the pointer picks the nearest slot that has one.
+    #[test]
+    fn pointer_picks_nearest_sample() {
+        let state = graph(vec![(Ink::Accent, vec![Some(1.0); 3])], 5);
+        let cases = [
+            (-10.0, 2),
+            (0.0, 2),
+            (62.4, 2),
+            (62.6, 3),
+            (80.0, 3),
+            (100.0, 4),
+            (150.0, 4),
+            (f64::NAN, 2),
+        ];
+        for (x, slot) in cases {
+            assert_eq!(slot_at(&state, x, 100.0), Some(slot), "at x = {x}");
+        }
+        assert_eq!(slot_at(&state, 50.0, 0.0), None, "no width");
+        let empty = graph(vec![(Ink::Accent, Vec::new())], 5);
+        assert_eq!(slot_at(&empty, 50.0, 100.0), None, "no sample");
+    }
+
+    /// The moment first, counted back from the newest sample, then every
+    /// series in order, a gap and a series not begun yet as `None`.
+    #[test]
+    fn readout_names_each_series() {
+        let state = graph(
+            vec![
+                (Ink::Accent, vec![Some(1.0), Some(2.0), None]),
+                (Ink::Quiet, vec![Some(5.0)]),
+            ],
+            4,
+        );
+        assert_eq!(
+            readings(&state, 3),
+            [
+                Reading::Ago(0),
+                Reading::Value(0, None),
+                Reading::Value(1, Some(5.0))
+            ]
+        );
+        assert_eq!(
+            readings(&state, 2),
+            [
+                Reading::Ago(1),
+                Reading::Value(0, Some(2.0)),
+                Reading::Value(1, None)
+            ]
+        );
+        let lines = ["há 2 s".to_owned(), "Recebendo <1 KB/s & mais".to_owned()];
+        assert_eq!(
+            card_markup(&lines),
+            "<b>há 2 s</b>\nRecebendo &lt;1 KB/s &amp; mais"
+        );
+    }
+
+    /// The marked moment draws a line in 40 % of the text color down its
+    /// pixel column, and rings the accent sample there instead of the newest.
+    #[test]
+    fn marker_draws_line_and_ring() {
+        let mut state = graph(vec![(Ink::Accent, vec![Some(25.0); 5])], 5);
+        state.marker = Some(2);
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 80, 40).unwrap();
+        {
+            let context = cairo::Context::new(&surface).unwrap();
+            let black = gdk::RGBA::new(0.0, 0.0, 0.0, 1.0);
+            let red = gdk::RGBA::new(1.0, 0.0, 0.0, 1.0);
+            draw(&context, (80.0, 40.0), &state, black, red);
+        }
+        let stride = usize::try_from(surface.stride()).unwrap();
+        let pixels = surface.data().unwrap();
+        let pixel = |row: usize, column: usize| &pixels[row * stride + column * 4..][..4];
+        // Slot 2 of 5 on 80 px sits at 40: column 40, alpha 0.4 * 255.
+        assert_eq!(pixel(2, 40)[3], 102, "line on column 40");
+        assert_eq!(pixel(2, 39)[3], 0, "nothing beside it");
+        // The sample at 25 % sits on row 29.5, ringed from column 37.
+        assert_eq!(pixel(29, 40)[3], 0, "ring's middle cleared");
+        assert!(pixel(29, 37)[2] > 128, "ring's edge in the accent");
+        assert_eq!(pixel(29, 75)[3], pixel(29, 60)[3], "no ring at the newest");
+    }
+
+    /// Resting the pointer paints the marker's column and gives the graph
+    /// the readout as its tooltip; leaving takes both away.
+    #[test]
+    fn pointer_rest_marks_graph() {
+        big_testkit::harness::require_gtk_test(|| {
+            use big_testkit::harness::{painted_pixel_at, pump_frame};
+            let chart = HistoryChart::new(&[Ink::Accent], 5, Scale::Fixed(100.0), 40);
+            chart.replace(&[vec![10.0; 5]]);
+            chart.set_readout(|reading| format!("{reading:?}"));
+            let window = gtk::Window::builder()
+                .default_width(200)
+                .child(chart.widget())
+                .build();
+            window.present();
+            let area = chart.widget();
+            assert!(pump_frame(area), "the graph drawn");
+            let motion = area
+                .observe_controllers()
+                .iter::<glib::Object>()
+                .filter_map(Result::ok)
+                .find_map(|controller| controller.downcast::<gtk::EventControllerMotion>().ok())
+                .expect("a motion controller");
+            // Halfway along five slots is slot 2, on the middle pixel column.
+            let column = area.width() / 2;
+            assert_eq!(painted_pixel_at(area, column, 2)[3], 0, "nothing at rest");
+            motion.emit_by_name::<()>("motion", &[&(f64::from(area.width()) / 2.0), &10.0]);
+            assert!(pump_frame(area), "the marker drawn");
+            assert!(
+                painted_pixel_at(area, column, 2)[3] > 0,
+                "the marker's line"
+            );
+            assert_eq!(
+                area.tooltip_markup().as_deref(),
+                Some("<b>Ago(2)</b>\nValue(0, Some(10.0))")
+            );
+            motion.emit_by_name::<()>("leave", &[]);
+            assert!(pump_frame(area), "the rest drawn");
+            assert_eq!(painted_pixel_at(area, column, 2)[3], 0, "the line gone");
+            assert_eq!(area.tooltip_markup(), None, "no tooltip at rest");
+            window.destroy();
+        });
+    }
+
+    /// The keys walk the marker over the samples there are, and Escape or
+    /// leaving focus takes it away; the accessible label follows. Chords and
+    /// Escape at rest are left to the window.
+    #[test]
+    fn keys_move_marker() {
+        big_testkit::harness::require_gtk_test(|| {
+            use big_testkit::harness::{has_named_descendant, press_key};
+            use gdk::{Key, ModifierType};
+            let chart = HistoryChart::new(&[Ink::Accent], 5, Scale::Fixed(100.0), 40);
+            chart.replace(&[vec![10.0, 20.0, 30.0]]);
+            chart.set_description("Load");
+            assert!(!chart.widget().is_focusable(), "no readout, no focus");
+            chart.set_readout(|reading| match reading {
+                Reading::Ago(samples) => format!("{samples} ago"),
+                Reading::Value(_, value) => format!("{value:?}"),
+            });
+            assert!(chart.widget().is_focusable(), "a readout takes focus");
+            let area = chart.widget();
+            let marker = || chart.state.borrow().marker;
+            let press = |key| press_key(area, None, key, ModifierType::empty());
+            let named = |label| has_named_descendant(area, gtk::AccessibleRole::Img, label);
+            for (key, slot) in [
+                (Key::Left, 4),
+                (Key::Left, 3),
+                (Key::Home, 2),
+                (Key::Left, 2),
+                (Key::End, 4),
+                (Key::Right, 4),
+                (Key::Left, 3),
+            ] {
+                assert!(press(key), "{key:?} taken");
+                assert_eq!(marker(), Some(slot), "after {key:?}");
+            }
+            assert!(named("1 ago\nSome(20.0)"), "the label reads the marker");
+            chart.set_description("Load now");
+            assert!(named("1 ago\nSome(20.0)"), "the marker keeps the label");
+            assert!(
+                !press_key(area, None, Key::Left, ModifierType::CONTROL_MASK),
+                "a chord left alone"
+            );
+            assert_eq!(marker(), Some(3));
+            assert!(press(Key::Escape), "Escape takes the marker");
+            assert_eq!(marker(), None);
+            assert!(named("Load now"), "the description back");
+            assert!(!press(Key::Escape), "Escape at rest left to the window");
+            assert!(press(Key::End));
+            let focus = area
+                .observe_controllers()
+                .iter::<glib::Object>()
+                .filter_map(Result::ok)
+                .find_map(|controller| controller.downcast::<gtk::EventControllerFocus>().ok())
+                .expect("a focus controller");
+            focus.emit_by_name::<()>("leave", &[]);
+            assert_eq!(marker(), None, "leaving focus takes the marker");
+        });
+    }
+
     #[test]
     fn automatic_ceiling_stays_steady() {
         let mut state = State {
@@ -672,6 +1273,9 @@ mod tests {
             ceiling: 1.0,
             neutral: false,
             keys: Vec::new(),
+            readout: None,
+            marker: None,
+            description: String::new(),
         };
         rescale(&mut state);
         assert_eq!(state.ceiling, 1024.0);
