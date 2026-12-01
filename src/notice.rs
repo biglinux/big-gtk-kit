@@ -34,7 +34,7 @@ impl Kind {
     const fn icon_name(self) -> &'static str {
         match self {
             Self::Accent => "dialog-information-symbolic",
-            Self::Good => "emblem-ok-symbolic",
+            Self::Good => "object-select-symbolic",
             Self::Warn => "dialog-warning-symbolic",
             Self::Bad => "dialog-error-symbolic",
         }
