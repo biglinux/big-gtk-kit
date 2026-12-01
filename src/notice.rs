@@ -103,6 +103,19 @@ pub fn build(
     notice
 }
 
+/// Show `page`'s icon on a disc of `kind`'s color, as a failure's page does
+/// with [`Kind::Warn`] or [`Kind::Bad`]; `None` gives it back libadwaita's
+/// dimmed icon. The disc colors a symbolic icon only.
+pub fn set_status_disc(page: &adw::StatusPage, kind: Option<Kind>) {
+    install_sheet();
+    for other in [Kind::Accent, Kind::Good, Kind::Warn, Kind::Bad] {
+        page.remove_css_class(other.style_class());
+    }
+    if let Some(kind) = kind {
+        page.add_css_class(kind.style_class());
+    }
+}
+
 fn wrapped_label(text: &str) -> gtk::Label {
     gtk::Label::builder()
         .label(text)
@@ -270,6 +283,43 @@ mod tests {
                 "high-contrast edge {painted:?}, not {text_edge:?}"
             );
             settings.set_gtk_interface_contrast(gtk::InterfaceContrast::NoPreference);
+            window.destroy();
+        });
+    }
+
+    /// The disc reaches the icon inside libadwaita's status page, and `None`
+    /// gives back its 128 px icon. Expected colors: yellow 5 and red 3.
+    #[test]
+    fn status_page_icon_on_disc() {
+        big_testkit::harness::require_gtk_test(|| {
+            adw::init().expect("libadwaita");
+            let page = adw::StatusPage::builder()
+                .icon_name("dialog-error-symbolic")
+                .title("The backup failed")
+                .build();
+            let window = gtk::Window::builder()
+                .default_width(600)
+                .default_height(600)
+                .child(&page)
+                .build();
+            window.present();
+            let icon = crate::widget_tree::descendants(&page)
+                .find(|widget| widget.has_css_class("icon"))
+                .expect("the page's icon");
+            for (kind, disc) in [(Kind::Warn, [229, 165, 10]), (Kind::Bad, [224, 27, 36])] {
+                set_status_disc(&page, Some(kind));
+                assert!(big_testkit::harness::pump_frame(&window));
+                assert_eq!(icon.width(), 48, "{kind:?}");
+                // In the disc's padding, clear of the glyph.
+                let painted = border_box_pixel(&icon, 8, 48);
+                assert!(
+                    near(painted, disc),
+                    "{kind:?} disc {painted:?}, not {disc:?}"
+                );
+            }
+            set_status_disc(&page, None);
+            assert!(big_testkit::harness::pump_frame(&window));
+            assert_eq!(icon.width(), 128);
             window.destroy();
         });
     }

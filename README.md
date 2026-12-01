@@ -192,6 +192,10 @@ color. A screen reader hears a status, an alert for `Bad`, named by the title.
 Use it in place of a box a program paints itself; `adw::Banner` stays the
 choice for a bar at the top of a page.
 
+`notice::set_status_disc(&page, Some(Kind::Bad))` puts an `adw::StatusPage`'s
+symbolic icon on a disc of the kind's color, so a failure's page reads as one
+instead of libadwaita's dimmed icon; `None` gives that icon back.
+
 ## Option cards
 
 A row that shows a setting's value opens a card of choices beside it, on the
