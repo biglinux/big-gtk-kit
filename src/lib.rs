@@ -5,6 +5,9 @@
 //! a toolkit behavior that was measured to leak, stall or look different from
 //! program to program, without patching GTK or libadwaita: a fixed library
 //! version leaves every workaround here idle.
+//!
+//! `notice` draws the inline alert, and a failure page's icon, one way in
+//! every program.
 
 pub mod accessible;
 pub mod alert;
