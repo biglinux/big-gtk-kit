@@ -52,7 +52,9 @@ the editor changes only its nine ordinary access choices.
 as its widget shows. `set_readout` gives it the words for a moment: resting the
 pointer on the graph then draws a line there with a dot on each series and shows
 the readout in the tooltip card. The card stands at the pointer's column in a
-program that calls `big_gtk_kit::tooltip::set_follow_pointer(true)`.
+program that calls `big_gtk_kit::tooltip::set_follow_pointer(true)`. With a
+readout the graph also takes focus, the arrow keys, Home and End move the same
+marker, and a screen reader hears each reading.
 `cargo run -p big-relm4-components --example history_chart` shows one
 (`BIG_DEMO_FOLLOW=1` for the column).
 

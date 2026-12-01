@@ -30,36 +30,9 @@ fn main() -> gtk::glib::ExitCode {
             .homogeneous(true)
             .valign(gtk::Align::Start)
             .build();
-        // Two minutes of made-up traffic, as kilobytes a second.
-        let wave = |phase: f64, size: f64| -> Vec<f64> {
-            (0..60)
-                .map(|index| {
-                    let t = f64::from(index) + phase;
-                    size * (1.2 + (t / 5.0).sin() + 0.5 * (t / 1.7).cos()).max(0.1)
-                })
-                .collect()
-        };
-        let internet = HistoryChart::new(&[Ink::Accent, Ink::Quiet], 60, Scale::Auto, 96);
-        internet.replace(&[wave(0.0, 180.0), wave(3.0, 40.0)]);
-        internet.set_description("Internet: receiving 320 KB/s, sending 40 KB/s");
-        internet.set_readout(|reading| match reading {
-            Reading::Ago(samples) => format!("{} s ago", samples * INTERVAL),
-            Reading::Value(0, value) => kilobytes("Receiving", value),
-            Reading::Value(_, value) => kilobytes("Sending", value),
-        });
+        let internet = internet_chart();
         cards.append(&chart_card("Internet", &internet));
-
-        let processor = HistoryChart::new(&[Ink::Accent], 60, Scale::Fixed(100.0), 96);
-        processor.replace(&[wave(7.0, 20.0)]);
-        processor.set_neutral(true);
-        processor.set_description("Processor: 24 % busy");
-        processor.set_readout(|reading| match reading {
-            Reading::Ago(samples) => format!("{} s ago", samples * INTERVAL),
-            Reading::Value(_, value) => value.map_or_else(
-                || "Busy: no reading".to_owned(),
-                |value| format!("Busy {value:.0} %"),
-            ),
-        });
+        let processor = processor_chart();
         cards.append(&chart_card("Processor", &processor));
 
         let toolbar = adw::ToolbarView::new();
@@ -82,6 +55,45 @@ fn main() -> gtk::glib::ExitCode {
         window.present();
     });
     app.run()
+}
+
+/// Two minutes of made-up readings.
+fn wave(phase: f64, size: f64) -> Vec<f64> {
+    (0..60)
+        .map(|index| {
+            let t = f64::from(index) + phase;
+            size * (1.2 + (t / 5.0).sin() + 0.5 * (t / 1.7).cos()).max(0.1)
+        })
+        .collect()
+}
+
+/// A rate graph: what came in, in the accent, over what went out.
+fn internet_chart() -> HistoryChart {
+    let chart = HistoryChart::new(&[Ink::Accent, Ink::Quiet], 60, Scale::Auto, 96);
+    chart.replace(&[wave(0.0, 180.0), wave(3.0, 40.0)]);
+    chart.set_description("Internet: receiving 320 KB/s, sending 40 KB/s");
+    chart.set_readout(|reading| match reading {
+        Reading::Ago(samples) => format!("{} s ago", samples * INTERVAL),
+        Reading::Value(0, value) => kilobytes("Receiving", value),
+        Reading::Value(_, value) => kilobytes("Sending", value),
+    });
+    chart
+}
+
+/// A percentage graph beside the one that matters, in the text color.
+fn processor_chart() -> HistoryChart {
+    let chart = HistoryChart::new(&[Ink::Accent], 60, Scale::Fixed(100.0), 96);
+    chart.replace(&[wave(7.0, 20.0)]);
+    chart.set_neutral(true);
+    chart.set_description("Processor: 24 % busy");
+    chart.set_readout(|reading| match reading {
+        Reading::Ago(samples) => format!("{} s ago", samples * INTERVAL),
+        Reading::Value(_, value) => value.map_or_else(
+            || "Busy: no reading".to_owned(),
+            |value| format!("Busy {value:.0} %"),
+        ),
+    });
+    chart
 }
 
 fn kilobytes(what: &str, value: Option<f64>) -> String {
