@@ -648,7 +648,11 @@ fn scope_request(unit: &str, pid: u32, stem: &str) -> glib::Variant {
             // until it loses the keyboard and big-compositor relaxes the target.
             (
                 "IODeviceLatencyTargetUSec".to_owned(),
-                vec![("/".to_owned(), 20_000_u64), ("/home".to_owned(), 20_000_u64)].to_variant(),
+                vec![
+                    ("/".to_owned(), 20_000_u64),
+                    ("/home".to_owned(), 20_000_u64),
+                ]
+                .to_variant(),
             )
                 .to_variant(),
         ],
