@@ -644,11 +644,11 @@ fn scope_request(unit: &str, pid: u32, stem: &str) -> glib::Variant {
             )
                 .to_variant(),
             // A starting program reads most of what it needs: the disks of `/`
-            // and `/home` answer it within 2 ms before the units beside it,
+            // and `/home` answer it within 20 ms before the units beside it,
             // until it loses the keyboard and big-compositor relaxes the target.
             (
                 "IODeviceLatencyTargetUSec".to_owned(),
-                vec![("/".to_owned(), 2_000_u64), ("/home".to_owned(), 2_000_u64)].to_variant(),
+                vec![("/".to_owned(), 20_000_u64), ("/home".to_owned(), 20_000_u64)].to_variant(),
             )
                 .to_variant(),
         ],
