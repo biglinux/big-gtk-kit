@@ -323,4 +323,38 @@ mod tests {
             window.destroy();
         });
     }
+
+    /// A glyph drawn in the `error` tone, as BigLinux's `dialog-error-symbolic`
+    /// is, paints in the disc's foreground: libadwaita 1.10's white on red 3.
+    #[test]
+    fn two_tone_glyph_takes_disc_color() {
+        big_testkit::harness::require_gtk_test(|| {
+            adw::init().expect("libadwaita");
+            let icons =
+                std::env::temp_dir().join(format!("big-notice-icons-{}", std::process::id()));
+            std::fs::create_dir_all(&icons).expect("an icon folder");
+            std::fs::write(
+                icons.join("big-notice-two-tone-symbolic.svg"),
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect class="error" width="16" height="16"/></svg>"#,
+            )
+            .expect("the icon");
+            let display = gtk::gdk::Display::default().expect("a display");
+            gtk::IconTheme::for_display(&display).add_search_path(&icons);
+
+            let notice = build(Kind::Bad, "The backup disk is not connected", None, None);
+            let icon = notice
+                .first_child()
+                .and_downcast::<gtk::Image>()
+                .expect("the icon");
+            icon.set_icon_name(Some("big-notice-two-tone-symbolic"));
+            let window = gtk::Window::builder().child(&notice).build();
+            window.present();
+            assert!(big_testkit::harness::pump_frame(&window));
+            let painted =
+                big_testkit::harness::painted_pixel_at(&icon, icon.width() / 2, icon.height() / 2);
+            window.destroy();
+            std::fs::remove_dir_all(&icons).expect("the icon folder goes");
+            assert!(near(painted, [255, 255, 255]), "glyph {painted:?}");
+        });
+    }
 }
