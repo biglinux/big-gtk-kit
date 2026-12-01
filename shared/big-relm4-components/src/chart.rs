@@ -40,6 +40,20 @@ pub enum Ink {
     Waiting,
 }
 
+/// One line of the readout at the marked moment, for the caller to put into
+/// words.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reading {
+    /// The heading: the moment is this many samples before the newest.
+    Ago(usize),
+    /// What the series at this index of the graph's inks read there; `None`
+    /// where it read nothing.
+    Value(usize, Option<f64>),
+}
+
+/// The caller's words for each line of the readout.
+type Words = Rc<dyn Fn(Reading) -> String>;
+
 struct State {
     series: Vec<(Ink, Vec<Option<f64>>)>,
     capacity: usize,
@@ -50,6 +64,9 @@ struct State {
     neutral: bool,
     /// The legend's keys, drawn in the graph's colors.
     keys: Vec<glib::WeakRef<gtk::DrawingArea>>,
+    readout: Option<Words>,
+    /// The slot the readout shows, counted from the left edge in samples.
+    marker: Option<usize>,
 }
 
 /// One graph and its samples.
@@ -74,6 +91,8 @@ impl HistoryChart {
             },
             neutral: false,
             keys: Vec::new(),
+            readout: None,
+            marker: None,
         }));
         let area = gtk::DrawingArea::builder()
             .content_height(height)
@@ -116,6 +135,7 @@ impl HistoryChart {
             }
             rescale(&mut state);
         }
+        self.reread();
         self.redraw();
     }
 
@@ -149,6 +169,7 @@ impl HistoryChart {
             }
             rescale(&mut state);
         }
+        self.reread();
         self.redraw();
     }
 
@@ -206,11 +227,146 @@ impl HistoryChart {
             .update_property(&[gtk::accessible::Property::Label(text)]);
     }
 
+    /// Read the graph out at a moment: resting the pointer on it draws a line
+    /// there, a dot on each series, and the tooltip card with `words` for
+    /// each [`Reading`], the [`Reading::Ago`] heading first. The card stands
+    /// at the pointer's column in a program that turned
+    /// `big_gtk_kit::tooltip::set_follow_pointer` on. The readout owns the
+    /// graph's tooltip.
+    pub fn set_readout(&self, words: impl Fn(Reading) -> String + 'static) {
+        let first = self
+            .state
+            .borrow_mut()
+            .readout
+            .replace(Rc::new(words))
+            .is_none();
+        if first {
+            let motion = gtk::EventControllerMotion::new();
+            let state = Rc::downgrade(&self.state);
+            let hover = move |motion: &gtk::EventControllerMotion, x: f64, _: f64| {
+                if let (Some(state), Some(area)) = (
+                    state.upgrade(),
+                    motion.widget().and_downcast::<gtk::DrawingArea>(),
+                ) {
+                    let slot = slot_at(&state.borrow(), x, f64::from(area.width()));
+                    mark(&area, &state, slot);
+                }
+            };
+            motion.connect_enter(hover.clone());
+            motion.connect_motion(hover);
+            let state = Rc::downgrade(&self.state);
+            motion.connect_leave(move |motion| {
+                if let (Some(state), Some(area)) = (
+                    state.upgrade(),
+                    motion.widget().and_downcast::<gtk::DrawingArea>(),
+                ) {
+                    mark(&area, &state, None);
+                }
+            });
+            self.area.add_controller(motion);
+        }
+        say(&self.area, &self.state);
+    }
+
+    /// Keep the marker on the samples after they changed, and its words
+    /// current: the pointer still rests where it was.
+    fn reread(&self) {
+        let marked = {
+            let mut state = self.state.borrow_mut();
+            state.marker = state.marker.and_then(|slot| nearest(&state, slot));
+            state.marker.is_some()
+        };
+        if marked {
+            say(&self.area, &self.state);
+        }
+    }
+
     fn redraw(&self) {
         if self.area.is_mapped() {
             self.area.queue_draw();
         }
     }
+}
+
+/// The sample slot nearest to `x` on a graph `width` wide, or `None` when
+/// there is no sample.
+fn slot_at(state: &State, x: f64, width: f64) -> Option<usize> {
+    if width <= 0.0 {
+        return None;
+    }
+    let step = width / (state.capacity - 1) as f64;
+    // Saturating: left of the graph is slot 0, a NaN too.
+    nearest(state, (x / step).round().max(0.0) as usize)
+}
+
+/// The slot with a sample nearest to `slot`: series are right-aligned, so
+/// the slots left of the longest series hold nothing.
+fn nearest(state: &State, slot: usize) -> Option<usize> {
+    let longest = state
+        .series
+        .iter()
+        .map(|(_, samples)| samples.len())
+        .max()?;
+    let newest = state.capacity - 1;
+    let oldest = state.capacity.checked_sub(longest)?;
+    (longest > 0).then(|| slot.clamp(oldest, newest))
+}
+
+/// A series' sample at `slot`.
+fn value_at(samples: &[Option<f64>], capacity: usize, slot: usize) -> Option<f64> {
+    let first = capacity.saturating_sub(samples.len());
+    slot.checked_sub(first)
+        .and_then(|index| samples.get(index).copied().flatten())
+}
+
+/// The readout at `slot`: its moment, then each series' value.
+fn readings(state: &State, slot: usize) -> Vec<Reading> {
+    let mut readings = vec![Reading::Ago(state.capacity - 1 - slot)];
+    for (index, (_, samples)) in state.series.iter().enumerate() {
+        readings.push(Reading::Value(
+            index,
+            value_at(samples, state.capacity, slot),
+        ));
+    }
+    readings
+}
+
+/// The tooltip card's markup for the readout's `lines`: the first one as
+/// its heading.
+fn card_markup(lines: &[String]) -> String {
+    let mut markup = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        let line = glib::markup_escape_text(line);
+        if index == 0 {
+            markup.push_str(&format!("<b>{line}</b>"));
+        } else {
+            markup.push('\n');
+            markup.push_str(&line);
+        }
+    }
+    markup
+}
+
+/// Put the marker at `slot`, or take it away, and show what it reads.
+fn mark(area: &gtk::DrawingArea, state: &RefCell<State>, slot: Option<usize>) {
+    if std::mem::replace(&mut state.borrow_mut().marker, slot) != slot {
+        say(area, state);
+        area.queue_draw();
+    }
+}
+
+/// Show the readout at the marker as `area`'s tooltip, or no tooltip at rest.
+fn say(area: &gtk::DrawingArea, state: &RefCell<State>) {
+    let (words, readings) = {
+        let state = state.borrow();
+        let readings = state.marker.map(|slot| readings(&state, slot));
+        (state.readout.clone(), readings)
+    };
+    // Called with no borrow held: the caller's words may ask the graph.
+    let lines: Option<Vec<String>> = words
+        .zip(readings)
+        .map(|(words, readings)| readings.into_iter().map(|reading| words(reading)).collect());
+    area.set_tooltip_markup(lines.as_deref().map(card_markup).as_deref());
 }
 
 /// Keep an automatic ceiling round, and still: it grows at once when a sample
@@ -359,19 +515,45 @@ fn draw(
         }
     }
     context.set_dash(&[], 0.0);
-    // The newest reading of the series that matters, marked where it ends.
+    let Some(slot) = state.marker else {
+        // The newest reading of the series that matters, marked where it ends.
+        for (series_ink, samples) in &state.series {
+            if *series_ink == Ink::Accent
+                && let Some(Some(value)) = samples.last()
+            {
+                let end = spot(
+                    state,
+                    Ink::Accent,
+                    state.capacity - 1,
+                    *value,
+                    (width, height),
+                );
+                ring(context, end, (width, height), accent);
+            }
+        }
+        return;
+    };
+    // The marked moment: a line on its pixel column, a dot on each series.
+    let x = spot(state, Ink::Accent, slot, 0.0, (width, height)).0;
+    let x = (x.floor() + 0.5).clamp(0.5, (width - 0.5).max(0.5));
+    set(context, ink, 0.4);
+    context.set_line_width(1.0);
+    context.move_to(x, 0.0);
+    context.line_to(x, height);
+    let _ = context.stroke();
     for (series_ink, samples) in &state.series {
-        if *series_ink == Ink::Accent
-            && let Some(Some(value)) = samples.last()
-        {
-            let end = spot(
-                state,
-                Ink::Accent,
-                state.capacity - 1,
-                *value,
-                (width, height),
-            );
-            ring(context, end, (width, height), accent);
+        let Some(value) = value_at(samples, state.capacity, slot) else {
+            continue;
+        };
+        let y = spot(state, *series_ink, slot, value, (width, height)).1;
+        if *series_ink == Ink::Accent {
+            ring(context, (x, y), (width, height), accent);
+        } else {
+            const DOT: f64 = 2.5;
+            let y = y.clamp(DOT, (height - DOT).max(DOT));
+            context.arc(x, y, DOT, 0.0, std::f64::consts::TAU);
+            set(context, ink, 0.6);
+            let _ = context.fill();
         }
     }
 }
@@ -632,6 +814,8 @@ mod tests {
             ceiling: 100.0,
             neutral: true,
             keys: Vec::new(),
+            readout: None,
+            marker: None,
         };
         let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 40, 20).unwrap();
         {
@@ -664,6 +848,8 @@ mod tests {
             ceiling: 1.0,
             neutral: false,
             keys: Vec::new(),
+            readout: None,
+            marker: None,
         };
         rescale(&mut state);
         assert_eq!(state.ceiling, 10.0, "the waiting leaves the ceiling");
@@ -699,6 +885,8 @@ mod tests {
             ceiling: 100.0,
             neutral: false,
             keys: Vec::new(),
+            readout: None,
+            marker: None,
         };
         let (width, height) = (200, 100);
         let mut surface =
@@ -738,6 +926,8 @@ mod tests {
             ceiling: 100.0,
             neutral: false,
             keys: Vec::new(),
+            readout: None,
+            marker: None,
         };
         let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 80, 40).unwrap();
         {
@@ -767,6 +957,144 @@ mod tests {
         assert!(red(26, 75), "ring's top edge in the accent");
     }
 
+    fn graph(series: Vec<(Ink, Vec<Option<f64>>)>, capacity: usize) -> State {
+        State {
+            series,
+            capacity,
+            scale: Scale::Fixed(100.0),
+            ceiling: 100.0,
+            neutral: false,
+            keys: Vec::new(),
+            readout: None,
+            marker: None,
+        }
+    }
+
+    /// Five slots 25 px apart on a 100 px graph, the three newest holding
+    /// samples: the pointer picks the nearest slot that has one.
+    #[test]
+    fn pointer_picks_nearest_sample() {
+        let state = graph(vec![(Ink::Accent, vec![Some(1.0); 3])], 5);
+        let cases = [
+            (-10.0, 2),
+            (0.0, 2),
+            (62.4, 2),
+            (62.6, 3),
+            (80.0, 3),
+            (100.0, 4),
+            (150.0, 4),
+            (f64::NAN, 2),
+        ];
+        for (x, slot) in cases {
+            assert_eq!(slot_at(&state, x, 100.0), Some(slot), "at x = {x}");
+        }
+        assert_eq!(slot_at(&state, 50.0, 0.0), None, "no width");
+        let empty = graph(vec![(Ink::Accent, Vec::new())], 5);
+        assert_eq!(slot_at(&empty, 50.0, 100.0), None, "no sample");
+    }
+
+    /// The moment first, counted back from the newest sample, then every
+    /// series in order, a gap and a series not begun yet as `None`.
+    #[test]
+    fn readout_names_each_series() {
+        let state = graph(
+            vec![
+                (Ink::Accent, vec![Some(1.0), Some(2.0), None]),
+                (Ink::Quiet, vec![Some(5.0)]),
+            ],
+            4,
+        );
+        assert_eq!(
+            readings(&state, 3),
+            [
+                Reading::Ago(0),
+                Reading::Value(0, None),
+                Reading::Value(1, Some(5.0))
+            ]
+        );
+        assert_eq!(
+            readings(&state, 2),
+            [
+                Reading::Ago(1),
+                Reading::Value(0, Some(2.0)),
+                Reading::Value(1, None)
+            ]
+        );
+        let lines = ["há 2 s".to_owned(), "Recebendo <1 KB/s & mais".to_owned()];
+        assert_eq!(
+            card_markup(&lines),
+            "<b>há 2 s</b>\nRecebendo &lt;1 KB/s &amp; mais"
+        );
+    }
+
+    /// The marked moment draws a line in 40 % of the text color down its
+    /// pixel column, and rings the accent sample there instead of the newest.
+    #[test]
+    fn marker_draws_line_and_ring() {
+        let mut state = graph(vec![(Ink::Accent, vec![Some(25.0); 5])], 5);
+        state.marker = Some(2);
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 80, 40).unwrap();
+        {
+            let context = cairo::Context::new(&surface).unwrap();
+            let black = gdk::RGBA::new(0.0, 0.0, 0.0, 1.0);
+            let red = gdk::RGBA::new(1.0, 0.0, 0.0, 1.0);
+            draw(&context, (80.0, 40.0), &state, black, red);
+        }
+        let stride = usize::try_from(surface.stride()).unwrap();
+        let pixels = surface.data().unwrap();
+        let pixel = |row: usize, column: usize| &pixels[row * stride + column * 4..][..4];
+        // Slot 2 of 5 on 80 px sits at 40: column 40, alpha 0.4 * 255.
+        assert_eq!(pixel(2, 40)[3], 102, "line on column 40");
+        assert_eq!(pixel(2, 39)[3], 0, "nothing beside it");
+        // The sample at 25 % sits on row 29.5, ringed from column 37.
+        assert_eq!(pixel(29, 40)[3], 0, "ring's middle cleared");
+        assert!(pixel(29, 37)[2] > 128, "ring's edge in the accent");
+        assert_eq!(pixel(29, 75)[3], pixel(29, 60)[3], "no ring at the newest");
+    }
+
+    /// Resting the pointer paints the marker's column and gives the graph
+    /// the readout as its tooltip; leaving takes both away.
+    #[test]
+    fn pointer_rest_marks_graph() {
+        big_testkit::harness::require_gtk_test(|| {
+            use big_testkit::harness::{painted_pixel_at, pump_frame};
+            let chart = HistoryChart::new(&[Ink::Accent], 5, Scale::Fixed(100.0), 40);
+            chart.replace(&[vec![10.0; 5]]);
+            chart.set_readout(|reading| format!("{reading:?}"));
+            let window = gtk::Window::builder()
+                .default_width(200)
+                .child(chart.widget())
+                .build();
+            window.present();
+            let area = chart.widget();
+            assert!(pump_frame(area), "the graph drawn");
+            let motion = area
+                .observe_controllers()
+                .iter::<glib::Object>()
+                .filter_map(Result::ok)
+                .find_map(|controller| controller.downcast::<gtk::EventControllerMotion>().ok())
+                .expect("a motion controller");
+            // Halfway along five slots is slot 2, on the middle pixel column.
+            let column = area.width() / 2;
+            assert_eq!(painted_pixel_at(area, column, 2)[3], 0, "nothing at rest");
+            motion.emit_by_name::<()>("motion", &[&(f64::from(area.width()) / 2.0), &10.0]);
+            assert!(pump_frame(area), "the marker drawn");
+            assert!(
+                painted_pixel_at(area, column, 2)[3] > 0,
+                "the marker's line"
+            );
+            assert_eq!(
+                area.tooltip_markup().as_deref(),
+                Some("<b>Ago(2)</b>\nValue(0, Some(10.0))")
+            );
+            motion.emit_by_name::<()>("leave", &[]);
+            assert!(pump_frame(area), "the rest drawn");
+            assert_eq!(painted_pixel_at(area, column, 2)[3], 0, "the line gone");
+            assert_eq!(area.tooltip_markup(), None, "no tooltip at rest");
+            window.destroy();
+        });
+    }
+
     #[test]
     fn automatic_ceiling_stays_steady() {
         let mut state = State {
@@ -776,6 +1104,8 @@ mod tests {
             ceiling: 1.0,
             neutral: false,
             keys: Vec::new(),
+            readout: None,
+            marker: None,
         };
         rescale(&mut state);
         assert_eq!(state.ceiling, 1024.0);
