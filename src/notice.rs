@@ -215,25 +215,31 @@ mod tests {
         big_testkit::harness::painted_pixel_at(widget, x + bounds.x() as i32, y + bounds.y() as i32)
     }
 
-    /// Each kind paints its tint and its disc, and high contrast edges it in
-    /// the text color. Expected colors: libadwaita 1.10's light palette (blue
-    /// 3 accent, green 4, yellow 5, red 3 on a white card) mixed at the
-    /// design's 8 % (warning 10 %), and the failure's edge at 30 % over its tint.
+    /// `widget` alone in a window, after its first frame.
+    fn shown(widget: &impl IsA<gtk::Widget>) -> gtk::Window {
+        adw::init().expect("libadwaita");
+        let window = gtk::Window::builder()
+            .default_width(400)
+            .child(widget)
+            .build();
+        window.present();
+        assert!(big_testkit::harness::pump_frame(&window));
+        window
+    }
+
+    /// Each kind paints its tint and its disc. Expected colors: libadwaita
+    /// 1.10's light palette (blue 3 accent, green 4, yellow 5, red 3 on a white
+    /// card) mixed at the design's 8 % (warning 10 %).
     #[test]
     fn notices_paint_their_kind() {
         big_testkit::harness::require_gtk_test(|| {
-            adw::init().expect("libadwaita");
-            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            let window = gtk::Window::builder()
-                .default_width(400)
-                .child(&column)
-                .build();
             let expected = [
                 (Kind::Accent, [239, 245, 253], [53, 132, 228]),
                 (Kind::Good, [238, 250, 245], [46, 194, 126]),
                 (Kind::Warn, [252, 246, 230], [229, 165, 10]),
                 (Kind::Bad, [253, 237, 237], [224, 27, 36]),
             ];
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
             let notices: Vec<gtk::Box> = expected
                 .iter()
                 .map(|(kind, _, _)| {
@@ -242,8 +248,7 @@ mod tests {
                     notice
                 })
                 .collect();
-            window.present();
-            assert!(big_testkit::harness::pump_frame(&window));
+            let window = shown(&column);
             for (notice, (kind, tint, disc)) in notices.iter().zip(expected) {
                 let painted = border_box_pixel(notice, notice.width() / 2, 4);
                 assert!(
@@ -258,11 +263,22 @@ mod tests {
                     "{kind:?} disc {painted:?}, not {disc:?}"
                 );
             }
+            window.destroy();
+        });
+    }
 
-            let notice = &notices[3];
-            let edge = || border_box_pixel(notice, notice.width() / 2, 0);
+    /// The edge takes the text color under high contrast. Expected: red 3 at
+    /// 30 % over the failure's tint, then the text color over it.
+    #[test]
+    fn high_contrast_edge_takes_text_color() {
+        big_testkit::harness::require_gtk_test(|| {
+            let tint = [253_u8, 237, 237];
+            let notice = build(Kind::Bad, "The backup disk is not connected", None, None);
+            let window = shown(&notice);
+            let edge = || border_box_pixel(&notice, notice.width() / 2, 0);
             let painted = edge();
             assert!(near(painted, [244, 174, 177]), "failure edge {painted:?}");
+
             let settings = gtk::Settings::default().expect("a display");
             settings.set_gtk_interface_contrast(gtk::InterfaceContrast::More);
             assert!(big_testkit::harness::pump_frame(&window));
@@ -271,11 +287,10 @@ mod tests {
                 let alpha = text.alpha();
                 (channel * alpha * 255.0 + f32::from(tint) * (1.0 - alpha)).round() as u8
             };
-            let [red, green, blue] = expected[3].1;
             let text_edge = [
-                over_tint(text.red(), red),
-                over_tint(text.green(), green),
-                over_tint(text.blue(), blue),
+                over_tint(text.red(), tint[0]),
+                over_tint(text.green(), tint[1]),
+                over_tint(text.blue(), tint[2]),
             ];
             let painted = edge();
             assert!(
@@ -329,7 +344,6 @@ mod tests {
     #[test]
     fn two_tone_glyph_takes_disc_color() {
         big_testkit::harness::require_gtk_test(|| {
-            adw::init().expect("libadwaita");
             let icons =
                 std::env::temp_dir().join(format!("big-notice-icons-{}", std::process::id()));
             std::fs::create_dir_all(&icons).expect("an icon folder");
@@ -347,9 +361,7 @@ mod tests {
                 .and_downcast::<gtk::Image>()
                 .expect("the icon");
             icon.set_icon_name(Some("big-notice-two-tone-symbolic"));
-            let window = gtk::Window::builder().child(&notice).build();
-            window.present();
-            assert!(big_testkit::harness::pump_frame(&window));
+            let window = shown(&notice);
             let painted =
                 big_testkit::harness::painted_pixel_at(&icon, icon.width() / 2, icon.height() / 2);
             window.destroy();
