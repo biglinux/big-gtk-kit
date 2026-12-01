@@ -266,8 +266,16 @@ fn draw(
     context.move_to(0.0, height - 0.5);
     context.line_to(width, height - 0.5);
     let _ = context.stroke();
+    // Faint rules at a quarter, half and three quarters, on pixel rows: where
+    // a value sits on the scale, without a figure.
+    set(context, ink, 0.08);
+    for fraction in [0.25, 0.5, 0.75] {
+        let y = (height * fraction).floor() + 0.5;
+        context.move_to(0.0, y);
+        context.line_to(width, y);
+    }
+    let _ = context.stroke();
 
-    let step = width / (state.capacity - 1) as f64;
     // Each series as the points of its unbroken stretches, the waiting first:
     // it goes under the lines it explains.
     let mut traced: Vec<(Ink, Vec<Vec<(f64, f64)>>)> = state
@@ -276,23 +284,14 @@ fn draw(
         .map(|(series_ink, samples)| {
             // Right-aligned: the newest sample is always at the right edge.
             let first = state.capacity.saturating_sub(samples.len());
-            let ceiling = if *series_ink == Ink::Waiting {
-                100.0
-            } else {
-                state.ceiling
-            };
-            let point = |index: usize, value: f64| {
-                (
-                    (first + index) as f64 * step,
-                    height - (value / ceiling).clamp(0.0, 1.0) * (height - 2.0) - 1.0,
-                )
-            };
             let stretches = runs(samples)
                 .into_iter()
                 .filter(|run| run.len() >= 2)
                 .map(|run| {
                     run.iter()
-                        .map(|(index, value)| point(*index, *value))
+                        .map(|(index, value)| {
+                            spot(state, *series_ink, first + index, *value, (width, height))
+                        })
                         .collect()
                 })
                 .collect();
@@ -360,6 +359,69 @@ fn draw(
         }
     }
     context.set_dash(&[], 0.0);
+    // The newest reading of the series that matters, marked where it ends.
+    for (series_ink, samples) in &state.series {
+        if *series_ink == Ink::Accent
+            && let Some(Some(value)) = samples.last()
+        {
+            let end = spot(
+                state,
+                Ink::Accent,
+                state.capacity - 1,
+                *value,
+                (width, height),
+            );
+            ring(context, end, (width, height), accent);
+        }
+    }
+}
+
+/// Where `value` of a series drawn in `series` sits at `slot`, counted from
+/// the left edge in samples.
+fn spot(
+    state: &State,
+    series: Ink,
+    slot: usize,
+    value: f64,
+    (width, height): (f64, f64),
+) -> (f64, f64) {
+    let ceiling = if series == Ink::Waiting {
+        100.0
+    } else {
+        state.ceiling
+    };
+    let step = width / (state.capacity - 1) as f64;
+    (
+        slot as f64 * step,
+        height - (value / ceiling).clamp(0.0, 1.0) * (height - 2.0) - 1.0,
+    )
+}
+
+/// A ring at `center` cut out of what is drawn under it, in `accent`, moved
+/// inside the edges so it shows whole.
+fn ring(
+    context: &cairo::Context,
+    center: (f64, f64),
+    (width, height): (f64, f64),
+    accent: gdk::RGBA,
+) {
+    const RADIUS: f64 = 3.5;
+    const LINE: f64 = 1.5;
+    let reach = RADIUS + LINE / 2.0;
+    let x = center.0.clamp(reach, (width - reach).max(reach));
+    let y = center.1.clamp(reach, (height - reach).max(reach));
+    context.new_sub_path();
+    context.arc(x, y, RADIUS, 0.0, std::f64::consts::TAU);
+    // Cleared rather than painted: the card under the graph shows through, in
+    // whatever color the theme gives it.
+    let _ = context.save();
+    context.set_operator(cairo::Operator::Clear);
+    let _ = context.fill_preserve();
+    let _ = context.restore();
+    set(context, accent, 1.0);
+    context.set_line_width(LINE);
+    context.set_dash(&[], 0.0);
+    let _ = context.stroke();
 }
 
 /// The unbroken stretches of a series, with each sample's position.
@@ -619,7 +681,8 @@ mod tests {
         let inked = |row: usize| (0..40).any(|column| pixels[row * stride + column * 4 + 3] > 0);
         // 25 % of the 38 px drawn above the baseline's pixel: rows 29 and below.
         assert!(inked(32), "the bottom quarter hatched");
-        assert!(!inked(20), "nothing at half height");
+        // Row 20 carries the faint rule at half height.
+        assert!(!inked(21), "nothing just under half height");
     }
 
     /// A quiet line below the waiting level runs through a gap in the
@@ -661,6 +724,47 @@ mod tests {
             (0..200).any(|column| alpha(70, column) > 0),
             "the hatching drawn"
         );
+    }
+
+    /// At rest: faint rules on the rows at a quarter, half and three
+    /// quarters of a 40 px graph, and the newest accent sample ringed, its
+    /// middle cleared down to the card.
+    #[test]
+    fn rest_shows_grid_and_latest_mark() {
+        let state = State {
+            series: vec![(Ink::Accent, vec![Some(25.0); 4])],
+            capacity: 4,
+            scale: Scale::Fixed(100.0),
+            ceiling: 100.0,
+            neutral: false,
+            keys: Vec::new(),
+        };
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 80, 40).unwrap();
+        {
+            let context = cairo::Context::new(&surface).unwrap();
+            let black = gdk::RGBA::new(0.0, 0.0, 0.0, 1.0);
+            let red = gdk::RGBA::new(1.0, 0.0, 0.0, 1.0);
+            draw(&context, (80.0, 40.0), &state, black, red);
+        }
+        let stride = usize::try_from(surface.stride()).unwrap();
+        let pixels = surface.data().unwrap();
+        let pixel = |row: usize, column: usize| &pixels[row * stride + column * 4..][..4];
+        // 8 % of opaque black is alpha 20; the line at 25 % and its fill stay
+        // below rows 10 and 20.
+        for row in [10, 20] {
+            assert_eq!(pixel(row, 5)[3], 20, "rule at row {row}");
+            assert_eq!(pixel(row - 2, 5)[3], 0, "clear above rule at row {row}");
+        }
+        // The line at 25 % runs at 40 - 0.25 * 38 - 1 = 29.5; the ring's
+        // center moves in to 80 - 4.25 = 75.75 and its 3.5 px radius reaches
+        // column 72 and row 26.
+        assert_eq!(pixel(29, 75)[3], 0, "ring's middle cleared");
+        let red = |row: usize, column: usize| {
+            let [blue, green, red, alpha] = pixel(row, column).try_into().unwrap();
+            alpha > 128 && red > 128 && green < 64 && blue < 64
+        };
+        assert!(red(29, 72), "ring's left edge in the accent");
+        assert!(red(26, 75), "ring's top edge in the accent");
     }
 
     #[test]
