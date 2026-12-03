@@ -13,15 +13,23 @@ use std::path::PathBuf;
 use zbus::zvariant::OwnedObjectPath;
 
 /// The logind session `compositor` (a process id) runs in, when it is on a
-/// seat.
+/// seat: the session whose scope holds it, or, for a compositor its login
+/// started as a service of the person's own systemd manager (`manager`, on the
+/// session bus), the session that service was started for.
+///
+/// A service is the login's when it carries `XDG_SESSION_ID` in its own
+/// environment, as a GNOME shell or a Big Desktop compositor in `session.slice`
+/// does; a compositor started from a terminal runs in that terminal's scope,
+/// which carries none, so a test session never passes for the computer's.
 ///
 /// # Errors
 ///
-/// Returns logind's error when the process is in no session, and a failure
-/// when its session has no seat or `compositor` is 0, which logind reads as
-/// the caller.
+/// Returns logind's or systemd's error when the process is in neither, and a
+/// failure when its session has no seat or `compositor` is 0, which logind
+/// reads as the caller.
 pub async fn seated_session(
     system: &zbus::Connection,
+    manager: &zbus::Connection,
     compositor: u32,
 ) -> zbus::Result<OwnedObjectPath> {
     if compositor == 0 {
@@ -29,7 +37,7 @@ pub async fn seated_session(
             "no compositor process to ask logind about".to_owned(),
         ));
     }
-    let session: OwnedObjectPath = system
+    let by_scope = system
         .call_method(
             Some("org.freedesktop.login1"),
             "/org/freedesktop/login1",
@@ -37,9 +45,16 @@ pub async fn seated_session(
             "GetSessionByPID",
             &(compositor,),
         )
-        .await?
-        .body()
-        .deserialize()?;
+        .await;
+    let session: OwnedObjectPath = match by_scope {
+        Ok(reply) => reply.body().deserialize()?,
+        Err(zbus::Error::MethodError(name, _, _))
+            if name.as_str() == "org.freedesktop.login1.NoSessionForPID" =>
+        {
+            session_of_service(system, manager, compositor).await?
+        }
+        Err(error) => return Err(error),
+    };
     let proxy = zbus::Proxy::new(
         system,
         "org.freedesktop.login1",
@@ -55,6 +70,53 @@ pub async fn seated_session(
         )));
     }
     Ok(session)
+}
+
+/// The session the service of `manager` that holds `compositor` was started for.
+async fn session_of_service(
+    system: &zbus::Connection,
+    manager: &zbus::Connection,
+    compositor: u32,
+) -> zbus::Result<OwnedObjectPath> {
+    let unit: OwnedObjectPath = manager
+        .call_method(
+            Some("org.freedesktop.systemd1"),
+            "/org/freedesktop/systemd1",
+            Some("org.freedesktop.systemd1.Manager"),
+            "GetUnitByPID",
+            &(compositor,),
+        )
+        .await?
+        .body()
+        .deserialize()?;
+    let service = zbus::Proxy::new(
+        manager,
+        "org.freedesktop.systemd1",
+        unit.as_str(),
+        "org.freedesktop.systemd1.Service",
+    )
+    .await?;
+    let environment: Vec<String> = service.get_property("Environment").await?;
+    let id = environment
+        .iter()
+        .find_map(|entry| entry.strip_prefix("XDG_SESSION_ID="))
+        .ok_or_else(|| {
+            zbus::Error::Failure(format!(
+                "the compositor's unit {} was started for no session",
+                unit.as_str()
+            ))
+        })?;
+    system
+        .call_method(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            Some("org.freedesktop.login1.Manager"),
+            "GetSession",
+            &(id,),
+        )
+        .await?
+        .body()
+        .deserialize()
 }
 
 /// The Wayland socket `WAYLAND_DISPLAY` names, under `XDG_RUNTIME_DIR` unless
@@ -147,8 +209,8 @@ mod tests {
             let system = zbus::connection::Builder::address(address.as_str())?
                 .build()
                 .await?;
-            let hidden = seated_session(&system, 0).await;
-            let seated = seated_session(&system, 4242).await?;
+            let hidden = seated_session(&system, &system, 0).await;
+            let seated = seated_session(&system, &system, 4242).await?;
             zbus::Result::Ok((hidden, seated))
         });
         let _ = daemon.kill();
@@ -157,5 +219,110 @@ mod tests {
         let (hidden, seated) = answers.expect("logind answered");
         assert!(hidden.is_err(), "{hidden:?}");
         assert_eq!(seated.as_str(), SESSION);
+    }
+
+    /// The compositor's process: one in a service its login started, one in a
+    /// terminal's scope.
+    const IN_SERVICE: u32 = 42;
+    const IN_SCOPE: u32 = 43;
+    const SERVICE: &str = "/org/freedesktop/systemd1/unit/big_2dcompositor_2d505_2eservice";
+    const SCOPE: &str = "/org/freedesktop/systemd1/unit/app_2dterminal_2escope";
+
+    /// logind's answer for a process in no session's scope.
+    #[derive(Debug, zbus::DBusError)]
+    #[zbus(prefix = "org.freedesktop.login1")]
+    enum LogindError {
+        #[zbus(error)]
+        ZBus(zbus::Error),
+        NoSessionForPID(String),
+    }
+
+    /// logind, which finds neither process in a session's scope.
+    struct ScopelessLogind;
+
+    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
+    impl ScopelessLogind {
+        #[zbus(name = "GetSessionByPID")]
+        fn get_session_by_pid(&self, pid: u32) -> Result<OwnedObjectPath, LogindError> {
+            Err(LogindError::NoSessionForPID(format!(
+                "PID {pid} does not belong to any known session"
+            )))
+        }
+
+        #[zbus(name = "GetSession")]
+        fn get_session(&self, id: &str) -> zbus::fdo::Result<OwnedObjectPath> {
+            match id {
+                "505" => Ok(ObjectPath::from_static_str_unchecked(SESSION).into()),
+                _ => Err(zbus::fdo::Error::Failed(format!("no session {id}"))),
+            }
+        }
+    }
+
+    /// The person's systemd manager.
+    struct Manager;
+
+    #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
+    impl Manager {
+        #[zbus(name = "GetUnitByPID")]
+        fn get_unit_by_pid(&self, pid: u32) -> OwnedObjectPath {
+            let unit = if pid == IN_SERVICE { SERVICE } else { SCOPE };
+            ObjectPath::from_static_str_unchecked(unit).into()
+        }
+    }
+
+    struct Service;
+
+    #[zbus::interface(name = "org.freedesktop.systemd1.Service")]
+    impl Service {
+        #[zbus(property)]
+        fn environment(&self) -> Vec<String> {
+            vec![
+                "LANG=pt_BR.UTF-8".to_owned(),
+                "XDG_SESSION_ID=505".to_owned(),
+            ]
+        }
+    }
+
+    /// A compositor its login started as a service is seated in the session the
+    /// service carries; one in a terminal's scope carries none and is not.
+    #[test]
+    fn service_compositor_has_its_login() {
+        let dir = std::env::temp_dir().join(format!("seat-service-{}", std::process::id()));
+        let (mut daemon, address) =
+            crate::test_bus::activating(&dir, "org.example.Unused").expect("dbus-daemon");
+        let _logind = zbus::blocking::connection::Builder::address(address.as_str())
+            .expect("an address")
+            .name("org.freedesktop.login1")
+            .expect("a name")
+            .serve_at("/org/freedesktop/login1", ScopelessLogind)
+            .expect("the manager")
+            .serve_at(SESSION, Session)
+            .expect("the session")
+            .build()
+            .expect("the stand-in logind");
+        let _systemd = zbus::blocking::connection::Builder::address(address.as_str())
+            .expect("an address")
+            .name("org.freedesktop.systemd1")
+            .expect("a name")
+            .serve_at("/org/freedesktop/systemd1", Manager)
+            .expect("the manager")
+            .serve_at(SERVICE, Service)
+            .expect("the service")
+            .build()
+            .expect("the stand-in systemd");
+        let answers = zbus::block_on(async {
+            let bus = zbus::connection::Builder::address(address.as_str())?
+                .build()
+                .await?;
+            let seated = seated_session(&bus, &bus, IN_SERVICE).await;
+            let hidden = seated_session(&bus, &bus, IN_SCOPE).await;
+            zbus::Result::Ok((seated, hidden))
+        });
+        let _ = daemon.kill();
+        let _ = daemon.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (seated, hidden) = answers.expect("the bus answered");
+        assert_eq!(seated.expect("the service's login").as_str(), SESSION);
+        assert!(hidden.is_err(), "{hidden:?}");
     }
 }
