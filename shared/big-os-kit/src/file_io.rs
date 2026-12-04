@@ -643,7 +643,8 @@ pub fn descriptor_path(descriptor: impl std::os::fd::AsFd) -> PathBuf {
 /// `EOPNOTSUPP`): there a file is linked under the new name, which
 /// fails when the name is taken, then unlinked from the old one, so a power
 /// cut between the two leaves it under both names. A folder cannot be linked
-/// and keeps the `EINVAL`. Callers must never degrade to an overwriting rename.
+/// and keeps the `EINVAL`, as does a file where the link is refused too. Callers
+/// copy on that error and must never degrade to an overwriting rename.
 ///
 /// # Errors
 ///
@@ -676,7 +677,19 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     if fs::symlink_metadata(from)?.is_dir() {
         return Err(error);
     }
-    rename_by_link(from, to)
+    match rename_by_link(from, to) {
+        // No hard links either (FAT and many FUSE servers): the rename's own
+        // error tells the caller this filesystem needs a copy.
+        Err(link_error)
+            if matches!(
+                link_error.raw_os_error(),
+                Some(libc::EPERM | libc::EOPNOTSUPP | libc::ENOSYS)
+            ) =>
+        {
+            Err(error)
+        }
+        result => result,
+    }
 }
 
 /// [`rename_no_replace`] for a file where `renameat2` takes no flags: linked
