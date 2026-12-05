@@ -4,8 +4,10 @@
 //! top with the whole percent over it: the face of a running file operation on
 //! a header button, and on the program's taskbar button.
 //!
-//! The digits are sized from the pie and centered by their ink, not by the
-//! font's line box, so one digit and two sit on the same middle at any size.
+//! The part done is the solid accent, and the digits over it turn the accent's
+//! text color, so the number reads over both parts. The digits are sized from
+//! the pie, or by the host to match text beside it, and centered by their ink,
+//! not by the font's line box, so one digit and two sit on the same middle.
 //! The size, the weight and a disc behind the pie come from the host and its
 //! stylesheet (`progresspie`); nothing is drawn without a percent.
 
@@ -18,10 +20,14 @@ use gtk::{glib, graphene, gsk};
 
 /// The pie's part not yet done, in the text color.
 const TRACK_ALPHA: f32 = 0.14;
-/// The part done, in the accent.
-const DONE_ALPHA: f32 = 0.45;
-/// The digits' size, as a share of the pie's diameter: two of them fit inside.
+/// The digits' size, as a share of the pie's diameter, unless the host sets it.
 const DIGITS_OF_DIAMETER: f32 = 0.4;
+/// The largest share two heavy digits take and still fit inside the disc;
+/// three take two thirds of it.
+const MOST_DIGITS_OF_DIAMETER: f32 = 0.7;
+/// libadwaita writes on its accent backgrounds in white (`--accent-fg-color`),
+/// and picks every accent to be read under it.
+const ON_ACCENT: gtk::gdk::RGBA = gtk::gdk::RGBA::WHITE;
 
 mod imp {
     use super::*;
@@ -29,6 +35,8 @@ mod imp {
     #[derive(Default)]
     pub struct ProgressPie {
         pub(super) percent: Cell<Option<u8>>,
+        /// The digits' size the host asked for, in pixels.
+        pub(super) digits_px: Cell<Option<f32>>,
         /// Redraws in a new accent; taken off when the pie goes.
         pub(super) accent: RefCell<Option<glib::SignalHandlerId>>,
     }
@@ -87,28 +95,52 @@ mod imp {
                 &ink.with_alpha(ink.alpha() * TRACK_ALPHA),
             );
             let done = f32::from(percent.min(100)) / 100.0;
-            if done > 0.0 {
-                let accent = adw::StyleManager::default().accent_color_rgba();
+            let wedge = (done > 0.0).then(|| wedge(center, radius, done));
+            if let Some(wedge) = &wedge {
                 snapshot.append_fill(
-                    &wedge(center, radius, done),
+                    wedge,
                     gsk::FillRule::Winding,
-                    &accent.with_alpha(accent.alpha() * DONE_ALPHA),
+                    &adw::StyleManager::default().accent_color_rgba(),
                 );
             }
-            let layout = pie.create_pango_layout(Some(&percent.to_string()));
+            let text = percent.to_string();
+            let layout = pie.create_pango_layout(Some(&text));
             let mut font = layout.context().font_description().unwrap_or_default();
-            font.set_absolute_size(
-                f64::from(2.0 * radius * DIGITS_OF_DIAMETER) * f64::from(gtk::pango::SCALE),
-            );
+            let most = 2.0 * radius * MOST_DIGITS_OF_DIAMETER * 2.0 / text.len().max(2) as f32;
+            let size = self
+                .digits_px
+                .get()
+                .filter(|px| px.is_finite() && *px > 0.0)
+                .map_or(2.0 * radius * DIGITS_OF_DIAMETER, |px| px.min(most));
+            font.set_absolute_size(f64::from(size) * f64::from(gtk::pango::SCALE));
             layout.set_font_description(Some(&font));
             let (digits, _) = layout.pixel_extents();
-            snapshot.save();
-            snapshot.translate(&graphene::Point::new(
+            let origin = graphene::Point::new(
                 (width - digits.width() as f32) / 2.0 - digits.x() as f32,
                 (height - digits.height() as f32) / 2.0 - digits.y() as f32,
-            ));
-            snapshot.append_layout(&layout, &ink);
-            snapshot.restore();
+            );
+            // Each part of the number in the color that reads over the part of
+            // the pie under it: the bounds and the wedge, even-odd, are all
+            // but the wedge.
+            let off_wedge = gsk::PathBuilder::new();
+            off_wedge.add_rect(&graphene::Rect::new(0.0, 0.0, width, height));
+            if let Some(wedge) = &wedge {
+                off_wedge.add_path(wedge);
+            }
+            for (clip, rule, color) in [
+                (Some(off_wedge.to_path()), gsk::FillRule::EvenOdd, ink),
+                (wedge, gsk::FillRule::Winding, ON_ACCENT),
+            ] {
+                let Some(clip) = clip else {
+                    continue;
+                };
+                snapshot.push_fill(&clip, rule);
+                snapshot.save();
+                snapshot.translate(&origin);
+                snapshot.append_layout(&layout, &color);
+                snapshot.restore();
+                snapshot.pop();
+            }
         }
     }
 }
@@ -138,6 +170,15 @@ impl ProgressPie {
     pub fn set_percent(&self, percent: Option<u8>) {
         let percent = percent.map(|percent| percent.min(100));
         if self.imp().percent.replace(percent) != percent {
+            self.queue_draw();
+        }
+    }
+
+    /// Draw the digits `px` tall (the font's size), to match text beside the
+    /// pie, or from the diameter for `None` or a size that is not a positive
+    /// number. They never outgrow the disc.
+    pub fn set_digits_px(&self, px: Option<f32>) {
+        if self.imp().digits_px.replace(px) != px {
             self.queue_draw();
         }
     }
