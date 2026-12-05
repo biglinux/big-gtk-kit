@@ -108,9 +108,10 @@ fn parse_line(line: &str) -> Option<Mount<'_>> {
     })
 }
 
-/// The mount in `table` whose id is `id`, the line parsed only once its id
-/// matches.
-pub(crate) fn mount_with_id(table: &str, id: u64) -> Option<Mount<'_>> {
+/// The mount in `table` whose id is `id` (a `statx` `stx_mnt_id`), the line
+/// parsed only once its id matches.
+#[must_use]
+pub fn mount_with_id(table: &str, id: u64) -> Option<Mount<'_>> {
     let id = id.to_string();
     table
         .lines()
@@ -237,7 +238,8 @@ pub fn on_dm_crypt(source: &str) -> bool {
 /// Whether the mount source `source` (`/dev/nvme0n1p2`) is a block device the
 /// kernel says does not spin. `false` for anything it cannot tell, a source
 /// that is no device (`tmpfs`) included.
-pub(crate) fn on_solid_state(source: &str) -> bool {
+#[must_use]
+pub fn on_solid_state(source: &str) -> bool {
     // A name such as `tmpfs` is no device, and would resolve in the working folder.
     if !source.starts_with('/') {
         return false;
