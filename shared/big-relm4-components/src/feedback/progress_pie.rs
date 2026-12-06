@@ -4,8 +4,9 @@
 //! top with the whole percent over it: the face of a running file operation on
 //! a header button, and on the program's taskbar button.
 //!
-//! The part done is the solid accent, and the digits over it turn the accent's
-//! text color, so the number reads over both parts. The digits are sized from
+//! The part done is the solid accent. The digits keep the text color, ringed in
+//! its opposite, so they read over both parts and across the edge between
+//! them. The digits are sized from
 //! the pie, or by the host to match text beside it, and centered by their ink,
 //! not by the font's line box, so one digit and two sit on the same middle.
 //! The size, the weight and a disc behind the pie come from the host and its
@@ -25,9 +26,8 @@ const DIGITS_OF_DIAMETER: f32 = 0.4;
 /// The largest share two heavy digits take and still fit inside the disc;
 /// three take two thirds of it.
 const MOST_DIGITS_OF_DIAMETER: f32 = 0.7;
-/// libadwaita writes on its accent backgrounds in white (`--accent-fg-color`),
-/// and picks every accent to be read under it.
-const ON_ACCENT: gtk::gdk::RGBA = gtk::gdk::RGBA::WHITE;
+/// The width of the ring around the digits, in pixels.
+const HALO_PX: f32 = 1.0;
 
 mod imp {
     use super::*;
@@ -95,10 +95,9 @@ mod imp {
                 &ink.with_alpha(ink.alpha() * TRACK_ALPHA),
             );
             let done = f32::from(percent.min(100)) / 100.0;
-            let wedge = (done > 0.0).then(|| wedge(center, radius, done));
-            if let Some(wedge) = &wedge {
+            if done > 0.0 {
                 snapshot.append_fill(
-                    wedge,
+                    &wedge(center, radius, done),
                     gsk::FillRule::Winding,
                     &adw::StyleManager::default().accent_color_rgba(),
                 );
@@ -115,32 +114,28 @@ mod imp {
             font.set_absolute_size(f64::from(size) * f64::from(gtk::pango::SCALE));
             layout.set_font_description(Some(&font));
             let (digits, _) = layout.pixel_extents();
-            let origin = graphene::Point::new(
+            // The ring: the text color's opposite, a pixel out on every side.
+            let halo = gtk::gdk::RGBA::new(
+                1.0 - ink.red(),
+                1.0 - ink.green(),
+                1.0 - ink.blue(),
+                ink.alpha(),
+            );
+            let ring: Vec<gsk::Shadow> = [-1.0, 0.0, 1.0]
+                .into_iter()
+                .flat_map(|dx| [-1.0, 0.0, 1.0].map(|dy| (dx, dy)))
+                .filter(|&offset| offset != (0.0, 0.0))
+                .map(|(dx, dy)| gsk::Shadow::new(halo, dx * HALO_PX, dy * HALO_PX, HALO_PX))
+                .collect();
+            snapshot.save();
+            snapshot.translate(&graphene::Point::new(
                 (width - digits.width() as f32) / 2.0 - digits.x() as f32,
                 (height - digits.height() as f32) / 2.0 - digits.y() as f32,
-            );
-            // Each part of the number in the color that reads over the part of
-            // the pie under it: the bounds and the wedge, even-odd, are all
-            // but the wedge.
-            let off_wedge = gsk::PathBuilder::new();
-            off_wedge.add_rect(&graphene::Rect::new(0.0, 0.0, width, height));
-            if let Some(wedge) = &wedge {
-                off_wedge.add_path(wedge);
-            }
-            for (clip, rule, color) in [
-                (Some(off_wedge.to_path()), gsk::FillRule::EvenOdd, ink),
-                (wedge, gsk::FillRule::Winding, ON_ACCENT),
-            ] {
-                let Some(clip) = clip else {
-                    continue;
-                };
-                snapshot.push_fill(&clip, rule);
-                snapshot.save();
-                snapshot.translate(&origin);
-                snapshot.append_layout(&layout, &color);
-                snapshot.restore();
-                snapshot.pop();
-            }
+            ));
+            snapshot.push_shadow(&ring);
+            snapshot.append_layout(&layout, &ink);
+            snapshot.pop();
+            snapshot.restore();
         }
     }
 }
