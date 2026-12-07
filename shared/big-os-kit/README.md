@@ -1,8 +1,9 @@
 # big-os-kit
 
 Operating-system primitives with no GTK: atomic and versioned storage,
-settings, paths, subprocesses, the user database, Samba shares and memory
-limits. Code one program alone needs stays in that program.
+settings, paths, subprocesses, the user database, Samba shares, systemd
+services and memory limits. Code one program alone needs stays in that
+program.
 
 ## Main entry points
 
