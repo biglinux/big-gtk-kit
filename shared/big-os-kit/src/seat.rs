@@ -97,15 +97,12 @@ async fn session_of_service(
     )
     .await?;
     let environment: Vec<String> = service.get_property("Environment").await?;
-    let id = environment
-        .iter()
-        .find_map(|entry| entry.strip_prefix("XDG_SESSION_ID="))
-        .ok_or_else(|| {
-            zbus::Error::Failure(format!(
-                "the compositor's unit {} was started for no session",
-                unit.as_str()
-            ))
-        })?;
+    let id = session_id(&environment).ok_or_else(|| {
+        zbus::Error::Failure(format!(
+            "the compositor's unit {} was started for no session",
+            unit.as_str()
+        ))
+    })?;
     system
         .call_method(
             Some("org.freedesktop.login1"),
@@ -117,6 +114,17 @@ async fn session_of_service(
         .await?
         .body()
         .deserialize()
+}
+
+/// The session a unit's `environment` names: its last `XDG_SESSION_ID`, as
+/// systemd applies it. logind reads an empty id, `self` and `auto` as the
+/// caller's own session, which would seat any compositor, so they name none.
+fn session_id(environment: &[String]) -> Option<&str> {
+    environment
+        .iter()
+        .rev()
+        .find_map(|entry| entry.strip_prefix("XDG_SESSION_ID="))
+        .filter(|id| !matches!(*id, "" | "self" | "auto"))
 }
 
 /// The Wayland socket `WAYLAND_DISPLAY` names, under `XDG_RUNTIME_DIR` unless
@@ -255,6 +263,25 @@ mod tests {
                 "505" => Ok(ObjectPath::from_static_str_unchecked(SESSION).into()),
                 _ => Err(zbus::fdo::Error::Failed(format!("no session {id}"))),
             }
+        }
+    }
+
+    /// Guards: security refusal: ids logind resolves to the caller's session.
+    #[test]
+    fn unit_session_id() {
+        let table: [(&[&str], Option<&str>); 7] = [
+            (&["LANG=C", "XDG_SESSION_ID=505"], Some("505")),
+            (&["XDG_SESSION_ID=c1"], Some("c1")),
+            (&["XDG_SESSION_ID=2", "XDG_SESSION_ID=7"], Some("7")),
+            (&["XDG_SESSION_ID=7", "XDG_SESSION_ID=auto"], None),
+            (&["XDG_SESSION_ID=self"], None),
+            (&["XDG_SESSION_ID="], None),
+            (&["XDG_SESSION_IDX=7"], None),
+        ];
+        for (environment, id) in table {
+            let environment: Vec<String> =
+                environment.iter().map(|&entry| entry.to_owned()).collect();
+            assert_eq!(session_id(&environment), id, "{environment:?}");
         }
     }
 
