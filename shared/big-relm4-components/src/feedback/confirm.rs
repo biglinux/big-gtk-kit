@@ -3,12 +3,8 @@
 
 //! The question before an act: Cancel or the act.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use adw::prelude::*;
 use big_gtk_kit::alert::Alert;
-use gtk::glib;
 
 /// Ask over `parent` before an act that cannot be taken back; `answered` is
 /// told once whether `verb` was chosen. Cancel is the default and the close
@@ -75,31 +71,8 @@ pub(super) fn ask(
     let suggested = appearance == adw::ResponseAppearance::Suggested;
     alert.set_default_response(Some(if suggested { "go" } else { "cancel" }));
     alert.set_close_response("cancel");
-    focus_default_on_map(&alert);
     alert.choose(move |response| answered(response == "go"));
     alert
-}
-
-/// Give the field set as the dialog's focus, else the default answer, the
-/// keyboard when it maps: libadwaita focuses a destructive answer over the
-/// default on the first map, and gives a reused dialog's field none. The handler
-/// goes with the first map: the dialog is pooled and asks other questions after
-/// this one.
-pub(super) fn focus_default_on_map(alert: &Alert) {
-    let focus_default = Rc::new(Cell::new(None::<glib::SignalHandlerId>));
-    let handler = alert.dialog().connect_map({
-        let focus_default = Rc::clone(&focus_default);
-        move |dialog| {
-            let field = dialog.focus().filter(|focus| !focus.is::<gtk::Button>());
-            if let Some(target) = field.or_else(|| dialog.default_widget()) {
-                target.grab_focus();
-            }
-            if let Some(handler) = focus_default.take() {
-                dialog.disconnect(handler);
-            }
-        }
-    });
-    focus_default.set(Some(handler));
 }
 
 #[cfg(test)]

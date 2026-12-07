@@ -18,14 +18,14 @@ const WATCHED_KEY: &str = "big-gtk-kit-surface-watched";
 const PARENT_KEY: &str = "big-gtk-kit-surface-parent";
 /// The GTK 4 releases whose GDK keeps a popup's parent, as each minor series
 /// and its last such micro release: 4.22.0 to 4.22.5, 4.23.0 to 4.23.4,
-/// 4.24.0 to 4.24.1 and 4.25.0. The release runs on these only: on a release
+/// 4.24.0 to 4.24.2 and 4.25.0. The release runs on these only: on a release
 /// not listed, a later micro one included, the surface leaks rather than risk
 /// unreferencing it twice should that release drop the reference itself.
 /// `gdk_keeps_the_parent_of_a_finalized_popup` expects the parent kept on a
 /// listed release and released on any other; on a listed one that releases it,
 /// it fails asking to take that release out, and on another that keeps it,
 /// asking to add it.
-const FAULTY_GTK: [(u32, u32); 4] = [(22, 5), (23, 4), (24, 1), (25, 0)];
+const FAULTY_GTK: [(u32, u32); 4] = [(22, 5), (23, 4), (24, 2), (25, 0)];
 
 /// Release the parent surface every Wayland popup keeps. Called by
 /// [`crate::install`].

@@ -40,7 +40,6 @@ pub use cascade::SUBMENU_CSS_CLASS;
 pub use context_menu::{
     BigContextMenu, BigContextMenuContent, BigMenuFocusReturn, CONTEXT_MENU_CONTROLLER,
     attach_context_menu, connect_context_menu_request, context_menu_request_controllers,
-    is_context_menu_key,
 };
 pub use menu_model::{
     BIG_COLOR_ATTRIBUTE, BIG_DESTRUCTIVE_ATTRIBUTE, BIG_ICON_ATTRIBUTE, BIG_KEYWORDS_ATTRIBUTE,
@@ -863,15 +862,14 @@ fn menu_model_has_rows(menu: &gio::MenuModel, build: &StructuredMenuBuild<'_>) -
 }
 
 fn menu_model_custom_id(menu: &gio::MenuModel, index: i32) -> Option<String> {
-    menu.item_attribute_value(index, "custom", Some(relm4::gtk::glib::VariantTy::STRING))
-        .and_then(|value| value.get::<String>())
+    menu_model::menu_item_string(menu, index, "custom")
 }
 
 fn resolve_action_presentation<'a>(
     item: &mut BigMenuActionItem,
     action_groups: &'a [BigMenuActionGroupBinding],
 ) -> Option<(&'a str, &'a gio::ActionGroup)> {
-    let Ok((action_name, target)) = gio::Action::parse_detailed_name(&item.action) else {
+    let Ok((action_name, target)) = action_row::parse_detailed_action(&item.action) else {
         return None;
     };
     let (action_name, prefix, group) = action_groups

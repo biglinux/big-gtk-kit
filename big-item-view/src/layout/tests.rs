@@ -374,6 +374,24 @@ fn fitted_columns_fit_widest_item() {
     assert_eq!(rtl.position_at(420.0, 0.0), Some(0));
 }
 
+/// A page in a fitted column flow is the columns a screenful holds: twelve
+/// whole columns of 80 in a viewport 1000 wide, not the five a cell of 200 makes.
+#[test]
+fn fitted_columns_page_by_screenful() {
+    // 20 rows a column, 50 columns.
+    let fitted = flow(1000).fit_columns(|_| 80.0);
+    assert_eq!(fitted.step(0, Step::PageForward), Some(240));
+    assert_eq!(fitted.step(480, Step::PageBack), Some(240));
+    assert_eq!(
+        fitted.step(10, Step::PageBack),
+        Some(0),
+        "a page off the start lands on it"
+    );
+    // Unfitted, a page is still the viewport over the cell: five columns.
+    assert_eq!(flow(1000).step(0, Step::PageForward), Some(100));
+    assert_eq!(flow(1000).step(200, Step::PageBack), Some(100));
+}
+
 /// A grid row as tall as its tallest item: a row of one-line names does
 /// not keep the room three lines take.
 #[test]

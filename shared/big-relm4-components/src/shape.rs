@@ -3,9 +3,22 @@
 
 //! Paths cairo has no call for.
 
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use gtk::cairo;
+
+/// Add the largest disc centered in a `width` by `height` area, `inset` in
+/// from its edge, to the current path.
+pub fn disc(cr: &cairo::Context, width: i32, height: i32, inset: f64) {
+    let radius = f64::from(width.min(height)) / 2.0 - inset;
+    cr.arc(
+        f64::from(width) / 2.0,
+        f64::from(height) / 2.0,
+        radius,
+        0.0,
+        TAU,
+    );
+}
 
 /// Add a rectangle with corners of `radius` to the current path, as a closed
 /// sub-path the caller fills or strokes.

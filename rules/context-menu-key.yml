@@ -1,0 +1,31 @@
+id: context-menu-key
+language: Rust
+severity: error
+message: Tell the keys that ask for a context menu with big_gtk_kit::menu::is_context_menu_key
+note: The owner takes the bare Menu key and exactly Shift+F10, under Caps Lock too; with Ctrl, Alt or Super they stay the shortcuts they are.
+# A path, or one inside a macro's arguments, which are tokens to ast-grep.
+rule:
+  any:
+    - kind: scoped_identifier
+      regex: '(^|::)Key::(Menu|F10)$'
+    - kind: macro_invocation
+      regex: 'Key::(Menu|F10)\b'
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      # Any of the attributes the module carries; the first item before
+      # them ends the search, so another item's cfg(test) exempts nothing.
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'
+        stopBy:
+          not:
+            any:
+              - kind: attribute_item
+              - kind: line_comment
+              - kind: block_comment
+ignores:
+  - "**/tests/**"
+  - "**/*tests.rs"
+  - src/menu.rs

@@ -11,6 +11,7 @@ pub mod links;
 pub mod notice;
 pub mod pick_list;
 pub mod popover_lifecycle;
+pub mod progress_pie;
 pub mod save_question;
 pub mod shortcuts_dialog;
 pub mod statement;

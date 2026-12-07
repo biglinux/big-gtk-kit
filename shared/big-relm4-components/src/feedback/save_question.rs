@@ -6,8 +6,6 @@
 use adw::prelude::*;
 use big_gtk_kit::alert::Alert;
 
-use super::confirm::focus_default_on_map;
-
 /// What the person chose when asked whether to save before leaving.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveAnswer {
@@ -56,7 +54,6 @@ pub fn ask_to_save(
     alert.set_response_appearance("save", adw::ResponseAppearance::Suggested);
     alert.set_default_response(Some("save"));
     alert.set_close_response("cancel");
-    focus_default_on_map(&alert);
     alert.choose(move |response| {
         answered(match response.as_str() {
             "review" => SaveAnswer::Review,

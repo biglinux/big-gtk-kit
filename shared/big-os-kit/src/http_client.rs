@@ -439,7 +439,7 @@ fn curl_bytes(
     deadline: Deadline,
     follow_redirects: bool,
 ) -> Result<HttpResponseBytes, HttpError> {
-    let mut process = spawn_curl(
+    let (process, mut stdout, parsed_headers) = curl_response(
         method,
         url,
         headers,
@@ -448,14 +448,6 @@ fn curl_bytes(
         deadline,
         follow_redirects,
     )?;
-    if let Some(body) = body {
-        write_request_body(&mut process, body)?;
-    }
-    let mut stdout = BufReader::new(process.stdout_take().ok_or(HttpError::Pipe("stdout"))?);
-    let parsed_headers = match read_final_headers(&mut stdout, follow_redirects) {
-        Ok(headers) => headers,
-        Err(error) => return Err(header_failure(process, error)),
-    };
     let bytes = read_capped(&mut stdout, max_bytes)?;
     wait_for_success(process)?;
     Ok(HttpResponseBytes {
@@ -474,7 +466,7 @@ fn curl_stream(
     deadline: Deadline,
     follow_redirects: bool,
 ) -> Result<HttpStreamResponse, HttpError> {
-    let mut process = spawn_curl(
+    let (process, stdout, parsed_headers) = curl_response(
         method,
         url,
         headers,
@@ -483,14 +475,6 @@ fn curl_stream(
         deadline,
         follow_redirects,
     )?;
-    if let Some(body) = body {
-        write_request_body(&mut process, body)?;
-    }
-    let mut stdout = BufReader::new(process.stdout_take().ok_or(HttpError::Pipe("stdout"))?);
-    let parsed_headers = match read_final_headers(&mut stdout, follow_redirects) {
-        Ok(headers) => headers,
-        Err(error) => return Err(header_failure(process, error)),
-    };
     Ok(HttpStreamResponse {
         status: parsed_headers.status,
         content_type: parsed_headers.content_type,
@@ -502,7 +486,9 @@ fn curl_stream(
     })
 }
 
-fn spawn_curl(
+/// Send the request and read the final answer's headers; the body is next on
+/// the returned output.
+fn curl_response(
     method: HttpMethod,
     url: &str,
     headers: &RequestHeaders<'_>,
@@ -510,7 +496,7 @@ fn spawn_curl(
     body: Option<&[u8]>,
     deadline: Deadline,
     follow_redirects: bool,
-) -> Result<CurlProcess, HttpError> {
+) -> Result<(CurlProcess, BufReader<ChildStdout>, CurlHeaders), HttpError> {
     validate_url(url)?;
     let mut command = base_curl(deadline, headers.user_agent)?;
     restrict_protocols(&mut command, url);
@@ -543,10 +529,18 @@ fn spawn_curl(
         .stdout(Stdio::piped())
         .spawn()
         .map_err(HttpError::Spawn)?;
-    Ok(CurlProcess {
+    let mut process = CurlProcess {
         child,
         request_config: Some(request_config),
-    })
+    };
+    if let Some(body) = body {
+        write_request_body(&mut process, body)?;
+    }
+    let mut stdout = BufReader::new(process.stdout_take().ok_or(HttpError::Pipe("stdout"))?);
+    match read_final_headers(&mut stdout, follow_redirects) {
+        Ok(parsed_headers) => Ok((process, stdout, parsed_headers)),
+        Err(error) => Err(header_failure(process, error)),
+    }
 }
 
 /// HTTP and HTTPS only, redirects included: no `file://` or other scheme, and

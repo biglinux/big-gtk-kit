@@ -116,8 +116,10 @@ fn ask(
 /// and [`choose_future`](Self::choose_future), on the parent it was made for:
 /// a dialog once shown as a sheet cannot be shown in a window of its own.
 ///
-/// Opened as a sheet, it places the focus as a [`Dialog`](crate::dialog::Dialog)
-/// does, the default response standing for the default widget.
+/// Each opening, as a sheet or in a window of its own, places the focus as a
+/// [`Dialog`](crate::dialog::Dialog) does, the default response standing for
+/// the default widget: never on a destructive answer that is not the default
+/// while another answer can take the keyboard.
 ///
 /// An `Alert` kept past its closing may hold the dialog while it asks
 /// something else: its [`close`](Self::close) then does nothing, and a
@@ -247,10 +249,11 @@ impl Alert {
                 let pane = pane.clone();
                 dialog.connect_notify_local(Some(property), move |_, _| follow_body(&pane));
             }
-            // Ahead of the map handler of `give_back_once_left`: the focus it
-            // gives a reused dialog needs the pane open for an entry.
+            // Ahead of the map handler of `focus_on_map`: the focus it gives a
+            // reused dialog needs the pane open for an entry.
             dialog.connect_map(move |_| follow_body(&pane));
         }
+        crate::dialog::focus_on_map(&dialog);
         if pooled {
             let handed = Rc::clone(&kept);
             crate::dialog::give_back_once_left(&dialog, &kept.opening, move |dialog, number| {
@@ -767,6 +770,92 @@ mod tests {
         pump();
         assert!(next.parent().is_some(), "presented in a window of its own");
         next.force_close();
+        pump();
+    }
+
+    /// With no default answer, the keyboard never rests on a destructive one,
+    /// as a sheet or in a window of its own: it goes to the first other answer.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn destructive_answer_never_focused() {
+        init();
+        crate::dialog::install();
+        let window = adw::Window::new();
+        window.present();
+        let plain = gtk::Window::new();
+        plain.present();
+        // The focus, and the dialog that asked, once it has left its window.
+        let focused = |over: &gtk::Widget| {
+            let alert = Alert::new(Some(over), Some("Delete?"), None);
+            alert.add_responses(&[("delete", "Delete"), ("cancel", "Cancel")]);
+            alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+            alert.present();
+            pump();
+            let focus = alert
+                .dialog()
+                .focus()
+                .and_downcast::<gtk::Button>()
+                .and_then(|button| button.label())
+                .map(String::from);
+            let shown = alert.dialog().clone();
+            drop(alert);
+            shown.close();
+            while shown.parent().is_some() {
+                pump();
+            }
+            pump();
+            (focus, shown)
+        };
+        for over in [
+            window.clone().upcast::<gtk::Widget>(),
+            plain.clone().upcast(),
+        ] {
+            let (first, asked) = focused(&over);
+            let (again, asked_again) = focused(&over);
+            let name = over.type_().name();
+            assert_eq!(first.as_deref(), Some("Cancel"), "first map over {name}");
+            assert_eq!(again.as_deref(), Some("Cancel"), "next map over {name}");
+            // A sheet asks again with the same dialog, mapped a second time.
+            assert_eq!(
+                asked == asked_again,
+                over.is::<adw::Window>(),
+                "over {name}"
+            );
+        }
+        window.destroy();
+        plain.destroy();
+    }
+
+    /// An alert in a window of its own opens with the keyboard in the field it
+    /// asks for, as a sheet does, not on an answer.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn windowed_alert_focuses_field() {
+        init();
+        crate::dialog::install();
+        let plain = gtk::Window::new();
+        plain.present();
+        let entry = gtk::Entry::new();
+        let alert = Alert::builder(Some(&plain))
+            .heading("Rename?")
+            .extra_child(&entry)
+            .default_response("rename")
+            .close_response("cancel")
+            .build();
+        alert.add_responses(&[("cancel", "Cancel"), ("rename", "Rename")]);
+        alert.present();
+        pump();
+        let window = alert
+            .root()
+            .and_downcast::<gtk::Window>()
+            .expect("its own window");
+        assert!(window != plain, "shown in a window of its own");
+        let focus = gtk::prelude::GtkWindowExt::focus(&window).expect("a focus");
+        assert!(
+            focus == entry.clone().upcast::<gtk::Widget>() || focus.is_ancestor(&entry),
+            "the field has the keyboard, not {focus:?}"
+        );
+        alert.force_close();
         pump();
     }
 

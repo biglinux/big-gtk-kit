@@ -516,10 +516,7 @@ fn draw_cells(snapshot: &gtk::Snapshot, item: &Item<'_>) {
     if geometry.columns.is_empty() {
         return;
     }
-    let mut color = item.palette.get(Role::Text);
-    if item.content.dimmed {
-        color.set_alpha(color.alpha() * 0.7);
-    }
+    let color = dimmed_if(item, item.palette.get(Role::Text));
     let pad = geometry.padding as f32;
     let spans = column_spans(geometry, item.size.0, item.rtl);
     for ((column, (x, width)), layout) in geometry.columns.iter().zip(spans).zip(item.cells) {
@@ -709,16 +706,18 @@ fn append_texture(
     }
 }
 
+/// `color`, faded for an item shown dimmed.
+fn dimmed_if(item: &Item<'_>, mut color: gdk::RGBA) -> gdk::RGBA {
+    if item.content.dimmed {
+        color.set_alpha(color.alpha() * 0.7);
+    }
+    color
+}
+
 fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
     let geometry = item.geometry;
     let palette = item.palette;
     let words = text_box(geometry, item.primary.1, item.rtl);
-    let dim = |mut color: gdk::RGBA| {
-        if item.content.dimmed {
-            color.set_alpha(color.alpha() * 0.7);
-        }
-        color
-    };
     let (_, title) = item.title.pixel_extents();
     let title_h = title.height() as f32;
     let title_color = if item.content.emphasized {
@@ -736,7 +735,7 @@ fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
     };
     snapshot.save();
     snapshot.translate(&graphene::Point::new(words.x(), top));
-    snapshot.append_layout(item.title, &dim(title_color));
+    snapshot.append_layout(item.title, &dimmed_if(item, title_color));
     snapshot.restore();
     if let Some(subtitle) = item.subtitle {
         // Right under the name, whatever lines it took: a grid row is as tall
@@ -744,7 +743,7 @@ fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
         // lines a short name does not have would fall outside it.
         snapshot.save();
         snapshot.translate(&graphene::Point::new(words.x(), top + title_h));
-        snapshot.append_layout(subtitle, &dim(palette.get(Role::TextDim)));
+        snapshot.append_layout(subtitle, &dimmed_if(item, palette.get(Role::TextDim)));
         snapshot.restore();
     }
 }
@@ -818,19 +817,13 @@ fn draw_badge(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect, 
         }
         Glyph::Icon(name) => {
             let side = (d * 0.7).round();
-            let paintable = crate::icons::symbolic(item.display, name, side as i32, item.scale);
-            snapshot.save();
-            snapshot.translate(&graphene::Point::new(
-                disc.x() + (d - side) / 2.0,
-                disc.y() + (d - side) / 2.0,
-            ));
-            paintable.snapshot_symbolic(
-                snapshot.upcast_ref::<gdk::Snapshot>(),
-                f64::from(side),
-                f64::from(side),
-                &[gdk::RGBA::WHITE],
+            symbolic_at(
+                snapshot,
+                item,
+                name,
+                &fitted((side, side), &disc),
+                gdk::RGBA::WHITE,
             );
-            snapshot.restore();
         }
     }
 }
@@ -871,29 +864,13 @@ fn draw_tick(snapshot: &gtk::Snapshot, item: &Item<'_>, on: bool) {
         ring(snapshot, &disc, d / 2.0, 1.0, palette.get(Role::TickBorder));
     }
     let side = 12.0;
-    let paintable = crate::icons::symbolic(
-        item.display,
-        "object-select-symbolic",
-        side as i32,
-        item.scale,
-    );
     let fg = if on {
         palette.get(Role::TickOnFg)
     } else {
         palette.get(Role::TickBorder)
     };
-    snapshot.save();
-    snapshot.translate(&graphene::Point::new(
-        disc.x() + (d - side) / 2.0,
-        disc.y() + (d - side) / 2.0,
-    ));
-    paintable.snapshot_symbolic(
-        snapshot.upcast_ref::<gdk::Snapshot>(),
-        f64::from(side),
-        f64::from(side),
-        &[fg],
-    );
-    snapshot.restore();
+    let spot = fitted((side, side), &disc);
+    symbolic_at(snapshot, item, "object-select-symbolic", &spot, fg);
 }
 
 /// A layout for the item's name in `width` pixels.

@@ -512,6 +512,12 @@ fn configure(adjustment: &gtk::Adjustment, content: f32, page: f32, step: f32) {
 }
 
 impl ItemView {
+    /// Ask `read` about the items as they are laid out: the sections over the
+    /// metrics.
+    pub(crate) fn with_runs<R>(&self, read: impl FnOnce(&layout::Runs<'_>) -> R) -> R {
+        read(&self.sections.borrow().over(&self.metrics.borrow()))
+    }
+
     fn hadjustment(&self) -> Option<gtk::Adjustment> {
         self.hadjustment
             .borrow()

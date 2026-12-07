@@ -35,12 +35,7 @@ pub fn open_regular_no_follow(path: &Path) -> std::io::Result<File> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "expected a regular file",
-        ));
-    }
+    refuse_irregular(&file)?;
     Ok(file)
 }
 
@@ -251,10 +246,10 @@ fn open_owned_folder<Fd: std::os::fd::AsFd, P: rustix::path::Arg>(
         ));
     }
     // Through the descriptor, so the folder opened is the one whose mode changed.
-    let named = format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&place));
-    rustix::fs::chmod(named.as_str(), Mode::RWXU)?;
+    let named = descriptor_path(&place);
+    rustix::fs::chmod(&named, Mode::RWXU)?;
     Ok(rustix::fs::open(
-        named.as_str(),
+        &named,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )?)
@@ -460,13 +455,7 @@ pub fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, BigBoundedRe
 /// regular file, or for a read failure; [`BigBoundedReadError::TooLarge`]
 /// when it holds more than `max_bytes`, even when it grows while read.
 pub fn read_bounded_from(file: File, max_bytes: u64) -> Result<Vec<u8>, BigBoundedReadError> {
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "expected a regular file",
-        )
-        .into());
-    }
+    refuse_irregular(&file)?;
     let mut bytes = Vec::new();
     let mut limited: Take<File> = file.take(max_bytes.saturating_add(1));
     limited.read_to_end(&mut bytes)?;
@@ -487,22 +476,16 @@ pub fn read_bounded_from(file: File, max_bytes: u64) -> Result<Vec<u8>, BigBound
 /// The open error; `InvalidInput` for anything but a regular file, which is
 /// never opened; `Unsupported` where `/proc` is not mounted.
 pub fn open_regular(path: &Path) -> std::io::Result<File> {
-    use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let named = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_PATH)
         .open(path)?;
-    if !named.metadata()?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "expected a regular file",
-        ));
-    }
+    refuse_irregular(&named)?;
     fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOCTTY)
-        .open(format!("/proc/self/fd/{}", named.as_raw_fd()))
+        .open(descriptor_path(&named))
         .map_err(|error| {
             // The descriptor's link names the inode even once it is unlinked,
             // so a missing link is a missing /proc.
@@ -632,6 +615,27 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<(
     fs::rename(from, to)
 }
 
+/// `InvalidInput` unless `file` is a regular file.
+fn refuse_irregular(file: &File) -> std::io::Result<()> {
+    if file.metadata()?.is_file() {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "expected a regular file",
+        ))
+    }
+}
+
+/// The `/proc/self/fd` path naming `descriptor`'s open file, which keeps
+/// reaching that file once it is renamed or unlinked, for as long as the
+/// descriptor stays open.
+#[must_use]
+pub fn descriptor_path(descriptor: &(impl std::os::fd::AsFd + ?Sized)) -> PathBuf {
+    use std::os::fd::AsRawFd as _;
+    PathBuf::from(format!("/proc/self/fd/{}", descriptor.as_fd().as_raw_fd()))
+}
+
 /// Atomically rename a filesystem entry without replacing an existing target.
 ///
 /// Linux `renameat2(RENAME_NOREPLACE)` keeps this safe on filesystems where
@@ -639,8 +643,9 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<(
 /// the flag with `EINVAL` (a kernel or filesystem without it says `ENOSYS` or
 /// `EOPNOTSUPP`): there a file is linked under the new name, which
 /// fails when the name is taken, then unlinked from the old one, so a power
-/// cut between the two leaves it under both names. A folder cannot be linked
-/// and keeps the `EINVAL`. Callers must never degrade to an overwriting rename.
+/// cut between the two leaves it under both names. A folder cannot be linked,
+/// and it, like a file whose link is refused too, returns the rename's own
+/// error: that filesystem needs a copy, never an overwriting rename.
 ///
 /// # Errors
 ///
@@ -673,7 +678,19 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     if fs::symlink_metadata(from)?.is_dir() {
         return Err(error);
     }
-    rename_by_link(from, to)
+    match rename_by_link(from, to) {
+        // No hard links either (FAT and many FUSE servers): the rename's own
+        // error tells the caller this filesystem needs a copy.
+        Err(link_error)
+            if matches!(
+                link_error.raw_os_error(),
+                Some(libc::EPERM | libc::EOPNOTSUPP | libc::ENOSYS)
+            ) =>
+        {
+            Err(error)
+        }
+        result => result,
+    }
 }
 
 /// [`rename_no_replace`] for a file where `renameat2` takes no flags: linked

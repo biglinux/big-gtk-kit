@@ -270,7 +270,7 @@ pub fn action_groups_from_menu_model(menu: &impl IsA<gio::MenuModel>) -> Vec<Big
     groups
 }
 
-fn menu_item_string(
+pub(super) fn menu_item_string(
     menu: &impl IsA<gio::MenuModel>,
     index: i32,
     attribute: &str,
@@ -315,8 +315,7 @@ fn collect_action_groups_from_menu_model(
 }
 
 pub(super) fn menu_model_label_attribute(menu: &gio::MenuModel, index: i32) -> Option<String> {
-    menu.item_attribute_value(index, "label", Some(glib::VariantTy::STRING))
-        .and_then(|value| value.get::<String>())
+    menu_item_string(menu, index, "label")
 }
 
 pub(super) fn menu_model_action_item(
@@ -386,7 +385,7 @@ pub(super) fn menu_model_range(menu: &gio::MenuModel, index: i32) -> Option<(f64
         .and_then(|value| value.get::<(f64, f64, f64)>())
 }
 
-fn detailed_action_name(
+pub(super) fn detailed_action_name(
     action_name: &str,
     target_value: Option<&glib::Variant>,
 ) -> Option<glib::GString> {

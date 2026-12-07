@@ -635,6 +635,30 @@ fn folder_rename_without_renameat2_is_refused() {
     let _ = fs::remove_dir_all(dir);
 }
 
+/// Where neither `renameat2` flags nor hard links work, the rename's `EINVAL`
+/// comes back, which callers take as their cue to copy.
+#[test]
+fn file_rename_without_flag_or_link_reports_einval() {
+    let dir = file_io_test_dir("rename-no-flag-no-link");
+    let source = dir.join("source");
+    fs::write(&source, "kept").unwrap();
+    let target = dir.join("target");
+    let moved = std::thread::spawn({
+        let (source, target) = (source.clone(), target.clone());
+        move || {
+            crate::storage::tests::refuse_on_this_thread(libc::SYS_renameat2, libc::EINVAL);
+            crate::storage::tests::refuse_on_this_thread(libc::SYS_linkat, libc::EPERM);
+            rename_no_replace(&source, &target).map_err(|error| error.raw_os_error())
+        }
+    })
+    .join()
+    .unwrap();
+    assert_eq!(moved, Err(Some(libc::EINVAL)));
+    assert_eq!(fs::read_to_string(&source).unwrap(), "kept");
+    assert!(!target.exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
 /// A lock file is made private, and a second name for it is refused: a
 /// lock reached through a hard link may be some other file of the user's.
 #[test]
@@ -733,4 +757,18 @@ fn remove_tree_stays_inside() {
     let _ = remove_tree(&parent);
     assert!(moved.is_ok(), "no move during the walk: {moved:?}");
     assert!(kept, "the walk deleted a file outside its tree");
+}
+
+/// The path names the open file itself: it still reads it once the file is
+/// renamed.
+#[test]
+fn descriptor_path_follows_renamed_file() {
+    let path = std::env::temp_dir().join(format!("big-os-kit-fd-{}", std::process::id()));
+    let moved = path.with_added_extension("moved");
+    fs::write(&path, b"held").unwrap();
+    let file = File::open(&path).unwrap();
+    fs::rename(&path, &moved).unwrap();
+    let read = fs::read(descriptor_path(&file));
+    fs::remove_file(&moved).unwrap();
+    assert_eq!(read.unwrap(), b"held");
 }

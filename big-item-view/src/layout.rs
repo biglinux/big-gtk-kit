@@ -94,12 +94,9 @@ pub struct Metrics {
     pitch_y: f32,
     viewport: (f32, f32),
     rtl: bool,
-    /// Where each column of a column flow starts, then where the last one
-    /// ends; `None` when every column is `pitch_x` wide.
-    starts: Option<Rc<[f32]>>,
-    /// Where each row of a grid starts, then where the last one ends; `None`
-    /// when every row is `pitch_y` tall.
-    row_starts: Option<Rc<[f32]>>,
+    /// Where each line (a grid's row, a column flow's column) starts, then
+    /// where the last one ends; `None` when every line is the pitch apart.
+    line_starts: Option<Rc<[f32]>>,
 }
 
 impl Default for Metrics {
@@ -164,8 +161,7 @@ impl Metrics {
             pitch_y,
             viewport: (width, height),
             rtl,
-            starts: None,
-            row_starts: None,
+            line_starts: None,
         }
     }
 
@@ -175,87 +171,66 @@ impl Metrics {
     /// is left as it is.
     #[must_use]
     pub fn fit_rows(mut self, height: impl Fn(u32) -> f32) -> Self {
-        if !matches!(self.flow, Flow::RowMajor { .. }) {
-            return self;
+        if matches!(self.flow, Flow::RowMajor { .. }) {
+            self.line_starts = Some(self.line_starts(height, self.pitch_y));
         }
-        let lanes = self.lanes.max(1);
-        let mut starts = Vec::with_capacity(self.lines() as usize + 1);
-        let mut y = 0.0_f32;
-        starts.push(y);
-        for line in 0..self.lines() {
-            let first = line * lanes;
-            let last = (first + lanes).min(self.n);
-            y += (first..last)
-                .map(&height)
-                .fold(1.0_f32, f32::max)
-                .min(self.pitch_y);
-            starts.push(y);
-        }
-        self.row_starts = Some(starts.into());
         self
-    }
-
-    /// Where row `line` of a grid starts and how tall it is.
-    fn row(&self, line: u32) -> (f32, f32) {
-        match &self.row_starts {
-            Some(starts) => {
-                let at = |index: u32| starts.get(index as usize).copied().unwrap_or(0.0);
-                (at(line), at(line + 1) - at(line))
-            }
-            None => (line as f32 * self.pitch_y, self.pitch_y),
-        }
-    }
-
-    /// The grid row that `y` falls in, which may be one past the last.
-    fn row_at(&self, y: f32) -> u32 {
-        match &self.row_starts {
-            Some(starts) => starts
-                .partition_point(|start| *start <= y)
-                .saturating_sub(1) as u32,
-            None => (y / self.pitch_y).floor() as u32,
-        }
     }
 
     /// Give each column of a column flow the width of its widest item,
     /// `width(position)`, and never less than one pixel. A grid is left as it is.
     #[must_use]
     pub fn fit_columns(mut self, width: impl Fn(u32) -> f32) -> Self {
-        if self.flow != Flow::ColumnMajor {
-            return self;
+        if self.flow == Flow::ColumnMajor {
+            self.line_starts = Some(self.line_starts(width, f32::INFINITY));
         }
-        let lanes = self.lanes.max(1);
-        let mut starts = Vec::with_capacity(self.lines() as usize + 1);
-        let mut x = 0.0_f32;
-        starts.push(x);
-        for line in 0..self.lines() {
-            let first = line * lanes;
-            let last = (first + lanes).min(self.n);
-            x += (first..last).map(&width).fold(1.0_f32, f32::max);
-            starts.push(x);
-        }
-        self.starts = Some(starts.into());
         self
     }
 
-    /// Where column `line` starts and how wide it is.
-    fn column(&self, line: u32) -> (f32, f32) {
-        match &self.starts {
+    /// The distance between two lines that were not fitted.
+    fn line_pitch(&self) -> f32 {
+        match self.flow {
+            Flow::RowMajor { .. } => self.pitch_y,
+            Flow::ColumnMajor => self.pitch_x,
+        }
+    }
+
+    /// Where line `line` starts and how large it is along the scroll direction.
+    fn line(&self, line: u32) -> (f32, f32) {
+        match &self.line_starts {
             Some(starts) => {
                 let at = |index: u32| starts.get(index as usize).copied().unwrap_or(0.0);
                 (at(line), at(line + 1) - at(line))
             }
-            None => (line as f32 * self.pitch_x, self.pitch_x),
+            None => (line as f32 * self.line_pitch(), self.line_pitch()),
         }
     }
 
-    /// The column that `x` falls in, which may be one past the last.
-    fn column_at(&self, x: f32) -> u32 {
-        match &self.starts {
+    /// The line that `offset` along the scroll direction falls in, which may
+    /// be one past the last.
+    fn line_at(&self, offset: f32) -> u32 {
+        match &self.line_starts {
             Some(starts) => starts
-                .partition_point(|start| *start <= x)
+                .partition_point(|start| *start <= offset)
                 .saturating_sub(1) as u32,
-            None => (x / self.pitch_x).floor() as u32,
+            None => (offset / self.line_pitch()).floor() as u32,
         }
+    }
+
+    /// Where each line starts, then where the last one ends: each as large as
+    /// the largest `extent` of its items, at least one pixel and at most `most`.
+    fn line_starts(&self, extent: impl Fn(u32) -> f32, most: f32) -> Rc<[f32]> {
+        let lanes = self.lanes.max(1);
+        let mut starts = Vec::with_capacity(self.lines() as usize + 1);
+        let mut at = 0.0_f32;
+        starts.push(at);
+        for line in 0..self.lines() {
+            let first = line * lanes;
+            let last = (first + lanes).min(self.n);
+            at += (first..last).map(&extent).fold(1.0_f32, f32::max).min(most);
+            starts.push(at);
+        }
+        starts.into()
     }
 
     /// How many items there are.
@@ -290,23 +265,11 @@ impl Metrics {
     /// The size of everything laid out, which is what the scrollbars measure.
     #[must_use]
     pub fn content_size(&self) -> (f32, f32) {
-        let lines = self.lines() as f32;
+        let along = self.line(self.lines()).0;
         match self.flow {
             // A line may be wider than the room (a list with columns).
-            Flow::RowMajor { .. } => (
-                self.viewport.0.max(self.pitch_x * self.lanes as f32),
-                self.row_starts
-                    .as_ref()
-                    .and_then(|starts| starts.last().copied())
-                    .unwrap_or(lines * self.pitch_y),
-            ),
-            Flow::ColumnMajor => (
-                self.starts
-                    .as_ref()
-                    .and_then(|starts| starts.last().copied())
-                    .unwrap_or(lines * self.pitch_x),
-                self.viewport.1,
-            ),
+            Flow::RowMajor { .. } => (self.viewport.0.max(self.pitch_x * self.lanes as f32), along),
+            Flow::ColumnMajor => (along, self.viewport.1),
         }
     }
 
@@ -319,11 +282,11 @@ impl Metrics {
         let (line, lane) = (position / self.lanes, position % self.lanes);
         let (x, y, width, height) = match self.flow {
             Flow::RowMajor { .. } => {
-                let (y, height) = self.row(line);
+                let (y, height) = self.line(line);
                 (lane as f32 * self.pitch_x, y, self.pitch_x, height)
             }
             Flow::ColumnMajor => {
-                let (x, width) = self.column(line);
+                let (x, width) = self.line(line);
                 (x, lane as f32 * self.pitch_y, width, self.pitch_y)
             }
         };
@@ -352,8 +315,8 @@ impl Metrics {
             return None;
         }
         let (col, row) = match self.flow {
-            Flow::RowMajor { .. } => ((x / self.pitch_x).floor() as u32, self.row_at(y)),
-            Flow::ColumnMajor => (self.column_at(x), (y / self.pitch_y).floor() as u32),
+            Flow::RowMajor { .. } => ((x / self.pitch_x).floor() as u32, self.line_at(y)),
+            Flow::ColumnMajor => (self.line_at(x), (y / self.pitch_y).floor() as u32),
         };
         let position = match self.flow {
             Flow::RowMajor { .. } => {
@@ -375,32 +338,20 @@ impl Metrics {
     /// The items at least partly inside the viewport scrolled to `scroll`.
     #[must_use]
     pub fn visible_range(&self, scroll: (f32, f32)) -> Range<u32> {
-        let (first, last) = match self.flow {
-            Flow::RowMajor { .. } => {
-                let along = scroll.1.max(0.0);
-                let end = along + self.viewport.1;
-                let last = self.row_at(end);
-                // A row that ends exactly at the edge is not on screen.
-                let last = if self.row(last).0 < end {
-                    last + 1
-                } else {
-                    last
-                };
-                (self.row_at(along), last)
-            }
-            Flow::ColumnMajor => {
-                let along = scroll.0.max(0.0);
-                let end = along + self.viewport.0;
-                let last = self.column_at(end);
-                // A column that ends exactly at the edge is not on screen.
-                let last = if self.column(last).0 < end {
-                    last + 1
-                } else {
-                    last
-                };
-                (self.column_at(along), last)
-            }
+        let (along, room) = match self.flow {
+            Flow::RowMajor { .. } => (scroll.1, self.viewport.1),
+            Flow::ColumnMajor => (scroll.0, self.viewport.0),
         };
+        let along = along.max(0.0);
+        let end = along + room;
+        let last = self.line_at(end);
+        // A line that ends exactly at the edge is not on screen.
+        let last = if self.line(last).0 < end {
+            last + 1
+        } else {
+            last
+        };
+        let first = self.line_at(along);
         let start = first.saturating_mul(self.lanes).min(self.n);
         let end = last.saturating_mul(self.lanes).min(self.n);
         start..end
@@ -414,15 +365,15 @@ impl Metrics {
         let mut found = Vec::new();
         let (first_line, last_line, lane_axis_start, lane_axis_end, lane_pitch) = match self.flow {
             Flow::RowMajor { .. } => (
-                self.row_at(band.y) as f32,
-                self.row_at(band.y + band.height) as f32 + 1.0,
+                self.line_at(band.y) as f32,
+                self.line_at(band.y + band.height) as f32 + 1.0,
                 band.x,
                 band.x + band.width,
                 self.pitch_x,
             ),
             Flow::ColumnMajor => (
-                self.column_at(band.x) as f32,
-                self.column_at(band.x + band.width) as f32 + 1.0,
+                self.line_at(band.x) as f32,
+                self.line_at(band.x + band.width) as f32 + 1.0,
                 band.y,
                 band.y + band.height,
                 self.pitch_y,
@@ -465,10 +416,23 @@ impl Metrics {
         let last = self.n - 1;
         let from = from.min(last);
         let lanes = self.lanes.max(1);
-        let page_lines = match self.flow {
-            Flow::RowMajor { .. } => (self.viewport.1 / self.pitch_y).floor().max(1.0) as u32,
-            Flow::ColumnMajor => (self.viewport.0 / self.pitch_x).floor().max(1.0) as u32,
+        let room = match self.flow {
+            Flow::RowMajor { .. } => self.viewport.1,
+            Flow::ColumnMajor => self.viewport.0,
         };
+        // A page is the whole lines a screenful holds from the cursor's line
+        // on, or back to and including it.
+        let line = from / lanes;
+        let (start, size) = self.line(line);
+        let page_forward = self.line_at(start + room).saturating_sub(line).max(1);
+        let edge = start + size - room;
+        let first = self.line_at(edge);
+        let first = if self.line(first).0 < edge {
+            first + 1
+        } else {
+            first
+        };
+        let page_back = (line + 1).saturating_sub(first).max(1);
         let (along_line, across_line) = match self.flow {
             // Along the line = the horizontal neighbors in a grid.
             Flow::RowMajor { .. } => (1, lanes),
@@ -488,8 +452,8 @@ impl Metrics {
             Step::Next => (0, along_line),
             Step::Up => (across_line, 0),
             Step::Down => (0, across_line),
-            Step::PageBack => (page_lines * lanes, 0),
-            Step::PageForward => (0, page_lines * lanes),
+            Step::PageBack => (page_back * lanes, 0),
+            Step::PageForward => (0, page_forward * lanes),
             Step::First => return Some(0),
             Step::Last => return Some(last),
         };

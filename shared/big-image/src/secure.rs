@@ -438,12 +438,10 @@ fn stage_source(path: &Path, max_bytes: u64) -> Result<StagedSource, BigImageErr
 }
 
 fn link_private_decode_path(source_path: &Path, file: File) -> std::io::Result<StagedSource> {
-    use std::os::fd::AsRawFd as _;
-
     let private_directory = create_private_directory()?;
     let decode_path = private_directory.join(format!("image{}", safe_decode_suffix(source_path)));
     if let Err(error) =
-        std::os::unix::fs::symlink(format!("/proc/self/fd/{}", file.as_raw_fd()), &decode_path)
+        std::os::unix::fs::symlink(big_os_kit::file_io::descriptor_path(&file), &decode_path)
     {
         let _ = std::fs::remove_dir(&private_directory);
         return Err(error);
@@ -684,20 +682,17 @@ impl SandboxedAnimation {
                 }
             })?;
         validate_display_dimensions(frame.width(), frame.height())?;
-        let frame_width =
-            i32::try_from(frame.width()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let frame_height =
-            i32::try_from(frame.height()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let stride =
-            usize::try_from(frame.stride()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let mut image = pack_rows_to_rgba(frame.buf_slice(), frame_width, frame_height, stride)
-            .ok_or(BigImageError::InvalidBytePixels)?;
-        image.cicp = super::frame_cicp(&frame);
         Ok(super::BigAnimationFrame {
-            image,
+            image: pack_frame(&frame)?,
             delay: super::displayed_delay(frame.delay()),
         })
     }
+}
+
+/// Whether a source of `mime` type is decoded by our reduce-decoding JPEG
+/// loader, which honors a clip and a bound on the stored pixels.
+fn reduce_loader_serves(mime: &str) -> bool {
+    mime == "image/jpeg" && crate::large_jpeg_source_enabled()
 }
 
 /// Stage `spec` for an animated decode; blocking, so it belongs on a worker.
@@ -733,7 +728,7 @@ impl SandboxedRegionDecoder {
         let mut loader = staged_loader(&spec);
         loader.accepted_memory_formats(glycin::MemoryFormatSelection::R8g8b8a8);
         let image = loader.load().await.map_err(load_failure)?;
-        if !(image.mime_type().as_str() == "image/jpeg" && crate::large_jpeg_source_enabled()) {
+        if !reduce_loader_serves(image.mime_type().as_str()) {
             return Ok(None);
         }
         // A clip is in the source's stored pixels, but glycin turns the delivered
@@ -787,16 +782,7 @@ impl SandboxedRegionDecoder {
             .await
             .map_err(|_| BigImageError::SandboxedDecodeFailed)?;
         validate_display_dimensions(frame.width(), frame.height())?;
-        let frame_width =
-            i32::try_from(frame.width()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let frame_height =
-            i32::try_from(frame.height()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let stride =
-            usize::try_from(frame.stride()).map_err(|_| BigImageError::InvalidBytePixels)?;
-        let mut image = pack_rows_to_rgba(frame.buf_slice(), frame_width, frame_height, stride)
-            .ok_or(BigImageError::InvalidBytePixels)?;
-        image.cicp = super::frame_cicp(&frame);
-        Ok(image)
+        pack_frame(&frame)
     }
 }
 
@@ -876,6 +862,15 @@ fn frame_to_rgba(
     if frame_width > target_width || frame_height > target_height {
         return frame_to_rgba_scaled(frame, target_width, target_height);
     }
+    pack_frame(frame)
+}
+
+/// Pack a delivered RGB or RGBA glycin frame as it is into a
+/// [`BigRgbaImage`], with its color space.
+fn pack_frame(frame: &glycin::Frame) -> Result<BigRgbaImage, BigImageError> {
+    let frame_width = i32::try_from(frame.width()).map_err(|_| BigImageError::InvalidBytePixels)?;
+    let frame_height =
+        i32::try_from(frame.height()).map_err(|_| BigImageError::InvalidBytePixels)?;
     let stride = usize::try_from(frame.stride()).map_err(|_| BigImageError::InvalidBytePixels)?;
     let opaque = frame.memory_format() == glycin::MemoryFormat::R8g8b8;
     let mut image = if opaque {
@@ -971,7 +966,7 @@ async fn load_frame_sandboxed(
     // delivers a small frame from a huge source, so the source-pixel cap that
     // guards against full-resolution decodes can be lifted for JPEG then. The
     // delivered frame is then held to `max_pixels` below.
-    let large_jpeg = mime.as_str() == "image/jpeg" && crate::large_jpeg_source_enabled();
+    let large_jpeg = reduce_loader_serves(mime.as_str());
     let source_cap = if large_jpeg {
         LARGE_JPEG_MAX_SOURCE_PIXELS
     } else {

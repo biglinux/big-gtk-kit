@@ -354,20 +354,8 @@ fn swatch(color: &str) -> gtk::DrawingArea {
         .build();
     area.set_accessible_role(gtk::AccessibleRole::Presentation);
     area.set_draw_func(move |_, cr, width, height| {
-        let radius = f64::from(width.min(height)) / 2.0;
-        cr.arc(
-            f64::from(width) / 2.0,
-            f64::from(height) / 2.0,
-            radius - 0.5,
-            0.0,
-            std::f64::consts::TAU,
-        );
-        cr.set_source_rgba(
-            f64::from(fill.red()),
-            f64::from(fill.green()),
-            f64::from(fill.blue()),
-            f64::from(fill.alpha()),
-        );
+        crate::shape::disc(cr, width, height, 0.5);
+        cr.set_source_color(&fill);
         let _ = cr.fill_preserve();
         cr.set_source_rgba(0.0, 0.0, 0.0, 0.18);
         cr.set_line_width(1.0);

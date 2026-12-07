@@ -16,7 +16,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rustix::fs::{AtFlags, Mode, OFlags, Statx, StatxFlags, StatxTimestamp};
+use rustix::fs::{AtFlags, Mode, OFlags, Statx, StatxAttributes, StatxFlags, StatxTimestamp};
 
 use serde::{Deserialize, Serialize};
 
@@ -150,6 +150,9 @@ pub struct DirectoryListingEntry {
     pub link_broken: bool,
     /// Whether the entry itself is a regular file.
     pub is_file: bool,
+    /// Whether a mount sits on this name: a disk, partition, share or bind
+    /// mount. Never a symbolic link, which is not followed.
+    pub is_mount_root: bool,
     /// Byte length from symlink metadata.
     pub size: u64,
     /// Modification time from symlink metadata, or the Unix epoch when the
@@ -217,6 +220,7 @@ impl DirectoryListingEntry {
             targets_directory,
             link_broken,
             is_file: kind == libc::S_IFREG,
+            is_mount_root: stat.stx_attributes.contains(StatxAttributes::MOUNT_ROOT),
             size: stat.stx_size,
             modified: system_time(stat.stx_mtime),
             created_seconds: has_birth
@@ -627,6 +631,33 @@ mod tests {
         assert_eq!(access, 1_700_000_000);
         assert_eq!(entry.accessed_seconds, access);
         assert_eq!(entry.created_seconds, (birth != 0).then_some(birth));
+    }
+
+    /// The mounts in `/dev` are the ones `mountpoint` from util-linux names.
+    #[test]
+    fn mounts_match_mountpoint() {
+        let entries = read_directory_listing(Path::new("/dev")).unwrap();
+        let mut mounts = 0;
+        for entry in entries.iter().filter(|entry| entry.is_dir) {
+            let mounted = crate::subprocess::BigSubprocessSpec::builder()
+                .program("mountpoint")
+                .arg("-q")
+                .arg(&entry.path)
+                .build()
+                .run()
+                .unwrap()
+                .status
+                .success();
+            assert_eq!(entry.is_mount_root, mounted, "{}", entry.path.display());
+            mounts += usize::from(mounted);
+        }
+        assert!(mounts > 0, "no mount in /dev to compare");
+        assert!(
+            entries
+                .iter()
+                .filter(|entry| entry.is_symlink)
+                .all(|entry| !entry.is_mount_root)
+        );
     }
 
     /// Entries that cannot be read are left out and the listing says it is

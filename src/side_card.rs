@@ -22,6 +22,8 @@ use gtk::{gdk, glib};
 
 use crate::widget_tree::descendants;
 
+/// The class every choice tile carries, which the card's keys look for.
+const TILE_CSS_CLASS: &str = "side-card-tile";
 /// The card's width; [`card`] holds its content to it.
 pub const CARD_WIDTH: i32 = 340;
 /// The space between the row and its card, crossed by the bridge, and the
@@ -148,10 +150,7 @@ pub enum CardEvent {
 
 /// The rows, their cards and which card is open.
 pub struct SideCards {
-    layer: gtk::Overlay,
-    rows: Vec<gtk::Widget>,
-    cards: Vec<gtk::ScrolledWindow>,
-    bridge: gtk::Box,
+    layer: CardLayer,
     open: Option<usize>,
 }
 
@@ -167,15 +166,17 @@ impl SideCards {
         cards: Vec<gtk::ScrolledWindow>,
         emit: impl Fn(CardEvent) + 'static,
     ) -> Self {
-        install_css();
         let emit: Rc<dyn Fn(CardEvent)> = Rc::new(emit);
-        for row in &rows {
-            row.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
-        }
-        for card in &cards {
-            card.set_visible(false);
-            card.set_halign(gtk::Align::Start);
-            card.set_valign(gtk::Align::Start);
+        let left = Rc::clone(&emit);
+        let pressed = Rc::clone(&emit);
+        let layer = CardLayer::new(
+            layer,
+            rows,
+            cards,
+            move || left(CardEvent::FocusLeft),
+            move |x, y| pressed(CardEvent::Pressed(x, y)),
+        );
+        for card in &layer.cards {
             // Ahead of the focused tile, which takes Enter for itself.
             let keys = gtk::EventControllerKey::new();
             keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -189,7 +190,7 @@ impl SideCards {
                             .and_then(|card| card.root())
                             .and_then(|root| root.focus())
                             .and_downcast::<gtk::CheckButton>()
-                            .filter(|tile| tile.has_css_class("side-card-tile"))
+                            .filter(|tile| tile.has_css_class(TILE_CSS_CLASS))
                         else {
                             return glib::Propagation::Proceed;
                         };
@@ -201,10 +202,6 @@ impl SideCards {
                 glib::Propagation::Stop
             });
             card.add_controller(keys);
-            let focus = gtk::EventControllerFocus::new();
-            let left = emit.clone();
-            focus.connect_leave(move |_| left(CardEvent::FocusLeft));
-            card.add_controller(focus);
             for tile in tiles(card.upcast_ref()) {
                 // Ahead of the tile's own click, which then picks it; the event
                 // comes back after it, through the owner.
@@ -221,32 +218,8 @@ impl SideCards {
                 });
                 tile.add_controller(click);
             }
-            layer.add_overlay(card);
         }
-        let bridge = gtk::Box::builder()
-            .visible(false)
-            .halign(gtk::Align::Start)
-            .valign(gtk::Align::Start)
-            .can_target(false)
-            .css_classes(["side-card-bridge"])
-            .build();
-        layer.add_overlay(&bridge);
-
-        // Observes presses without claiming them, so the press still reaches
-        // what is under it.
-        let presses = gtk::GestureClick::new();
-        presses.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let pressed = emit.clone();
-        presses.connect_pressed(move |_, _, x, y| pressed(CardEvent::Pressed(x, y)));
-        layer.add_controller(presses);
-
-        Self {
-            layer: layer.clone(),
-            rows,
-            cards,
-            bridge,
-            open: None,
-        }
+        Self { layer, open: None }
     }
 
     /// The row whose card is open.
@@ -264,15 +237,14 @@ impl SideCards {
                 // A card closed by a press reports leaving after the next one
                 // opened: only a focus outside the open card closes it.
                 if let Some(index) = self.open
-                    && !crate::focus::holds_focus(&self.cards[index])
+                    && self.layer.focus_outside(index)
                 {
                     self.close();
                 }
             }
             CardEvent::Pressed(x, y) => {
                 if let Some(index) = self.open
-                    && !self.contains(self.cards[index].upcast_ref(), x, y)
-                    && !self.contains(&self.rows[index], x, y)
+                    && self.layer.pressed_outside(index, x, y)
                 {
                     self.close();
                 }
@@ -292,18 +264,14 @@ impl SideCards {
     /// Closes the open card, leaving the focus where it is.
     pub fn close(&mut self) {
         if let Some(index) = self.open.take() {
-            self.cards[index].set_visible(false);
-            self.bridge.set_visible(false);
-            let row = &self.rows[index];
-            row.remove_css_class("card-open");
-            row.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
+            self.layer.hide(index);
         }
     }
 
     fn close_to_row(&mut self) {
         if let Some(index) = self.open {
             self.close();
-            self.rows[index].grab_focus();
+            self.layer.rows[index].grab_focus();
         }
     }
 
@@ -311,18 +279,14 @@ impl SideCards {
     /// on its current choice.
     fn show(&mut self, index: usize) {
         self.close();
-        let (Some(row), Some(card)) = (self.rows.get(index), self.cards.get(index)) else {
-            return;
-        };
-        if !place_beside(&self.layer, row, card, &self.bridge) {
+        if !self.layer.show(index) {
             return;
         }
-        row.add_css_class("card-open");
-        row.update_state(&[gtk::accessible::State::Expanded(Some(true))]);
         self.open = Some(index);
         // The chosen tile, else the first that takes the focus: a group's Tab
         // stop is its chosen tile alone, so moving by Tab skips a group whose
         // chosen tile cannot take it.
+        let card = &self.layer.cards[index];
         let tiles = tiles(card.upcast_ref());
         let chosen = tiles.iter().filter(|tile| tile.is_active());
         if !chosen
@@ -332,11 +296,104 @@ impl SideCards {
             card.child_focus(gtk::DirectionType::TabForward);
         }
     }
+}
 
-    fn contains(&self, widget: &gtk::Widget, x: f64, y: f64) -> bool {
-        widget
-            .compute_bounds(&self.layer)
-            .is_some_and(|b| b.contains_point(&gtk::graphene::Point::new(x as f32, y as f32)))
+/// Cards on an overlay, card `n` opening beside `rows[n]` and joined to it by
+/// a bridge, for [`SideCards`] and [`crate::hover_card::HoverCards`]: what
+/// opens them is theirs. The open row carries `card-open` and says it is
+/// expanded.
+pub(crate) struct CardLayer {
+    pub(crate) overlay: gtk::Overlay,
+    pub(crate) rows: Vec<gtk::Widget>,
+    pub(crate) cards: Vec<gtk::ScrolledWindow>,
+    bridge: gtk::Box,
+}
+
+impl CardLayer {
+    /// Puts `cards` on `overlay`, hidden; `focus_left` runs when the focus
+    /// leaves a card, `pressed` at every press on the overlay.
+    pub(crate) fn new(
+        overlay: &gtk::Overlay,
+        rows: Vec<gtk::Widget>,
+        cards: Vec<gtk::ScrolledWindow>,
+        focus_left: impl Fn() + Clone + 'static,
+        pressed: impl Fn(f64, f64) + 'static,
+    ) -> Self {
+        install_css();
+        for row in &rows {
+            row.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
+        }
+        for card in &cards {
+            card.set_visible(false);
+            card.set_halign(gtk::Align::Start);
+            card.set_valign(gtk::Align::Start);
+            let focus = gtk::EventControllerFocus::new();
+            let left = focus_left.clone();
+            focus.connect_leave(move |_| left());
+            card.add_controller(focus);
+            overlay.add_overlay(card);
+        }
+        let bridge = gtk::Box::builder()
+            .visible(false)
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .can_target(false)
+            .css_classes(["side-card-bridge"])
+            .build();
+        overlay.add_overlay(&bridge);
+
+        // Observes presses without claiming them, so the press still reaches
+        // what is under it.
+        let presses = gtk::GestureClick::new();
+        presses.set_propagation_phase(gtk::PropagationPhase::Capture);
+        presses.connect_pressed(move |_, _, x, y| pressed(x, y));
+        overlay.add_controller(presses);
+
+        Self {
+            overlay: overlay.clone(),
+            rows,
+            cards,
+            bridge,
+        }
+    }
+
+    /// Opens card `index` beside its row, inside the overlay; whether it
+    /// opened.
+    pub(crate) fn show(&self, index: usize) -> bool {
+        let (Some(row), Some(card)) = (self.rows.get(index), self.cards.get(index)) else {
+            return false;
+        };
+        if !place_beside(&self.overlay, row, card, &self.bridge) {
+            return false;
+        }
+        row.add_css_class("card-open");
+        row.update_state(&[gtk::accessible::State::Expanded(Some(true))]);
+        true
+    }
+
+    /// Closes card `index`, leaving the focus where it is.
+    pub(crate) fn hide(&self, index: usize) {
+        self.cards[index].set_visible(false);
+        self.bridge.set_visible(false);
+        let row = &self.rows[index];
+        row.remove_css_class("card-open");
+        row.update_state(&[gtk::accessible::State::Expanded(Some(false))]);
+    }
+
+    pub(crate) fn focus_outside(&self, index: usize) -> bool {
+        !crate::focus::holds_focus(&self.cards[index])
+    }
+
+    /// Whether a press at `x`, `y` on the overlay missed card `index` and its
+    /// row.
+    pub(crate) fn pressed_outside(&self, index: usize, x: f64, y: f64) -> bool {
+        let point = gtk::graphene::Point::new(x as f32, y as f32);
+        let hit = |widget: &gtk::Widget| {
+            widget
+                .compute_bounds(&self.overlay)
+                .is_some_and(|bounds| bounds.contains_point(&point))
+        };
+        !hit(self.cards[index].upcast_ref()) && !hit(&self.rows[index])
     }
 }
 
@@ -447,7 +504,7 @@ pub fn tile(name: &str, detail: &str) -> gtk::CheckButton {
     );
     let tile = gtk::CheckButton::builder()
         .child(&text)
-        .css_classes(["side-card-tile"])
+        .css_classes([TILE_CSS_CLASS])
         .build();
     // Named by its name alone: GTK would run both labels together.
     tile.update_property(&[gtk::accessible::Property::Label(name)]);
@@ -481,11 +538,11 @@ fn set_detail(tile: &gtk::CheckButton, detail: &str) {
 fn tiles(widget: &gtk::Widget) -> Vec<gtk::CheckButton> {
     descendants(widget)
         .filter_map(|widget| widget.downcast::<gtk::CheckButton>().ok())
-        .filter(|tile| tile.has_css_class("side-card-tile"))
+        .filter(|tile| tile.has_css_class(TILE_CSS_CLASS))
         .collect()
 }
 
-pub(crate) fn install_css() {
+fn install_css() {
     // Below application priority, so a product's own sheet wins.
     crate::css::install(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
 }
@@ -494,7 +551,7 @@ pub(crate) fn install_css() {
 /// has room, else below the row without the bridge, always inside the
 /// overlay; `false`, and nothing shown, when the row is not on the overlay.
 /// A card taller than the overlay scrolls.
-pub(crate) fn place_beside(
+fn place_beside(
     layer: &gtk::Overlay,
     row: &gtk::Widget,
     card: &gtk::ScrolledWindow,
@@ -591,8 +648,6 @@ pub(crate) fn place_beside(
 mod tests {
     use std::cell::RefCell;
 
-    use gtk::glib::translate::IntoGlib;
-
     use super::*;
 
     struct Fixture {
@@ -648,16 +703,11 @@ mod tests {
 
         /// Press `key` on the open card.
         fn press(&mut self, key: gdk::Key) {
-            let card = &self.cards.cards[0];
-            let keys = card
-                .observe_controllers()
-                .iter::<glib::Object>()
-                .filter_map(Result::ok)
-                .find_map(|controller| controller.downcast::<gtk::EventControllerKey>().ok())
-                .expect("the card's keys");
-            keys.emit_by_name::<bool>(
-                "key-pressed",
-                &[&key.into_glib(), &0_u32, &gdk::ModifierType::empty()],
+            big_testkit::harness::press_key(
+                &self.cards.layer.cards[0],
+                None,
+                key,
+                gdk::ModifierType::empty(),
             );
             let events: Vec<_> = self.events.borrow_mut().drain(..).collect();
             for event in events {
@@ -715,6 +765,36 @@ mod tests {
         });
     }
 
+    /// A press on the open card or its row keeps the card; one anywhere else
+    /// closes it.
+    #[test]
+    fn press_outside_closes_card() {
+        big_testkit::harness::require_gtk_test(|| {
+            let mut fixture = Fixture::new();
+            fixture.cards.handle(CardEvent::Activated(0));
+            assert!(big_testkit::harness::pump_frame(&fixture.window));
+            let layer = fixture.cards.layer.overlay.clone();
+            let center = |widget: &gtk::Widget| {
+                let center = widget
+                    .compute_bounds(&layer)
+                    .expect("bounds on the layer")
+                    .center();
+                (f64::from(center.x()), f64::from(center.y()))
+            };
+            let on_card = center(fixture.cards.layer.cards[0].upcast_ref());
+            let on_row = center(fixture.row.row.upcast_ref());
+            for (x, y) in [on_card, on_row] {
+                fixture.cards.handle(CardEvent::Pressed(x, y));
+                assert_eq!(fixture.cards.open(), Some(0), "a press at {x}, {y}");
+            }
+            let corner = f64::from(layer.height() - 1);
+            fixture.cards.handle(CardEvent::Pressed(1.0, corner));
+            assert_eq!(fixture.cards.open(), None);
+            assert!(!fixture.cards.layer.cards[0].is_visible());
+            fixture.window.destroy();
+        });
+    }
+
     /// A row at the overlay's end edge opens its card on its other side.
     #[test]
     fn card_stays_inside_layer() {
@@ -726,7 +806,7 @@ mod tests {
             assert!(big_testkit::harness::pump_frame(&fixture.window));
             fixture.cards.handle(CardEvent::Activated(0));
             assert!(big_testkit::harness::pump_frame(&fixture.window));
-            let card = fixture.cards.cards[0]
+            let card = fixture.cards.layer.cards[0]
                 .compute_bounds(&fixture.window)
                 .expect("the card's bounds");
             let row = fixture
@@ -756,7 +836,7 @@ mod tests {
             assert!(big_testkit::harness::pump_frame(&fixture.window));
             fixture.cards.handle(CardEvent::Activated(0));
             assert!(big_testkit::harness::pump_frame(&fixture.window));
-            let card = fixture.cards.cards[0]
+            let card = fixture.cards.layer.cards[0]
                 .compute_bounds(&layer)
                 .expect("the card's bounds");
             let row = fixture
@@ -801,7 +881,7 @@ mod tests {
             assert!(big_testkit::harness::pump_frame(&fixture.window));
             fixture.cards.handle(CardEvent::Activated(0));
             assert!(big_testkit::harness::pump_frame(&fixture.window));
-            let card = fixture.cards.cards[0]
+            let card = fixture.cards.layer.cards[0]
                 .compute_bounds(&layer)
                 .expect("the card's bounds");
             let row = fixture
@@ -835,7 +915,7 @@ mod tests {
             for _ in 0..2 {
                 fixture.cards.handle(CardEvent::Activated(0));
                 assert!(big_testkit::harness::pump_frame(&fixture.window));
-                let card = fixture.cards.cards[0]
+                let card = fixture.cards.layer.cards[0]
                     .compute_bounds(&layer)
                     .expect("the card's bounds");
                 opened.push((card.x(), card.y(), card.width(), card.height()));

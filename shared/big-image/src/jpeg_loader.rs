@@ -162,7 +162,7 @@ pub(crate) fn reduced_png_source() -> bool {
     routed_types().is_some_and(|types| types.split('+').any(|name| name == "png"))
 }
 
-const CONF_D: &str = "glycin-loaders/2+/conf.d";
+pub(crate) const CONF_D: &str = "glycin-loaders/2+/conf.d";
 
 /// Where our loader lists live, one data directory per loader binary. In the session's runtime
 /// directory, which lasts exactly as long as the programs that read it.

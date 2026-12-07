@@ -46,6 +46,19 @@ rows. Add `rows()` to a preferences group, read `mode()` when applying, and capt
 `connect_changed`. Consumers own identity checks, filesystem writes and errors;
 the editor changes only its nine ordinary access choices.
 
+## Graphs
+
+`chart::HistoryChart` draws a rolling history; the program keeps it for as long
+as its widget shows. `set_readout` gives it the words for a moment: resting the
+pointer on the graph then draws a line there with a dot on each series and shows
+the readout in the tooltip card. The card stands at the pointer's column in a
+program that calls `big_gtk_kit::install()` at startup and then
+`big_gtk_kit::tooltip::set_follow_pointer(true)`. With a
+readout the graph also takes focus, the arrow keys, Home and End move the same
+marker, and a screen reader hears each reading.
+`cargo run -p big-relm4-components --example history_chart` shows one
+(`BIG_DEMO_FOLLOW=1` for the column).
+
 ## Menus
 
 `layout::hamburger_menu` draws a `gio::Menu` as named rows with icons,

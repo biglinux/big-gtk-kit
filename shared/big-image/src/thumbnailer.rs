@@ -123,7 +123,7 @@ fn image_decoder_types() -> &'static [String] {
         };
         let mut claimed: Vec<String> = data_dirs
             .iter()
-            .flat_map(|dir| crate::jpeg_loader::loader_types(&dir.join("glycin-loaders/2+/conf.d")))
+            .flat_map(|dir| crate::jpeg_loader::loader_types(&dir.join(crate::jpeg_loader::CONF_D)))
             .collect();
         claimed.sort();
         claimed.dedup();

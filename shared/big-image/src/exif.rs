@@ -58,13 +58,13 @@ impl BigExif {
 }
 
 #[derive(Clone, Copy)]
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     bytes: &'a [u8],
     big_endian: bool,
 }
 
 impl<'a> Reader<'a> {
-    fn u16_at(&self, offset: usize) -> Option<u16> {
+    pub(crate) fn u16_at(&self, offset: usize) -> Option<u16> {
         let slice = self.bytes.get(offset..offset.checked_add(2)?)?;
         let pair = [slice[0], slice[1]];
         Some(if self.big_endian {
@@ -74,7 +74,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn u32_at(&self, offset: usize) -> Option<u32> {
+    pub(crate) fn u32_at(&self, offset: usize) -> Option<u32> {
         let slice = self.bytes.get(offset..offset.checked_add(4)?)?;
         let quad = [slice[0], slice[1], slice[2], slice[3]];
         Some(if self.big_endian {
@@ -82,6 +82,15 @@ impl<'a> Reader<'a> {
         } else {
             u32::from_le_bytes(quad)
         })
+    }
+
+    /// `value` as two bytes in this block's byte order.
+    pub(crate) fn short(&self, value: u16) -> [u8; 2] {
+        if self.big_endian {
+            value.to_be_bytes()
+        } else {
+            value.to_le_bytes()
+        }
     }
 
     fn rational_at(&self, offset: usize) -> Option<f64> {
@@ -189,13 +198,6 @@ pub(crate) fn upright(raw: &[u8]) -> Option<Vec<u8>> {
     }
 
     let mut out = tiff.to_vec();
-    let short = |value: u16| {
-        if reader.big_endian {
-            value.to_be_bytes()
-        } else {
-            value.to_le_bytes()
-        }
-    };
     for index in 0..count {
         let entry = first + 2 + index * 12;
         if reader.u16_at(entry)? == 0x0112 {
@@ -204,7 +206,7 @@ pub(crate) fn upright(raw: &[u8]) -> Option<Vec<u8>> {
             if reader.u16_at(entry + 2)? != 3 || reader.u32_at(entry + 4)? != 1 {
                 return None;
             }
-            out[entry + 8..entry + 10].copy_from_slice(&short(1));
+            out[entry + 8..entry + 10].copy_from_slice(&reader.short(1));
         }
     }
     out[next..first_end].fill(0);
@@ -222,7 +224,7 @@ pub(crate) fn upright(raw: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn tiff_reader(tiff: &[u8]) -> Option<Reader<'_>> {
+pub(crate) fn tiff_reader(tiff: &[u8]) -> Option<Reader<'_>> {
     let big_endian = match tiff.get(..2)? {
         b"MM" => true,
         b"II" => false,
