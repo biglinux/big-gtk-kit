@@ -772,9 +772,6 @@ mod tests {
         pump();
     }
 
-    /// A question with no parent, as the shell asks, or over a plain
-    /// `GtkWindow` gets a dialog of its own, never one a sheet showed before:
-    /// libadwaita would set a parent on what the sheet still holds.
     /// An alert in a window of its own opens with the keyboard in the field it
     /// asks for, as a sheet does, not on an answer.
     #[gtk::test]
@@ -808,6 +805,9 @@ mod tests {
         pump();
     }
 
+    /// A question with no parent, as the shell asks, or over a plain
+    /// `GtkWindow` gets a dialog of its own, never one a sheet showed before:
+    /// libadwaita would set a parent on what the sheet still holds.
     #[gtk::test]
     #[ignore = "needs a display"]
     fn parentless_alerts_ask_again_cleanly() {

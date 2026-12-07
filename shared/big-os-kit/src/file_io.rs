@@ -642,9 +642,9 @@ pub fn descriptor_path(descriptor: impl std::os::fd::AsFd) -> PathBuf {
 /// the flag with `EINVAL` (a kernel or filesystem without it says `ENOSYS` or
 /// `EOPNOTSUPP`): there a file is linked under the new name, which
 /// fails when the name is taken, then unlinked from the old one, so a power
-/// cut between the two leaves it under both names. A folder cannot be linked
-/// and keeps the `EINVAL`, as does a file where the link is refused too. Callers
-/// copy on that error and must never degrade to an overwriting rename.
+/// cut between the two leaves it under both names. A folder cannot be linked,
+/// and it, like a file whose link is refused too, returns the rename's own
+/// error: that filesystem needs a copy, never an overwriting rename.
 ///
 /// # Errors
 ///
