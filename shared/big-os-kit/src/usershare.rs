@@ -14,6 +14,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::subprocess::{BigSubprocessOutputMode, BigSubprocessSpec};
 
@@ -50,6 +51,12 @@ pub enum Error {
     /// `net` ran and refused; its own explanation, trimmed.
     #[error("{0}")]
     Refused(String),
+    /// No [`PASSWORD_HELPER`] on this machine.
+    #[error("this computer has no program to set a password for shared folders")]
+    NoPasswordHelper,
+    /// The administrator's password was not given to polkit.
+    #[error("the administrator's password was not given")]
+    NotAuthorized,
 }
 
 /// Why a share name cannot be used.
@@ -110,7 +117,7 @@ fn net(arguments: &[&OsStr]) -> Result<String, Error> {
         .args(arguments)
         // `net` waits on smbd's lock files; a wedged one must not hold a worker
         // for the default half minute.
-        .timeout(std::time::Duration::from_secs(5))
+        .timeout(Duration::from_secs(5))
         .stdout(BigSubprocessOutputMode::Capture)
         .stderr(BigSubprocessOutputMode::Capture)
         .allow_list(NET)
@@ -368,6 +375,69 @@ pub fn enclosing(path: &Path) -> Option<PathBuf> {
         })
         .last()
         .map(Path::to_path_buf)
+}
+
+/// biglinux-improve-compatibility's program that reads and sets the Samba
+/// password of the account running it through `pkexec`, and of no other.
+pub const PASSWORD_HELPER: &str = "/usr/lib/biglinux-improve-compatibility/samba-password";
+
+const PKEXEC: &str = "/usr/bin/pkexec";
+
+/// pkexec's statuses for a dismissed or refused authentication.
+const PKEXEC_NOT_AUTHORIZED: [i32; 2] = [126, 127];
+
+/// Whether this account has a Samba password: with its name, what people type
+/// to open a share without public access. polkit answers this one without
+/// asking for a password.
+///
+/// # Errors
+///
+/// [`Error::NoPasswordHelper`] without the helper, otherwise why it failed.
+pub fn has_password() -> Result<bool, Error> {
+    match password_helper("status", None, Duration::from_secs(10))?.trim() {
+        "set" => Ok(true),
+        "unset" => Ok(false),
+        other => Err(Error::Refused(format!("{PASSWORD_HELPER} answered {other:?}"))),
+    }
+}
+
+/// Give this account the Samba password `password`, after polkit asks for
+/// the administrator's password.
+///
+/// # Errors
+///
+/// [`Error::NoPasswordHelper`] without the helper, [`Error::NotAuthorized`]
+/// when the administrator's password was not given, otherwise why the helper
+/// refused (a password of more than 255 bytes or with a line break).
+pub fn set_password(password: &str) -> Result<(), Error> {
+    // A person types the administrator's password in between.
+    password_helper("set", Some(password), Duration::from_secs(300)).map(drop)
+}
+
+fn password_helper(
+    command: &str,
+    password: Option<&str>,
+    timeout: Duration,
+) -> Result<String, Error> {
+    if !Path::new(PASSWORD_HELPER).is_file() {
+        return Err(Error::NoPasswordHelper);
+    }
+    let output = BigSubprocessSpec::builder()
+        .program(PKEXEC)
+        .args([PASSWORD_HELPER, command])
+        .maybe_stdin(password.map(|password| format!("{password}\n").into_bytes()))
+        .timeout(timeout)
+        .stdout(BigSubprocessOutputMode::Capture)
+        .stderr(BigSubprocessOutputMode::Capture)
+        .allow_list([PKEXEC])
+        .build()
+        .run()
+        .map_err(|error| Error::Spawn(error.to_string()))?;
+    match output.status.code() {
+        Some(0) => Ok(output.stdout_lossy()),
+        Some(code) if PKEXEC_NOT_AUTHORIZED.contains(&code) => Err(Error::NotAuthorized),
+        _ => Err(Error::Refused(output.stderr_lossy().trim().to_owned())),
+    }
 }
 
 #[cfg(test)]
