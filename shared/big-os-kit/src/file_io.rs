@@ -628,9 +628,10 @@ fn refuse_irregular(file: &File) -> std::io::Result<()> {
 }
 
 /// The `/proc/self/fd` path naming `descriptor`'s open file, which keeps
-/// reaching that file once it is renamed or unlinked.
+/// reaching that file once it is renamed or unlinked, for as long as the
+/// descriptor stays open.
 #[must_use]
-pub fn descriptor_path(descriptor: impl std::os::fd::AsFd) -> PathBuf {
+pub fn descriptor_path(descriptor: &(impl std::os::fd::AsFd + ?Sized)) -> PathBuf {
     use std::os::fd::AsRawFd as _;
     PathBuf::from(format!("/proc/self/fd/{}", descriptor.as_fd().as_raw_fd()))
 }
