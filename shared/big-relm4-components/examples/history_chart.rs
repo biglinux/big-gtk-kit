@@ -70,8 +70,14 @@ fn wave(phase: f64, size: f64) -> Vec<f64> {
 /// A rate graph: what came in, in the accent, over what went out.
 fn internet_chart() -> HistoryChart {
     let chart = HistoryChart::new(&[Ink::Accent, Ink::Quiet], 60, Scale::Auto, 96);
-    chart.replace(&[wave(0.0, 180.0), wave(3.0, 40.0)]);
-    chart.set_description("Internet: receiving 320 KB/s, sending 40 KB/s");
+    let (received, sent) = (wave(0.0, 180.0), wave(3.0, 40.0));
+    // At rest the graph reads its newest samples, as the readout words them.
+    chart.set_description(&format!(
+        "Internet: {}, {}",
+        kilobytes("receiving", received.last().copied()),
+        kilobytes("sending", sent.last().copied())
+    ));
+    chart.replace(&[received, sent]);
     chart.set_readout(|reading| match reading {
         Reading::Ago(samples) => format!("{} s ago", samples * INTERVAL),
         Reading::Value(0, value) => kilobytes("Receiving", value),
@@ -83,9 +89,13 @@ fn internet_chart() -> HistoryChart {
 /// A percentage graph beside the one that matters, in the text color.
 fn processor_chart() -> HistoryChart {
     let chart = HistoryChart::new(&[Ink::Accent], 60, Scale::Fixed(100.0), 96);
-    chart.replace(&[wave(7.0, 20.0)]);
+    let busy = wave(7.0, 20.0);
+    chart.set_description(&format!(
+        "Processor: {:.0} % busy",
+        busy.last().copied().unwrap_or_default()
+    ));
+    chart.replace(&[busy]);
     chart.set_neutral(true);
-    chart.set_description("Processor: 24 % busy");
     chart.set_readout(|reading| match reading {
         Reading::Ago(samples) => format!("{} s ago", samples * INTERVAL),
         Reading::Value(_, value) => value.map_or_else(
