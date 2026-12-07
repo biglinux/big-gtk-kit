@@ -118,7 +118,8 @@ fn ask(
 ///
 /// Each opening, as a sheet or in a window of its own, places the focus as a
 /// [`Dialog`](crate::dialog::Dialog) does, the default response standing for
-/// the default widget: never on a destructive answer that is not the default.
+/// the default widget: never on a destructive answer that is not the default
+/// while another answer can take the keyboard.
 ///
 /// An `Alert` kept past its closing may hold the dialog while it asks
 /// something else: its [`close`](Self::close) then does nothing, and a
@@ -770,6 +771,59 @@ mod tests {
         assert!(next.parent().is_some(), "presented in a window of its own");
         next.force_close();
         pump();
+    }
+
+    /// With no default answer, the keyboard never rests on a destructive one,
+    /// as a sheet or in a window of its own: it goes to the first other answer.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn destructive_answer_never_focused() {
+        init();
+        crate::dialog::install();
+        let window = adw::Window::new();
+        window.present();
+        let plain = gtk::Window::new();
+        plain.present();
+        // The focus, and the dialog that asked, once it has left its window.
+        let focused = |over: &gtk::Widget| {
+            let alert = Alert::new(Some(over), Some("Delete?"), None);
+            alert.add_responses(&[("delete", "Delete"), ("cancel", "Cancel")]);
+            alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+            alert.present();
+            pump();
+            let focus = alert
+                .dialog()
+                .focus()
+                .and_downcast::<gtk::Button>()
+                .and_then(|button| button.label())
+                .map(String::from);
+            let shown = alert.dialog().clone();
+            drop(alert);
+            shown.close();
+            while shown.parent().is_some() {
+                pump();
+            }
+            pump();
+            (focus, shown)
+        };
+        for over in [
+            window.clone().upcast::<gtk::Widget>(),
+            plain.clone().upcast(),
+        ] {
+            let (first, asked) = focused(&over);
+            let (again, asked_again) = focused(&over);
+            let name = over.type_().name();
+            assert_eq!(first.as_deref(), Some("Cancel"), "first map over {name}");
+            assert_eq!(again.as_deref(), Some("Cancel"), "next map over {name}");
+            // A sheet asks again with the same dialog, mapped a second time.
+            assert_eq!(
+                asked == asked_again,
+                over.is::<adw::Window>(),
+                "over {name}"
+            );
+        }
+        window.destroy();
+        plain.destroy();
     }
 
     /// An alert in a window of its own opens with the keyboard in the field it

@@ -209,11 +209,10 @@ fn first_field(dialog: &adw::Dialog) -> Option<gtk::Widget> {
 }
 
 /// Give the keyboard, at each map of `dialog`, to its field, else its default
-/// answer: libadwaita focuses only the first map, and prefers a destructive answer.
+/// answer, else its first answer that is not destructive: libadwaita focuses
+/// only the first map, and there takes the first answer, destructive or not.
 pub(crate) fn focus_on_map(dialog: &impl IsA<adw::Dialog>) {
-    let mapped_before = Cell::new(false);
     dialog.as_ref().connect_map(move |dialog| {
-        let asked_again = mapped_before.replace(true);
         let field = dialog
             .focus()
             .filter(|focus| !focus.is::<gtk::Button>())
@@ -222,12 +221,33 @@ pub(crate) fn focus_on_map(dialog: &impl IsA<adw::Dialog>) {
             Some(target) => {
                 target.grab_focus();
             }
-            None if asked_again => {
+            None => {
                 dialog.grab_focus();
+                spare_destructive(dialog);
             }
-            None => {}
         }
     });
+}
+
+/// Move the keyboard off a destructive answer to the first other answer beside
+/// it. With no other, libadwaita would take the destructive one back.
+fn spare_destructive(dialog: &adw::Dialog) {
+    let Some(focus) = dialog
+        .focus()
+        .filter(|focus| focus.has_css_class("destructive-action"))
+    else {
+        return;
+    };
+    let other = focus.parent().and_then(|answers| {
+        crate::widget_tree::children(&answers).find(|answer| {
+            answer.is::<gtk::Button>()
+                && answer.is_sensitive()
+                && !answer.has_css_class("destructive-action")
+        })
+    });
+    if let Some(other) = other {
+        other.grab_focus();
+    }
 }
 
 /// Hand `dialog` to `give_back` once it has closed and left its window: at the
