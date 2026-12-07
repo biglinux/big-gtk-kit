@@ -24,10 +24,10 @@ pub enum Kind {
 impl Kind {
     const fn style_class(self) -> &'static str {
         match self {
-            Self::Accent => "big-notice-accent",
-            Self::Good => "big-notice-good",
-            Self::Warn => "big-notice-warn",
-            Self::Bad => "big-notice-bad",
+            Self::Accent => "big-inline-alert-accent",
+            Self::Good => "big-inline-alert-good",
+            Self::Warn => "big-inline-alert-warn",
+            Self::Bad => "big-inline-alert-bad",
         }
     }
 
@@ -60,13 +60,13 @@ pub fn build(
         Kind::Accent | Kind::Good | Kind::Warn => gtk::AccessibleRole::Status,
     };
     let notice = gtk::Box::builder()
-        .css_classes(["big-notice", kind.style_class()])
+        .css_classes(["big-inline-alert", kind.style_class()])
         .accessible_role(role)
         .build();
     let icon = gtk::Image::builder()
         .icon_name(kind.icon_name())
         .valign(gtk::Align::Center)
-        .css_classes(["big-notice-icon"])
+        .css_classes(["big-inline-alert-icon"])
         .accessible_role(gtk::AccessibleRole::Presentation)
         .build();
     notice.append(&icon);
@@ -75,7 +75,7 @@ pub fn build(
         .orientation(gtk::Orientation::Vertical)
         .hexpand(true)
         .valign(gtk::Align::Center)
-        .css_classes(["big-notice-words"])
+        .css_classes(["big-inline-alert-words"])
         .build();
     let heading = wrapped_label(title);
     heading.add_css_class("heading");
@@ -140,6 +140,23 @@ mod tests {
 
     const KINDS: [Kind; 4] = [Kind::Accent, Kind::Good, Kind::Warn, Kind::Bad];
 
+    /// The sheet styles the inline alert alone: big-relm4-components'
+    /// `BigNotice` strip, a banner classed `big-notice`, keeps no height while
+    /// hidden.
+    #[test]
+    fn sheet_leaves_notice_strips() {
+        big_testkit::harness::require_gtk_test(|| {
+            install_sheet();
+            let strip = adw::Banner::new("Hidden");
+            strip.add_css_class("big-notice");
+            let window = gtk::Window::builder().child(&strip).build();
+            window.present();
+            let (_, natural, _, _) = strip.measure(gtk::Orientation::Vertical, -1);
+            assert_eq!(natural, 0);
+            window.destroy();
+        });
+    }
+
     #[test]
     fn sheet_parses_cleanly() {
         big_testkit::harness::require_gtk_test(|| {
@@ -162,7 +179,7 @@ mod tests {
                 );
                 let parts: Vec<gtk::Widget> = children(&notice).collect();
                 assert_eq!(parts.len(), 3, "{kind:?}");
-                assert!(parts[0].has_css_class("big-notice-icon"), "{kind:?}");
+                assert!(parts[0].has_css_class("big-inline-alert-icon"), "{kind:?}");
                 assert_eq!(parts[2], action.upcast::<gtk::Widget>(), "{kind:?}");
                 let labels: Vec<String> = children(&parts[1])
                     .filter_map(|label| label.downcast::<gtk::Label>().ok())
