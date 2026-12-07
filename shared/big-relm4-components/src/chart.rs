@@ -295,12 +295,14 @@ impl HistoryChart {
     /// Keep the marker on the samples after they changed, and its words
     /// current: the pointer still rests where it was.
     fn reread(&self) {
-        let marked = {
+        let was_marked = {
             let mut state = self.state.borrow_mut();
+            let was_marked = state.marker.is_some();
             state.marker = state.marker.and_then(|slot| nearest(&state, slot));
-            state.marker.is_some()
+            was_marked
         };
-        if marked {
+        // A marker the new samples dropped takes its words with it.
+        if was_marked {
             say(&self.area, &self.state);
         }
     }
@@ -1261,6 +1263,10 @@ mod tests {
                 .expect("a focus controller");
             focus.emit_by_name::<()>("leave", &[]);
             assert_eq!(marker(), None, "leaving focus takes the marker");
+            assert!(press(Key::End));
+            chart.replace(&[vec![]]);
+            assert_eq!(marker(), None, "no samples, no marker");
+            assert!(named("Load now"), "the readout goes with its samples");
         });
     }
 
