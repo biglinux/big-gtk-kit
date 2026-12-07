@@ -209,23 +209,60 @@ fn first_field(dialog: &adw::Dialog) -> Option<gtk::Widget> {
 }
 
 /// Give the keyboard, at each map of `dialog`, to its field, else its default
-/// answer, else its first answer that is not destructive: libadwaita focuses
-/// only the first map, and there takes the first answer, destructive or not.
+/// answer, else its first control that is not a destructive answer:
+/// libadwaita's own grab leaves a sheet asked again on the sheet around it,
+/// and takes the first answer, destructive or not.
 pub(crate) fn focus_on_map(dialog: &impl IsA<adw::Dialog>) {
+    // The frames that take the focus again, for the opening that asked for them.
+    let retry: Rc<Cell<Option<gtk::TickCallbackId>>> = Rc::default();
+    let cancel = {
+        let retry = Rc::clone(&retry);
+        move || {
+            if let Some(id) = retry.take() {
+                id.remove();
+            }
+        }
+    };
+    let cancel_closed = cancel.clone();
+    dialog.as_ref().connect_closed(move |_| cancel_closed());
+    let cancel_unmap = cancel.clone();
+    dialog.as_ref().connect_unmap(move |_| cancel_unmap());
     dialog.as_ref().connect_map(move |dialog| {
+        cancel();
         let field = dialog
             .focus()
             .filter(|focus| !focus.is::<gtk::Button>())
             .or_else(|| first_field(dialog));
-        match field.or_else(|| dialog.default_widget()) {
-            Some(target) => {
-                target.grab_focus();
-            }
-            None => {
-                dialog.grab_focus();
+        if let Some(target) = field.or_else(|| dialog.default_widget()) {
+            target.grab_focus();
+            return;
+        }
+        dialog.grab_focus();
+        spare_destructive(dialog);
+        if dialog.focus().is_some() {
+            return;
+        }
+        // A sheet asked again has nothing focusable until it opens, so the grab
+        // lands on the sheet around it: taken again over the first frames of its
+        // opening, which draws them anyway.
+        let frames = Cell::new(0_u8);
+        let done = Rc::clone(&retry);
+        let id = dialog.add_tick_callback(move |dialog, _| {
+            dialog.grab_focus();
+            let tries = frames.get() + 1;
+            frames.set(tries);
+            let focused = dialog.focus().is_some();
+            if focused {
                 spare_destructive(dialog);
             }
-        }
+            if focused || tries == 5 {
+                // Returning Break removes the callback: forget its id.
+                done.take();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+        retry.set(Some(id));
     });
 }
 
@@ -565,6 +602,54 @@ mod tests {
 
     use super::*;
     use crate::testing::{init, pump, watch};
+
+    /// A dialog asked again as a sheet, with nothing to type in and no
+    /// default widget, opens with the keyboard on its first control, as the
+    /// first opening does, not on the sheet around it.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn reused_sheet_focuses_its_control() {
+        init();
+        install();
+        FREE.with_borrow_mut(Vec::clear);
+        let window = adw::Window::new();
+        window.present();
+        let mut shown = Vec::new();
+        for round in 0..3 {
+            let go = gtk::Button::with_label("Go");
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+            content.append(&crate::window_handle::header_bar(adw::HeaderBar::builder()));
+            content.append(&gtk::Label::new(Some("Ready")));
+            content.append(&go);
+            let dialog = Dialog::builder(Some(&window)).child(&content).build();
+            dialog.present();
+            for _ in 0..10 {
+                pump();
+            }
+            let focus = GtkWindowExt::focus(&window);
+            assert_eq!(
+                focus.as_ref().map(|focus| focus.type_().name()),
+                Some("GtkButton"),
+                "round {round}"
+            );
+            assert!(
+                focus.is_some_and(|focus| focus == go),
+                "round {round}: the button"
+            );
+            shown.push(dialog.dialog().clone());
+            dialog.close();
+            while dialog.parent().is_some() {
+                pump();
+            }
+            pump();
+        }
+        assert!(
+            shown.windows(2).all(|pair| pair[0] == pair[1]),
+            "one dialog asked"
+        );
+        window.destroy();
+        pump();
+    }
 
     /// One dialog shows every opening, each with only its own child and
     /// handlers, and lets go of what the last one showed.
