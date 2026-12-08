@@ -52,13 +52,24 @@ async fn unit_state(system: &Connection, unit: &str) -> Option<(String, bool)> {
         .call::<_, _, OwnedObjectPath>("LoadUnit", &(unit,))
         .await
         .ok()?;
-    let unit = zbus::Proxy::new(system, SYSTEMD, path, UNIT).await.ok()?;
-    let state = unit.get_property::<String>("ActiveState").await.ok()?;
-    // `Job` is the pending job's id and path; id 0 is no job.
-    let (job, _) = unit
-        .get_property::<(u32, OwnedObjectPath)>("Job")
+    // One `GetAll`: systemd answers it from one state, so a job that ends
+    // meanwhile cannot pair its old `ActiveState` with no `Job`.
+    let properties = zbus::fdo::PropertiesProxy::builder(system)
+        .destination(SYSTEMD)
+        .ok()?
+        .path(path)
+        .ok()?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .ok()?
+        .get_all(zbus::names::InterfaceName::from_static_str_unchecked(UNIT))
         .await
         .ok()?;
+    let state = String::try_from(properties.get("ActiveState")?.try_clone().ok()?).ok()?;
+    // `Job` is the pending job's id and path; id 0 is no job.
+    let (job, _) =
+        <(u32, OwnedObjectPath)>::try_from(properties.get("Job")?.try_clone().ok()?).ok()?;
     Some((state, job != 0))
 }
 
