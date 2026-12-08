@@ -377,9 +377,9 @@ pub fn enclosing(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// biglinux-improve-compatibility's program that reads and sets the Samba
+/// biglinux-settings-samba's program that reads and sets the Samba
 /// password of the account running it through `pkexec`, and of no other.
-pub const PASSWORD_HELPER: &str = "/usr/lib/biglinux-improve-compatibility/samba-password";
+pub const PASSWORD_HELPER: &str = "/usr/lib/biglinux-settings-samba/samba-password";
 
 const PKEXEC: &str = "/usr/bin/pkexec";
 
