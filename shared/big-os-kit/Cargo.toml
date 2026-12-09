@@ -36,6 +36,8 @@ bus-caller = ["dep:zbus"]
 kdeconnect = ["dep:zbus", "dep:futures-util"]
 # `seat`: whether a desktop's compositor runs in a logind session on a seat.
 seat = ["dep:zbus"]
+# `system_service`: a systemd service of the system, read and started over its bus.
+system-service = ["dep:zbus"]
 keyring = ["dep:gio", "dep:glib", "dep:libsecret", "memfd"]
 # `memfd`: bytes in an anonymous file, sealed or not, or mapped and shared.
 memfd = []

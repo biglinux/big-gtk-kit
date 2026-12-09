@@ -55,6 +55,8 @@ pub mod stable_hash;
 pub mod storage;
 pub mod subprocess;
 pub mod system_memory;
+#[cfg(feature = "system-service")]
+pub mod system_service;
 pub mod task;
 #[cfg(feature = "test-bus")]
 pub mod test_bus;

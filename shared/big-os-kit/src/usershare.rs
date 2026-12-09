@@ -14,11 +14,15 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::subprocess::{BigSubprocessOutputMode, BigSubprocessSpec};
 
 /// Samba's command, where either kind of distribution puts it.
 const NET: [&str; 2] = ["/usr/bin/net", "/usr/sbin/net"];
+
+/// The service that serves the shares, by the names distributions give it.
+pub const SERVICE_UNITS: [&str; 2] = ["smb.service", "smbd.service"];
 
 /// One shared folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +51,12 @@ pub enum Error {
     /// `net` ran and refused; its own explanation, trimmed.
     #[error("{0}")]
     Refused(String),
+    /// No [`PASSWORD_HELPER`] on this machine.
+    #[error("this computer has no program to set a password for shared folders")]
+    NoPasswordHelper,
+    /// The administrator's password was not given to polkit.
+    #[error("the administrator's password was not given")]
+    NotAuthorized,
 }
 
 /// Why a share name cannot be used.
@@ -107,7 +117,7 @@ fn net(arguments: &[&OsStr]) -> Result<String, Error> {
         .args(arguments)
         // `net` waits on smbd's lock files; a wedged one must not hold a worker
         // for the default half minute.
-        .timeout(std::time::Duration::from_secs(5))
+        .timeout(Duration::from_secs(5))
         .stdout(BigSubprocessOutputMode::Capture)
         .stderr(BigSubprocessOutputMode::Capture)
         .allow_list(NET)
@@ -163,24 +173,32 @@ pub fn add(share: &Share) -> Result<(), Error> {
     .map(drop)
 }
 
+/// Everyone, by the well-known SID `add` writes: `net` turns a name into a SID
+/// by asking smbd, which may not run until something is shared, and needs no
+/// one for a SID. `net usershare info` prints this SID while smbd is stopped
+/// and `Everyone` while it runs.
+const EVERYONE_SID: &str = "S-1-1-0";
+
+/// The grant `grant` gives everyone (`R`, `F`, `D`), if it is everyone's.
+fn everyones(grant: &str) -> Option<&str> {
+    let (who, what) = grant.split_once(':')?;
+    (who.eq_ignore_ascii_case("Everyone") || who == EVERYONE_SID).then_some(what)
+}
+
 /// The access list `add` writes: `current` while it grants what `writable`
 /// says, else `current` with only its grant to everyone changed to full
 /// control or read, so a person's own entry (a deny above all) stays.
 fn grant_for(writable: bool, current: Option<&str>) -> String {
-    let everyone = if writable { "Everyone:F" } else { "Everyone:R" };
+    let everyone = format!("{EVERYONE_SID}:{}", if writable { "F" } else { "R" });
     let Some(acl) = current else {
-        return everyone.to_owned();
+        return everyone;
     };
     if acl_is_writable(acl) == writable {
         return acl.trim_end_matches(',').to_owned();
     }
     acl.split(',')
-        .filter(|grant| {
-            !grant.is_empty()
-                && !grant
-                    .get(..9)
-                    .is_some_and(|start| start.eq_ignore_ascii_case("Everyone:"))
-        })
+        .filter(|grant| !grant.is_empty() && everyones(grant).is_none())
+        .map(str::to_owned)
         .chain(std::iter::once(everyone))
         .collect::<Vec<_>>()
         .join(",")
@@ -190,7 +208,7 @@ fn grant_for(writable: bool, current: Option<&str>) -> String {
 /// to one person would come back from `add` granting it to all.
 fn acl_is_writable(acl: &str) -> bool {
     acl.split(',')
-        .any(|grant| grant.eq_ignore_ascii_case("Everyone:F"))
+        .any(|grant| everyones(grant).is_some_and(|what| what.eq_ignore_ascii_case("F")))
 }
 
 /// Stop sharing `name`.
@@ -359,6 +377,71 @@ pub fn enclosing(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// biglinux-settings-samba's program that reads and sets the Samba
+/// password of the account running it through `pkexec`, and of no other.
+pub const PASSWORD_HELPER: &str = "/usr/lib/biglinux-settings-samba/samba-password";
+
+const PKEXEC: &str = "/usr/bin/pkexec";
+
+/// pkexec's statuses for a dismissed or refused authentication.
+const PKEXEC_NOT_AUTHORIZED: [i32; 2] = [126, 127];
+
+/// Whether this account has a Samba password: with its name, what people type
+/// to open a share without public access. polkit answers this one without
+/// asking for a password.
+///
+/// # Errors
+///
+/// [`Error::NoPasswordHelper`] without the helper, otherwise why it failed.
+pub fn has_password() -> Result<bool, Error> {
+    match password_helper("status", None, Duration::from_secs(10))?.trim() {
+        "set" => Ok(true),
+        "unset" => Ok(false),
+        other => Err(Error::Refused(format!(
+            "{PASSWORD_HELPER} answered {other:?}"
+        ))),
+    }
+}
+
+/// Give this account the Samba password `password`, after polkit asks for
+/// the administrator's password.
+///
+/// # Errors
+///
+/// [`Error::NoPasswordHelper`] without the helper, [`Error::NotAuthorized`]
+/// when the administrator's password was not given, otherwise why the helper
+/// refused (a password of more than 255 bytes or with a line break).
+pub fn set_password(password: &str) -> Result<(), Error> {
+    // A person types the administrator's password in between.
+    password_helper("set", Some(password), Duration::from_secs(300)).map(drop)
+}
+
+fn password_helper(
+    command: &str,
+    password: Option<&str>,
+    timeout: Duration,
+) -> Result<String, Error> {
+    if !Path::new(PASSWORD_HELPER).is_file() {
+        return Err(Error::NoPasswordHelper);
+    }
+    let output = BigSubprocessSpec::builder()
+        .program(PKEXEC)
+        .args([PASSWORD_HELPER, command])
+        .maybe_stdin(password.map(|password| format!("{password}\n").into_bytes()))
+        .timeout(timeout)
+        .stdout(BigSubprocessOutputMode::Capture)
+        .stderr(BigSubprocessOutputMode::Capture)
+        .allow_list([PKEXEC])
+        .build()
+        .run()
+        .map_err(|error| Error::Spawn(error.to_string()))?;
+    match output.status.code() {
+        Some(0) => Ok(output.stdout_lossy()),
+        Some(code) if PKEXEC_NOT_AUTHORIZED.contains(&code) => Err(Error::NotAuthorized),
+        _ => Err(Error::Refused(output.stderr_lossy().trim().to_owned())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,6 +478,8 @@ mod tests {
         assert!(!acl("BUILTIN\\Users:F,"));
         assert!(acl("Everyone:F,"));
         assert!(acl("alice:R,everyone:f,"));
+        assert!(acl("S-1-1-0:F,"));
+        assert!(!acl("S-1-1-0:R,S-1-5-21-1-2-3-1000:F,"));
     }
 
     /// An edit keeps the entries `add` never writes; one that changes the
@@ -403,10 +488,15 @@ mod tests {
     fn edit_keeps_a_persons_deny() {
         let denied = "alice:D,Everyone:R,";
         assert_eq!(grant_for(false, Some(denied)), "alice:D,Everyone:R");
-        assert_eq!(grant_for(true, Some(denied)), "alice:D,Everyone:F");
+        assert_eq!(grant_for(true, Some(denied)), "alice:D,S-1-1-0:F");
         assert_eq!(
             grant_for(false, Some("Everyone:F,alice:D")),
-            "alice:D,Everyone:R"
+            "alice:D,S-1-1-0:R"
+        );
+        // As `net` prints it while smbd is stopped.
+        assert_eq!(
+            grant_for(true, Some("S-1-5-21-1-2-3-1000:D,S-1-1-0:R,")),
+            "S-1-5-21-1-2-3-1000:D,S-1-1-0:F"
         );
         assert_eq!(
             grant_for(false, Some("Everyone:D,bob:F,")),
@@ -416,7 +506,7 @@ mod tests {
             grant_for(true, Some("bob:R,Everyone:F,")),
             "bob:R,Everyone:F"
         );
-        assert_eq!(grant_for(false, None), "Everyone:R");
+        assert_eq!(grant_for(false, None), "S-1-1-0:R");
         let found = parse_with_acl(&format!("[Docs]\npath=/srv/docs\nusershare_acl={denied}\n"));
         assert_eq!(found[0].1, denied);
     }
