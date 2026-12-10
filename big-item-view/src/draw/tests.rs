@@ -145,3 +145,95 @@ fn wrapped_title_adds_no_hyphen() {
         );
     }
 }
+
+/// Every node under `node`, `node` first, in drawing order.
+fn flattened(node: &gsk::RenderNode) -> Vec<gsk::RenderNode> {
+    let mut nodes = vec![node.clone()];
+    for child in node.children() {
+        nodes.extend(flattened(&child));
+    }
+    nodes
+}
+
+/// The node of `content` drawn in a cell 160 wide of `geometry`, on a black
+/// palette.
+fn node_of(
+    geometry: &Geometry,
+    content: &ItemContent,
+    picture: Picture<'_>,
+    state: State,
+) -> gsk::RenderNode {
+    let display = gdk::Display::default().expect("a display");
+    let context = gtk::Label::new(None).pango_context();
+    let size = (160.0, cell_height(geometry, 17.0, 15.0));
+    let words = text_box(geometry, size, false).width();
+    let title = title_layout(&context, geometry, &content.title, words);
+    let palette = Palette::default();
+    item_node(&Item {
+        size,
+        primary: (0.0, size),
+        outer: (0.0, size),
+        cells: &[],
+        geometry,
+        content,
+        title: &title,
+        subtitle: None,
+        picture,
+        palette: &palette,
+        state,
+        rtl: false,
+        display: &display,
+        scale: 1,
+    })
+    .expect("a node")
+}
+
+fn has_text(node: &gsk::RenderNode) -> bool {
+    flattened(node)
+        .iter()
+        .any(|node| node.node_type() == gsk::RenderNodeType::TextNode)
+}
+
+/// A geometry with no name lines keeps no room under the picture, and one
+/// line keeps the gap and the line. Oracle: `Geometry::grid`'s margin of 6
+/// and padding of 6 above and below a 48 picture, and its gap of 4.
+#[test]
+fn no_name_lines_keep_no_room() {
+    let pictures = Geometry {
+        title_lines: 0,
+        ..Geometry::grid(120, 48)
+    };
+    assert_eq!(cell_height(&pictures, 17.0, 15.0), 72.0);
+    let named = Geometry {
+        title_lines: 1,
+        ..pictures.clone()
+    };
+    assert_eq!(cell_height(&named, 17.0, 15.0), 72.0 + 4.0 + 17.0);
+    let captioned = Geometry {
+        subtitle: true,
+        ..pictures
+    };
+    assert_eq!(cell_height(&captioned, 17.0, 15.0), 72.0 + 4.0 + 15.0);
+}
+
+/// With no name lines the name is not drawn; with one it is.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn no_name_lines_draw_no_name() {
+    let content = ItemContent {
+        title: "IMG_0001.jpg".into(),
+        ..ItemContent::default()
+    };
+    let unnamed = Geometry {
+        title_lines: 0,
+        ..Geometry::grid(120, 48)
+    };
+    let node = node_of(&unnamed, &content, Picture::Placeholder, State::default());
+    assert!(!has_text(&node), "no name drawn");
+    let named = Geometry {
+        title_lines: 1,
+        ..unnamed
+    };
+    let node = node_of(&named, &content, Picture::Placeholder, State::default());
+    assert!(has_text(&node), "the name drawn");
+}

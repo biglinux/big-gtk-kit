@@ -95,8 +95,12 @@ pub(crate) fn card(
     match geometry.composition {
         Composition::Stacked => {
             // A caption sits right under the name (`draw_words`).
-            let text = title.pixel_extents().1.height() as f32
-                + subtitle.map_or(0.0, |line| line.pixel_extents().1.height() as f32);
+            let name = if geometry.title_lines > 0 {
+                title.pixel_extents().1.height() as f32
+            } else {
+                0.0
+            };
+            let text = name + subtitle.map_or(0.0, |line| line.pixel_extents().1.height() as f32);
             let bottom = (words.y() + text + pad).min(bg.y() + bg.height());
             graphene::Rect::new(bg.x(), bg.y(), bg.width(), (bottom - bg.y()).max(0.0))
         }
@@ -109,9 +113,12 @@ pub(crate) fn card(
                     .max()
                     .unwrap_or(0) as f32
             };
-            let text = widest(title)
-                .max(subtitle.map_or(0.0, widest))
-                .min(words.width());
+            let name = if geometry.title_lines > 0 {
+                widest(title)
+            } else {
+                0.0
+            };
+            let text = name.max(subtitle.map_or(0.0, widest)).min(words.width());
             let end = words.x() + text + pad;
             let rect = graphene::Rect::new(
                 bg.x(),
@@ -718,8 +725,12 @@ fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
     let geometry = item.geometry;
     let palette = item.palette;
     let words = text_box(geometry, item.primary.1, item.rtl);
-    let (_, title) = item.title.pixel_extents();
-    let title_h = title.height() as f32;
+    let names = geometry.title_lines > 0;
+    let title_h = if names {
+        item.title.pixel_extents().1.height() as f32
+    } else {
+        0.0
+    };
     let title_color = if item.content.emphasized {
         palette.get(Role::Accent)
     } else {
@@ -733,10 +744,12 @@ fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
         // A row centers its words; a line that is not there leaves no gap.
         Composition::Inline => words.y() + ((words.height() - title_h - subtitle_h) / 2.0).max(0.0),
     };
-    snapshot.save();
-    snapshot.translate(&graphene::Point::new(words.x(), top));
-    snapshot.append_layout(item.title, &dimmed_if(item, title_color));
-    snapshot.restore();
+    if names {
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(words.x(), top));
+        snapshot.append_layout(item.title, &dimmed_if(item, title_color));
+        snapshot.restore();
+    }
     if let Some(subtitle) = item.subtitle {
         // Right under the name, whatever lines it took: a grid row is as tall
         // as its longest name (`Metrics::fit_rows`), and a caption kept under
@@ -928,10 +941,11 @@ pub(crate) fn line_height(context: &pango::Context) -> f32 {
 /// How tall a cell of `geometry` is with lines `title_line` and `caption_line` high.
 pub(crate) fn cell_height(geometry: &Geometry, title_line: f32, caption_line: f32) -> f32 {
     let (my, pad) = (geometry.margin.0 as f32, geometry.padding as f32);
-    let text = title_line * f32::from(geometry.title_lines.max(1))
+    let text = title_line * f32::from(geometry.title_lines)
         + if geometry.subtitle { caption_line } else { 0.0 };
     let body = match geometry.composition {
-        Composition::Stacked => geometry.picture().1 + geometry.gap as f32 + text,
+        Composition::Stacked if text > 0.0 => geometry.picture().1 + geometry.gap as f32 + text,
+        Composition::Stacked => geometry.picture().1,
         Composition::Inline => geometry.picture().1.max(text),
     };
     (2.0 * my + 2.0 * pad + body).ceil()

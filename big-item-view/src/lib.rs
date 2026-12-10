@@ -267,7 +267,9 @@ pub struct Geometry {
     /// The picture's height when it is not square (a wallpaper is the shape
     /// of a screen).
     pub picture_height: Option<i32>,
-    /// Lines the name may take; the cell is as tall as that many lines.
+    /// Lines the name may take; the cell is as tall as that many lines. None
+    /// keeps no line and draws no name, which assistive technology still reads:
+    /// a gallery of pictures.
     pub title_lines: u8,
     /// Where a name too long for its lines loses characters. The middle keeps
     /// both ends, which is what tells apart names that share a long start
