@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
-use crate::{Badge, Column, ColumnShows, Corner, Glyph, IconFrame};
+use crate::{Badge, Column, ColumnShows, Corner, Glyph, IconFrame, ItemControl};
 
 fn stars() -> (Geometry, Column) {
     let geometry = Geometry::rows(16);
@@ -465,4 +465,91 @@ fn toggling_shows_every_tick() {
         toggling: true,
         ..State::default()
     }));
+}
+
+fn control(id: u32, corner: Corner, always: bool, on: Option<bool>) -> ItemControl {
+    ItemControl {
+        id,
+        corner,
+        icon: "starred-symbolic",
+        label: format!("control {id}"),
+        on,
+        always,
+    }
+}
+
+/// A control sits 6 in from its corner of the picture, 28 across; a second
+/// in the same corner steps 32 towards the middle; right-to-left swaps the
+/// start and the end.
+#[test]
+fn controls_line_up_in_their_corner() {
+    let picture = graphene::Rect::new(10.0, 20.0, 200.0, 150.0);
+    let controls = [
+        control(1, Corner::TopEnd, false, Some(false)),
+        control(2, Corner::TopStart, true, None),
+        control(3, Corner::TopEnd, true, None),
+    ];
+    let boxes: Vec<graphene::Rect> = control_boxes(picture, &controls, false).collect();
+    assert_eq!(boxes[0], graphene::Rect::new(176.0, 26.0, 28.0, 28.0));
+    assert_eq!(boxes[1], graphene::Rect::new(16.0, 26.0, 28.0, 28.0));
+    assert_eq!(boxes[2], graphene::Rect::new(144.0, 26.0, 28.0, 28.0));
+    let rtl: Vec<graphene::Rect> = control_boxes(picture, &controls, true).collect();
+    assert_eq!(rtl[0], graphene::Rect::new(16.0, 26.0, 28.0, 28.0));
+    assert_eq!(rtl[1], graphene::Rect::new(176.0, 26.0, 28.0, 28.0));
+    assert_eq!(rtl[2], graphene::Rect::new(48.0, 26.0, 28.0, 28.0));
+}
+
+/// A control that is not always shown is drawn on the hovered item, on the
+/// keyboard's item and while it is on; one always shown is drawn on every
+/// item; both sit on a filling picture's corners.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn controls_show_when_they_should() {
+    let geometry = Geometry {
+        title_lines: 0,
+        ..Geometry::grid(120, 48)
+    };
+    let size = (160.0, cell_height(&geometry, 17.0, 15.0));
+    let picture = fill_box(&geometry, size, false);
+    let drawn = |controls: Vec<ItemControl>, state: State| {
+        let content = ItemContent {
+            frame: IconFrame::Fill,
+            controls: controls.clone(),
+            ..ItemContent::default()
+        };
+        let clips: Vec<graphene::Rect> = flattened(&node_of(
+            &geometry,
+            &content,
+            Picture::Placeholder,
+            state,
+            TICK,
+        ))
+        .iter()
+        .filter_map(|node| node.downcast_ref::<gsk::RoundedClipNode>())
+        .map(|node| *node.clip().bounds())
+        .collect();
+        control_boxes(picture, &controls, false)
+            .map(|spot| clips.contains(&spot))
+            .collect::<Vec<bool>>()
+    };
+    let star = control(1, Corner::TopEnd, false, Some(false));
+    let actions = control(2, Corner::TopStart, true, None);
+    let both = vec![star.clone(), actions];
+    assert_eq!(drawn(both.clone(), State::default()), [false, true]);
+    let hovered = State {
+        hovered: true,
+        ..State::default()
+    };
+    assert_eq!(drawn(both.clone(), hovered), [true, true]);
+    let keyboard = State {
+        cursor: true,
+        focus_visible: true,
+        ..State::default()
+    };
+    assert_eq!(drawn(both, keyboard), [true, true]);
+    let starred = ItemControl {
+        on: Some(true),
+        ..star
+    };
+    assert_eq!(drawn(vec![starred], State::default()), [true]);
 }

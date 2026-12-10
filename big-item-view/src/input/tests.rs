@@ -499,3 +499,195 @@ fn toggle_keys_keep_the_rest() {
     assert_eq!(opened.get(), 1, "Enter still opens");
     window.destroy();
 }
+
+const STAR: u32 = 1;
+const ACTIONS: u32 = 2;
+
+/// Photographs with a star at the top end, on for "b", and an actions
+/// button at the top start.
+struct Gallery;
+
+impl ItemPresenter for Gallery {
+    fn content(&self, _position: u32, item: &glib::Object, out: &mut ItemContent) {
+        let name = item
+            .downcast_ref::<gtk::StringObject>()
+            .map(|name| name.string().to_string())
+            .unwrap_or_default();
+        out.frame = crate::IconFrame::Fill;
+        out.controls = vec![
+            crate::ItemControl {
+                id: STAR,
+                corner: crate::Corner::TopEnd,
+                icon: "non-starred-symbolic",
+                label: "Favorite".into(),
+                on: Some(name == "b"),
+                always: false,
+            },
+            crate::ItemControl {
+                id: ACTIONS,
+                corner: crate::Corner::TopStart,
+                icon: "view-more-symbolic",
+                label: "Actions".into(),
+                on: None,
+                always: true,
+            },
+        ];
+        out.title = name;
+    }
+}
+
+fn gallery() -> (ItemView, gtk::MultiSelection, gtk::Window) {
+    let geometry = Geometry {
+        title_lines: 0,
+        picture_height: Some(90),
+        radius: 14.0,
+        ..Geometry::grid(130, 120)
+    };
+    let view = ItemView::new(Rc::new(Gallery), geometry);
+    let selection = gtk::MultiSelection::new(Some(gtk::StringList::new(&["a", "b", "c"])));
+    view.set_model(Some(&selection));
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .child(&view)
+        .build();
+    let window = gtk::Window::builder()
+        .default_width(500)
+        .default_height(300)
+        .child(&scroller)
+        .build();
+    window.present();
+    pump();
+    (view, selection, window)
+}
+
+/// The middle of the control `id` of the item at `position`.
+fn control_middle(view: &ItemView, position: u32, id: u32) -> (f64, f64) {
+    let (_, spot) = view
+        .item_controls(position)
+        .into_iter()
+        .find(|(control, _)| control.id == id)
+        .expect("the item has the control");
+    (
+        f64::from(spot.x() + spot.width() / 2.0),
+        f64::from(spot.y() + spot.height() / 2.0),
+    )
+}
+
+/// A press on a shown control reports the item and the control and leaves
+/// the selection alone, and a click there opens nothing; where a control
+/// shows only on hover, a press on its spot with the pointer elsewhere is a
+/// press on the item.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn control_press_reports_item() {
+    let (view, selection, window) = gallery();
+    view.set_single_click_activate(true);
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let activations = Rc::new(std::cell::Cell::new(0));
+    view.connect_activate({
+        let activations = Rc::clone(&activations);
+        move |_, _| activations.set(activations.get() + 1)
+    });
+    let click: gtk::GestureClick = controller(&view);
+    let tap = |position: u32, (x, y): (f64, f64)| {
+        primary_pressed(&view, &click, 1, Some(position), x, y);
+        primary_released(&view, &click, 1, x, y);
+    };
+
+    view.imp().hover.set(Some(0));
+    tap(0, control_middle(&view, 0, STAR));
+    tap(2, control_middle(&view, 2, ACTIONS));
+    assert_eq!(*pressed.borrow(), [(0, STAR), (2, ACTIONS)]);
+    assert_eq!(selection.selection().size(), 0, "nothing selected");
+    assert_eq!(activations.get(), 0, "nothing opened");
+
+    // Off the hovered item a star that is off is not drawn: its spot is the
+    // picture's. The star that is on shows, and answers.
+    tap(2, control_middle(&view, 2, STAR));
+    assert!(selection.is_selected(2));
+    assert_eq!(activations.get(), 1);
+    tap(1, control_middle(&view, 1, STAR));
+    assert_eq!(pressed.borrow().last(), Some(&(1, STAR)));
+    window.destroy();
+}
+
+/// The proxy assistive technology finds where the item at `position` is.
+fn proxy_of(view: &ItemView, position: u32) -> gtk::Accessible {
+    let cell = view.item_rect(position).expect("the item is shown");
+    let drawn = (
+        cell.x().round() as i32,
+        cell.y().round() as i32,
+        cell.width().round() as i32,
+        cell.height().round() as i32,
+    );
+    std::iter::successors(view.first_accessible_child(), |proxy| {
+        proxy.next_accessible_sibling()
+    })
+    .find(|proxy| proxy.bounds() == Some(drawn))
+    .expect("a proxy where the item is")
+}
+
+/// The controls inside an item's proxy, in order.
+fn controls_of(item: &gtk::Accessible) -> Vec<crate::a11y::ControlProxy> {
+    std::iter::successors(item.first_accessible_child(), |control| {
+        control.next_accessible_sibling()
+    })
+    .map(|control| control.downcast().expect("a control"))
+    .collect()
+}
+
+/// Each control is a button inside its item for assistive technology, under
+/// its own name, a toggle when it has a state, where it is drawn, and its
+/// action presses it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn controls_are_named_buttons() {
+    let (view, _selection, window) = gallery();
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let cell = view.item_rect(1).expect("b is shown");
+    let controls = controls_of(&proxy_of(&view, 1));
+    let described: Vec<(gtk::AccessibleRole, String, Option<bool>)> = controls
+        .iter()
+        .map(|control| {
+            (
+                control.accessible_role(),
+                control.imp().label.borrow().clone(),
+                control.imp().on.get(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        described,
+        [
+            (
+                gtk::AccessibleRole::ToggleButton,
+                "Favorite".into(),
+                Some(true)
+            ),
+            (gtk::AccessibleRole::Button, "Actions".into(), None),
+        ]
+    );
+    let (_, star) = view.item_controls(1).remove(0);
+    assert_eq!(
+        controls[0].bounds(),
+        Some((
+            (star.x() - cell.x()).round() as i32,
+            (star.y() - cell.y()).round() as i32,
+            28,
+            28
+        ))
+    );
+    controls[1]
+        .activate_action("control.press", None)
+        .expect("the control has the action");
+    assert_eq!(*pressed.borrow(), [(1, ACTIONS)]);
+    window.destroy();
+}

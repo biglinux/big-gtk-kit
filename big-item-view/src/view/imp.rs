@@ -235,6 +235,9 @@ impl ObjectImpl for ItemView {
                 Signal::builder("cell-pressed")
                     .param_types([u, u, u])
                     .build(),
+                Signal::builder("control-pressed")
+                    .param_types([u, u])
+                    .build(),
                 Signal::builder("geometry-changed").build(),
             ]
         })
@@ -884,6 +887,7 @@ impl ItemView {
                     set_size: n,
                 },
             );
+            a11y::describe_controls(&proxy, &content.controls);
         }
     }
 

@@ -156,6 +156,24 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
         ))
 }
 
+/// The control of the item at `position` shown at `(x, y)` in view
+/// coordinates, and where it is drawn there; the one drawn last where two meet.
+fn item_control_at(
+    view: &ItemView,
+    position: u32,
+    x: f64,
+    y: f64,
+) -> Option<(crate::ItemControl, graphene::Rect)> {
+    let state = view.imp().state_of(position);
+    let point = graphene::Point::new(x as f32, y as f32);
+    view.item_controls(position)
+        .into_iter()
+        .rev()
+        .find(|(control, spot)| {
+            crate::draw::control_shown(control, state) && spot.contains_point(&point)
+        })
+}
+
 /// What a press at `(x, y)` in view coordinates lands on besides the item:
 /// a tree row's expander, or a cell that acts.
 pub(crate) enum Control {
@@ -190,7 +208,11 @@ pub(crate) fn control_at(view: &ItemView, position: u32, x: f64, y: f64) -> Opti
         crate::ColumnShows::Stars(_) => {
             crate::draw::star_at(&geometry, column, span, size.1, point.x(), rtl)?
         }
-        crate::ColumnShows::Button(_) if imp.hides_button(&item) => return None,
+        crate::ColumnShows::Button(_)
+            if imp.drawn(&item, |content| content.hides_button) == Some(true) =>
+        {
+            return None;
+        }
         crate::ColumnShows::Button(_) => 0,
         crate::ColumnShows::Primary | crate::ColumnShows::Cell(_) => return None,
     };
@@ -289,16 +311,21 @@ fn press_control(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
         }
         None => {}
     }
-    if !on_tick(view, position, x, y) {
+    if on_tick(view, position, x, y) {
+        if imp.geometry.borrow().tick == TickMode::Check {
+            view.emit_by_name::<()>("check-toggled", &[&position]);
+        } else {
+            toggle(view, position);
+        }
+        imp.set_cursor(Some(position));
+        imp.anchor.set(Some(position));
+        return true;
+    }
+    let Some((control, _)) = item_control_at(view, position, x, y) else {
         return false;
-    }
-    if imp.geometry.borrow().tick == TickMode::Check {
-        view.emit_by_name::<()>("check-toggled", &[&position]);
-    } else {
-        toggle(view, position);
-    }
+    };
     imp.set_cursor(Some(position));
-    imp.anchor.set(Some(position));
+    view.emit_by_name::<()>("control-pressed", &[&position, &control.id]);
     true
 }
 
@@ -346,6 +373,7 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
         && let Some(position) = view.position_at(x, y)
         && !on_tick(view, position, x, y)
         && control_at(view, position, x, y).is_none()
+        && item_control_at(view, position, x, y).is_none()
     {
         view.emit_by_name::<()>("activate", &[&position]);
     }
@@ -851,10 +879,15 @@ fn install_tooltip(view: &ItemView) {
     big_gtk_kit::tooltip::set_area_tips(view, |view, x, y| {
         let view = view.downcast_ref::<ItemView>()?;
         let position = view.position_at(x, y)?;
-        let presenter = view.imp().presenter.borrow().clone()?;
-        let item = view.model()?.item(position)?;
-        let text = presenter.tooltip(position, &crate::view::presented(&item))?;
-        let rect = view.item_rect(position)?;
+        let (text, rect) = match item_control_at(view, position, x, y) {
+            Some((control, spot)) => (control.label, spot),
+            None => {
+                let presenter = view.imp().presenter.borrow().clone()?;
+                let item = view.model()?.item(position)?;
+                let text = presenter.tooltip(position, &crate::view::presented(&item))?;
+                (text, view.item_rect(position)?)
+            }
+        };
         Some((
             text,
             gdk::Rectangle::new(

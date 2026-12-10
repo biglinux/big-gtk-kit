@@ -161,6 +161,35 @@ pub struct ItemContent {
     /// The words of the other columns, by [`ColumnShows::Cell`] index, in a
     /// list with columns.
     pub cells: Vec<String>,
+    /// Buttons on the corners of the picture, drawn after its badges.
+    pub controls: Vec<ItemControl>,
+}
+
+/// A button drawn on a corner of an item's picture: a star that marks a
+/// favorite, a button that opens the item's actions.
+///
+/// A press on it emits `control-pressed` and does nothing else to the item.
+/// Assistive technology finds it inside the item, as a button with its own
+/// name and action. What it does must also be reachable from the keyboard (a
+/// key, the context menu), as with [`ColumnShows::Button`]. Its colors are
+/// the `control-*` probes'.
+#[derive(Clone, Debug)]
+pub struct ItemControl {
+    /// The consumer's own name for it, handed back by `control-pressed`.
+    pub id: u32,
+    /// Which corner; controls sharing one line up from it towards the
+    /// middle. [`Corner::Trailing`] is the end of the picture, halfway down.
+    pub corner: Corner,
+    /// A symbolic icon name.
+    pub icon: &'static str,
+    /// What assistive technology and the tooltip call it.
+    pub label: String,
+    /// A toggle's state, drawn in the `control-on-*` colors and read as
+    /// pressed when on; `None` for a plain button.
+    pub on: Option<bool>,
+    /// Shown on every item; otherwise only on the hovered item, the
+    /// keyboard's item, and while it is on.
+    pub always: bool,
 }
 
 /// Where an item's picture comes from.

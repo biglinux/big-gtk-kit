@@ -46,9 +46,13 @@ pub(crate) enum Role {
     RubberbandEdge,
     PlaceholderFill,
     Accent,
+    ControlBg,
+    ControlFg,
+    ControlOnBg,
+    ControlOnFg,
 }
 
-pub(crate) const ROLES: [Role; 23] = [
+pub(crate) const ROLES: [Role; 27] = [
     Role::Text,
     Role::TextDim,
     Role::HoverFill,
@@ -72,6 +76,10 @@ pub(crate) const ROLES: [Role; 23] = [
     Role::RubberbandEdge,
     Role::PlaceholderFill,
     Role::Accent,
+    Role::ControlBg,
+    Role::ControlFg,
+    Role::ControlOnBg,
+    Role::ControlOnFg,
 ];
 
 impl Role {
@@ -100,6 +108,10 @@ impl Role {
             Self::RubberbandEdge => "rubberband-edge",
             Self::PlaceholderFill => "placeholder-fill",
             Self::Accent => "accent",
+            Self::ControlBg => "control-bg",
+            Self::ControlFg => "control-fg",
+            Self::ControlOnBg => "control-on-bg",
+            Self::ControlOnFg => "control-on-fg",
         }
     }
 }
@@ -134,6 +146,10 @@ itemview > probe.rubberband-fill { color: alpha(var(--accent-bg-color), 0.2); }
 itemview > probe.rubberband-edge { color: var(--accent-bg-color); }
 itemview > probe.placeholder-fill { color: alpha(currentColor, 0.08); }
 itemview > probe.accent { color: var(--accent-color); }
+itemview > probe.control-bg { color: alpha(black, 0.45); }
+itemview > probe.control-fg { color: white; }
+itemview > probe.control-on-bg { color: var(--accent-bg-color); }
+itemview > probe.control-on-fg { color: var(--accent-fg-color); }
 itemview > probe.caption { font-size: smaller; }
 itemheader > button { background-color: transparent; padding: 3px 6px; border-radius: 0; box-shadow: none; min-height: 0; }
 itemheader > button > box { color: color-mix(in srgb, currentColor 70%, transparent); border-spacing: 6px; }

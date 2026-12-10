@@ -339,14 +339,18 @@ impl imp::ItemView {
         self.icons.borrow().get(&key)
     }
 
-    /// Whether `item`, as last drawn, has no button. Only drawn items
-    /// are pressed.
-    pub(crate) fn hides_button(&self, item: &glib::Object) -> bool {
+    /// Read what `item` showed when last drawn; `None` for an item not
+    /// drawn, which is never pressed.
+    pub(crate) fn drawn<R>(
+        &self,
+        item: &glib::Object,
+        read: impl FnOnce(&ItemContent) -> R,
+    ) -> Option<R> {
         self.cache
             .borrow()
             .entries
             .get(&(item.as_ptr() as usize))
-            .is_some_and(|entry| entry.content.hides_button)
+            .map(|entry| read(&entry.content))
     }
 
     fn icon_arrived(&self, key: IconKey, state: IconState) {

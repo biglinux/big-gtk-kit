@@ -13,7 +13,8 @@ use gtk::{gdk, graphene, gsk, pango};
 
 use crate::palette::{Palette, Role};
 use crate::{
-    Badge, ColumnShows, Composition, Corner, Geometry, Glyph, IconFrame, ItemContent, TickMode,
+    Badge, ColumnShows, Composition, Corner, Geometry, Glyph, IconFrame, ItemContent, ItemControl,
+    TickMode,
 };
 
 /// What decides how an item looks, beyond its content.
@@ -412,6 +413,46 @@ pub(crate) fn star_at(
     Some(if rtl { 5 - slot } else { slot + 1 })
 }
 
+/// The side of an item control's disc, the icon on it, how far in from the
+/// picture's corner it sits, and the room between two in one corner.
+const CONTROL: f32 = 28.0;
+const CONTROL_ICON: f32 = 16.0;
+const CONTROL_INSET: f32 = 6.0;
+const CONTROL_GAP: f32 = 4.0;
+
+/// Where each of `controls` is drawn on `picture`, in their order: controls
+/// sharing a corner line up from it towards the middle.
+pub(crate) fn control_boxes(
+    picture: graphene::Rect,
+    controls: &[ItemControl],
+    rtl: bool,
+) -> impl Iterator<Item = graphene::Rect> + '_ {
+    controls.iter().enumerate().map(move |(index, control)| {
+        let before = controls
+            .iter()
+            .take(index)
+            .filter(|earlier| earlier.corner == control.corner)
+            .count();
+        let spot = corner_spot(&picture, control.corner, CONTROL, CONTROL_INSET, rtl);
+        let toward_middle = (CONTROL + CONTROL_GAP) * before as f32;
+        let at_start = matches!(control.corner, Corner::TopStart | Corner::BottomStart);
+        let step = if at_start != rtl {
+            toward_middle
+        } else {
+            -toward_middle
+        };
+        spot.offset_r(step, 0.0)
+    })
+}
+
+/// Whether an item in `state` shows `control`.
+pub(crate) fn control_shown(control: &ItemControl, state: State) -> bool {
+    control.always
+        || control.on == Some(true)
+        || state.hovered
+        || (state.cursor && state.focus_visible)
+}
+
 /// How big a [`Corner::Trailing`] mark is; the name leaves room for it.
 pub(crate) const TRAILING_BADGE: f32 = 16.0;
 
@@ -549,6 +590,14 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     }
     for badge in &item.content.badges {
         draw_badge(&snapshot, item, &icon, badge);
+    }
+    if !state.editing {
+        let controls = &item.content.controls;
+        for (control, spot) in controls.iter().zip(control_boxes(icon, controls, item.rtl)) {
+            if control_shown(control, state) {
+                draw_control(&snapshot, item, &spot, control);
+            }
+        }
     }
 
     if !state.editing {
@@ -981,6 +1030,24 @@ fn draw_badge(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect, 
             );
         }
     }
+}
+
+fn draw_control(
+    snapshot: &gtk::Snapshot,
+    item: &Item<'_>,
+    spot: &graphene::Rect,
+    control: &ItemControl,
+) {
+    let (bg, fg) = if control.on == Some(true) {
+        (Role::ControlOnBg, Role::ControlOnFg)
+    } else {
+        (Role::ControlBg, Role::ControlFg)
+    };
+    snapshot.push_rounded_clip(&rounded(spot, spot.width() / 2.0));
+    snapshot.append_color(&item.palette.get(bg), spot);
+    snapshot.pop();
+    let icon = fitted((CONTROL_ICON, CONTROL_ICON), spot);
+    symbolic_at(snapshot, item, control.icon, &icon, item.palette.get(fg));
 }
 
 /// A symbolic icon filling `spot`, in `color`.

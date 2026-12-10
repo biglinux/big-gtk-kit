@@ -12,7 +12,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
 
 use crate::draw;
-use crate::{Composition, Corner, Geometry, ItemContent, ItemPresenter, TickMode};
+use crate::{Composition, Corner, Geometry, ItemContent, ItemControl, ItemPresenter, TickMode};
 
 /// Room around a section heading's words: above, and below them.
 const HEADING_AIR: f32 = 16.0;
@@ -352,6 +352,39 @@ impl ItemView {
         )
     }
 
+    /// The controls of the item at `position` and where each is drawn, in the
+    /// view's coordinates: as the item was last drawn, else as the presenter
+    /// says now, since assistive technology asks about items off screen.
+    pub(crate) fn item_controls(&self, position: u32) -> Vec<(ItemControl, graphene::Rect)> {
+        let imp = self.imp();
+        let (Some(item), Some(cell)) = (
+            imp.model().and_then(|model| model.item(position)),
+            self.item_rect(position),
+        ) else {
+            return Vec::new();
+        };
+        let read = |content: &ItemContent| (content.frame, content.controls.clone());
+        let Some((frame, controls)) = imp.drawn(&item, read).or_else(|| {
+            let presenter = imp.presenter.borrow().clone()?;
+            let mut content = ItemContent::default();
+            presenter.content(position, &presented(&item), &mut content);
+            Some(read(&content))
+        }) else {
+            return Vec::new();
+        };
+        if controls.is_empty() {
+            return Vec::new();
+        }
+        let geometry = imp.geometry.borrow();
+        let rtl = self.direction() == gtk::TextDirection::Rtl;
+        let (offset, primary) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
+        let picture = draw::picture_box(&geometry, frame, primary, rtl);
+        let boxes: Vec<graphene::Rect> = draw::control_boxes(picture, &controls, rtl)
+            .map(|spot| spot.offset_r(cell.x() + offset, cell.y()))
+            .collect();
+        controls.into_iter().zip(boxes).collect()
+    }
+
     /// Where the name of the item at `position` is drawn, in the view's
     /// coordinates: the box its words are laid out in, as tall as the lines
     /// a name may take.
@@ -574,6 +607,19 @@ impl ItemView {
             glib::closure_local!(move |view: &Self, position: u32, column: u32, value: u32| {
                 f(view, position, column, value);
             }),
+        )
+    }
+
+    /// Run `f` on a press on an [`ItemControl`], by pointer or by assistive
+    /// technology: the item's position and the control's id.
+    pub fn connect_control_pressed<F: Fn(&Self, u32, u32) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "control-pressed",
+            false,
+            glib::closure_local!(move |view: &Self, position: u32, id: u32| f(view, position, id)),
         )
     }
 
