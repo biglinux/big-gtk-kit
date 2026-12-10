@@ -124,6 +124,7 @@ impl imp::ItemView {
                 .borrow()
                 .as_ref()
                 .is_some_and(|(edited, _, _)| edited.get() == position),
+            toggling: self.toggle_selection.get(),
             tree: self
                 .model()
                 .and_then(|model| model.item(position))

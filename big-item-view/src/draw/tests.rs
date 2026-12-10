@@ -435,3 +435,34 @@ fn placed_tick_draws_there() {
         .collect::<Vec<_>>();
     assert!(drawn.contains(&disc), "{disc:?} among {drawn:?}");
 }
+
+/// A selection tick shows on an item the pointer is not on only while a
+/// click toggles the selection.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggling_shows_every_tick() {
+    let geometry = Geometry {
+        tick: TickMode::Selection,
+        ..Geometry::grid(120, 48)
+    };
+    let content = ItemContent::default();
+    let size = (160.0, cell_height(&geometry, 17.0, 15.0));
+    let disc = tick_box(&geometry, TICK, size, false).inset_r(1.0, 1.0);
+    let has_disc = |state: State| {
+        flattened(&node_of(
+            &geometry,
+            &content,
+            Picture::Placeholder,
+            state,
+            TICK,
+        ))
+        .iter()
+        .filter_map(|node| node.downcast_ref::<gsk::RoundedClipNode>())
+        .any(|node| *node.clip().bounds() == disc)
+    };
+    assert!(!has_disc(State::default()));
+    assert!(has_disc(State {
+        toggling: true,
+        ..State::default()
+    }));
+}

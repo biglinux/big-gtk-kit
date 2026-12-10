@@ -29,6 +29,8 @@ pub(crate) struct State {
     pub(crate) striped: bool,
     /// An editor is laid over the name, which is therefore not drawn.
     pub(crate) editing: bool,
+    /// A click toggles the item in the selection (`ItemView::set_toggle_selection`).
+    pub(crate) toggling: bool,
     /// In a tree: the row's depth, and whether it is expanded when it can be.
     pub(crate) tree: Option<(u16, Option<bool>)>,
 }
@@ -556,7 +558,9 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     match geometry.tick {
         TickMode::Selection
             if !state.editing
-                && (state.hovered || (state.selected && state.cursor && state.focus_visible)) =>
+                && (state.hovered
+                    || state.toggling
+                    || (state.selected && state.cursor && state.focus_visible)) =>
         {
             draw_tick(&snapshot, item, state.selected);
         }

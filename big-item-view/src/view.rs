@@ -111,6 +111,18 @@ impl ItemView {
         self.imp().single_click.set(single);
     }
 
+    /// Make a plain click, Space and the arrows act as they do with Ctrl held,
+    /// for a gallery's selection mode: a click or Space adds the item to the
+    /// selection or takes it out and keeps the rest, the arrows move without
+    /// selecting, and a band from empty space adds what it meets. A click no
+    /// longer activates, Enter still does, and every item shows its
+    /// [`TickMode::Selection`] tick.
+    pub fn set_toggle_selection(&self, toggle: bool) {
+        if self.imp().toggle_selection.replace(toggle) != toggle {
+            self.queue_draw();
+        }
+    }
+
     /// Shade every other row, which a long list of rows with columns needs for
     /// the eye to follow a line across.
     pub fn set_stripes(&self, stripes: bool) {

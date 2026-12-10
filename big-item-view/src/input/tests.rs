@@ -412,3 +412,90 @@ fn background_refuses_drop() {
     assert_eq!((on_item, below, presenter.received.get()), (true, false, 1));
     window.destroy();
 }
+
+/// Counts the view's activations.
+fn activations(view: &ItemView) -> Rc<std::cell::Cell<u32>> {
+    let count = Rc::new(std::cell::Cell::new(0));
+    view.connect_activate({
+        let count = Rc::clone(&count);
+        move |_, _| count.set(count.get() + 1)
+    });
+    count
+}
+
+/// The positions selected among the first three.
+fn selected(selection: &gtk::MultiSelection) -> Vec<u32> {
+    (0..3)
+        .filter(|position| selection.is_selected(*position))
+        .collect()
+}
+
+/// A click and a double click on a view that toggles on a click add to the
+/// selection or take from it, keep the rest and activate nothing; without
+/// the mode a click selects that item alone, and a band starts afresh.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_click_keeps_the_rest() {
+    let (view, selection, window) = shown_view();
+    let opened = activations(&view);
+    let click: gtk::GestureClick = controller(&view);
+    let tap = |position: u32, n_press: i32| {
+        let (x, y) = middle(&view, position);
+        primary_pressed(&view, &click, n_press, Some(position), x, y);
+        primary_released(&view, &click, n_press, x, y);
+    };
+    tap(0, 1);
+    tap(1, 1);
+    assert_eq!(selected(&selection), [1], "a plain click selects alone");
+    let (initial, toggles) = band_base(&view, false);
+    assert_eq!(
+        (initial.size(), toggles),
+        (0, false),
+        "a plain band starts afresh"
+    );
+
+    view.set_toggle_selection(true);
+    tap(0, 1);
+    assert_eq!(selected(&selection), [0, 1]);
+    tap(1, 1);
+    assert_eq!(selected(&selection), [0]);
+    tap(2, 1);
+    tap(2, 2);
+    assert_eq!(selected(&selection), [0], "a double click toggles twice");
+    assert_eq!(opened.get(), 0, "and opens nothing");
+    window.destroy();
+}
+
+/// In a view that toggles on a click, Space toggles the keyboard's item, the
+/// arrows and a press on empty space leave the selection as it is, a band
+/// keeps it and adds, and Enter still opens.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_keys_keep_the_rest() {
+    let (view, selection, window) = shown_view();
+    let opened = activations(&view);
+    let click: gtk::GestureClick = controller(&view);
+    let keys: gtk::EventControllerKey = controller(&view);
+    let key = |key: gdk::Key| {
+        keys.emit_by_name::<bool>("key-pressed", &[&key, &0_u32, &gdk::ModifierType::empty()])
+    };
+    view.set_toggle_selection(true);
+    selection.select_item(0, true);
+    view.imp().set_cursor(Some(1));
+    assert!(key(gdk::Key::space));
+    assert_eq!(selected(&selection), [0, 1]);
+    assert!(key(gdk::Key::Down));
+    assert_eq!(view.cursor(), Some(2));
+    assert_eq!(selected(&selection), [0, 1], "the arrows only move");
+    primary_pressed(&view, &click, 1, None, 10.0, 250.0);
+    assert_eq!(
+        selected(&selection),
+        [0, 1],
+        "empty space keeps the selection"
+    );
+    let (initial, toggles) = band_base(&view, false);
+    assert!(initial.contains(0) && initial.contains(1) && !toggles);
+    assert!(key(gdk::Key::Return));
+    assert_eq!(opened.get(), 1, "Enter still opens");
+    window.destroy();
+}

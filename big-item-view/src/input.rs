@@ -140,7 +140,7 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
     let geometry = imp.geometry.borrow();
     let shown = match geometry.tick {
         TickMode::None => false,
-        TickMode::Selection => imp.hover.get() == Some(position),
+        TickMode::Selection => imp.hover.get() == Some(position) || imp.toggle_selection.get(),
         TickMode::Check => true,
     };
     let Some(rect) = view.item_rect(position) else {
@@ -248,6 +248,8 @@ fn primary_pressed(
     let imp = view.imp();
     view.grab_focus();
     let (ctrl, shift) = modifiers(gesture);
+    let toggling = imp.toggle_selection.get();
+    let ctrl = ctrl || toggling;
     imp.pending.set(None);
     let Some(position) = position else {
         if !ctrl
@@ -264,7 +266,7 @@ fn primary_pressed(
     }
     select_on_press(view, position, ctrl, shift);
     imp.set_cursor(Some(position));
-    if n_press == 2 && !imp.single_click.get() {
+    if n_press == 2 && !imp.single_click.get() && !toggling {
         imp.pending.set(None);
         view.emit_by_name::<()>("activate", &[&position]);
     }
@@ -337,6 +339,7 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
     }
     let (ctrl, shift) = modifiers(gesture);
     if imp.single_click.get()
+        && !imp.toggle_selection.get()
         && n_press == 1
         && !ctrl
         && !shift
@@ -346,6 +349,18 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
     {
         view.emit_by_name::<()>("activate", &[&position]);
     }
+}
+
+/// What a band starting now keeps of the selection, and whether it toggles
+/// what it meets rather than adding it: Ctrl keeps and toggles, a view that
+/// toggles on a click keeps and adds, and a plain band starts afresh.
+fn band_base(view: &ItemView, ctrl: bool) -> (gtk::Bitset, bool) {
+    let keeps = ctrl || view.imp().toggle_selection.get();
+    let initial = match view.model() {
+        Some(model) if keeps => model.selection(),
+        _ => gtk::Bitset::new_empty(),
+    };
+    (initial, ctrl)
 }
 
 /// Drag a rectangle from empty space to select what it meets.
@@ -425,18 +440,13 @@ fn install_band(view: &ItemView) {
         }
         let (ctrl, _) = modifiers(gesture);
         let scroll = view.imp().scroll();
-        let initial = if ctrl {
-            view.model()
-                .map_or_else(gtk::Bitset::new_empty, |model| model.selection())
-        } else {
-            gtk::Bitset::new_empty()
-        };
+        let (initial, toggle) = band_base(&view, ctrl);
         slot.replace(Some(Rc::new(Band {
             start: (x as f32 + scroll.0, y as f32 + scroll.1),
             pointer: Cell::new((x, y)),
             moved: Cell::new(false),
             initial,
-            toggle: ctrl,
+            toggle,
             scroller: RefCell::new(None),
         })));
     });
@@ -604,6 +614,7 @@ fn scroll_into_view(adjustment: &gtk::Adjustment, start: f64, end: f64) {
 
 fn move_cursor(view: &ItemView, step: Step, ctrl: bool, shift: bool) -> bool {
     let imp = view.imp();
+    let ctrl = ctrl || imp.toggle_selection.get();
     let n = imp.n_items();
     if n == 0 {
         return false;
@@ -670,10 +681,12 @@ pub(crate) fn tree_key(view: &ItemView, opens: bool) -> bool {
         return false;
     };
     let target = parent.position();
-    if let Some(model) = view.model() {
+    let imp = view.imp();
+    if !imp.toggle_selection.get()
+        && let Some(model) = view.model()
+    {
         model.select_item(target, true);
     }
-    let imp = view.imp();
     imp.anchor.set(Some(target));
     imp.set_cursor(Some(target));
     imp.keyboard_cursor.set(true);
@@ -760,7 +773,7 @@ fn install_keys(view: &ItemView) {
                     return glib::Propagation::Stop;
                 }
             }
-            gdk::Key::space if ctrl => {
+            gdk::Key::space if ctrl || view.imp().toggle_selection.get() => {
                 if let Some(position) = cursor {
                     toggle(&view, position);
                     return glib::Propagation::Stop;
