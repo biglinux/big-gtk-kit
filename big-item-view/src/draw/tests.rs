@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
-use crate::{Column, ColumnShows};
+use crate::{Badge, Column, ColumnShows, Corner, Glyph, IconFrame};
 
 fn stars() -> (Geometry, Column) {
     let geometry = Geometry::rows(16);
@@ -236,4 +236,133 @@ fn no_name_lines_draw_no_name() {
     };
     let node = node_of(&named, &content, Picture::Placeholder, State::default());
     assert!(has_text(&node), "the name drawn");
+}
+
+/// A picture filling its item covers its whole background when no line is
+/// kept for words, and stops a gap above the words, or before them in a row
+/// (mirrored in right-to-left), when there are some.
+#[test]
+fn fill_reaches_the_words() {
+    let bare = Geometry {
+        title_lines: 0,
+        ..Geometry::grid(120, 48)
+    };
+    let size = (150.0, cell_height(&bare, 17.0, 15.0));
+    assert_eq!(fill_box(&bare, size, false), background(&bare, size));
+    let named = Geometry {
+        title_lines: 1,
+        ..bare
+    };
+    let size = (150.0, cell_height(&named, 17.0, 15.0));
+    let fill = fill_box(&named, size, false);
+    let bg = background(&named, size);
+    let icon = icon_box(&named, size, false);
+    assert_eq!(
+        (fill.x(), fill.y(), fill.width()),
+        (bg.x(), bg.y(), bg.width())
+    );
+    assert_eq!(fill.y() + fill.height(), icon.y() + icon.height());
+    let row = Geometry::rows(16);
+    let size = (300.0, cell_height(&row, 17.0, 15.0));
+    let (fill, bg) = (fill_box(&row, size, false), background(&row, size));
+    let pad = row.padding as f32;
+    assert_eq!((fill.x(), fill.width()), (bg.x(), pad + 16.0));
+    let rtl = fill_box(&row, size, true);
+    assert_eq!(rtl.x() + rtl.width(), bg.x() + bg.width());
+}
+
+fn texture() -> gdk::Texture {
+    let pixels = gtk::glib::Bytes::from_owned(vec![200_u8; 4 * 3 * 4]);
+    gdk::MemoryTexture::new(4, 3, gdk::MemoryFormat::R8g8b8a8, &pixels, 4 * 4).upcast()
+}
+
+/// The rounded clip whose subtree draws a texture.
+fn texture_clip(nodes: &[gsk::RenderNode]) -> Option<gsk::RoundedRect> {
+    nodes.iter().find_map(|node| {
+        let clip = node.downcast_ref::<gsk::RoundedClipNode>()?;
+        flattened(node)
+            .iter()
+            .any(|inner| {
+                matches!(
+                    inner.node_type(),
+                    gsk::RenderNodeType::TextureNode | gsk::RenderNodeType::TextureScaleNode
+                )
+            })
+            .then(|| clip.clip())
+    })
+}
+
+/// The nodes of a selected photograph under the keyboard's cursor, filling
+/// a grid item with a 14 pixel radius and a badge, and the item's background.
+fn filled_nodes() -> (Vec<gsk::RenderNode>, graphene::Rect) {
+    let geometry = Geometry {
+        title_lines: 0,
+        radius: 14.0,
+        ..Geometry::grid(120, 48)
+    };
+    let size = (160.0, cell_height(&geometry, 17.0, 15.0));
+    let content = ItemContent {
+        frame: IconFrame::Fill,
+        badges: vec![Badge {
+            corner: Corner::BottomEnd,
+            fill: gdk::RGBA::WHITE,
+            glyph: Glyph::Text("V".into()),
+        }],
+        ..ItemContent::default()
+    };
+    let state = State {
+        selected: true,
+        cursor: true,
+        focus_visible: true,
+        view_focused: true,
+        ..State::default()
+    };
+    let picture = texture();
+    let node = node_of(&geometry, &content, Picture::Texture(&picture), state);
+    (flattened(&node), background(&geometry, size))
+}
+
+/// A filling picture is cut to the item's background and the geometry's
+/// radius, and its badge sits inside it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn fill_is_cut_to_the_item() {
+    let (nodes, bg) = filled_nodes();
+    let clip = texture_clip(&nodes).expect("the picture is clipped");
+    assert_eq!(*clip.bounds(), bg);
+    assert_eq!(clip.corner()[0].width(), 14.0);
+    let badge = nodes
+        .iter()
+        .filter_map(|node| node.downcast_ref::<gsk::RoundedClipNode>())
+        .map(|node| node.clip())
+        .find(|clip| clip.corner()[0].width() == clip.bounds().width() / 2.0)
+        .expect("the badge's disc");
+    assert!(
+        bg.contains_rect(badge.bounds()),
+        "{:?} inside {bg:?}",
+        badge.bounds()
+    );
+}
+
+/// The selected frame and the keyboard's ring are drawn over a filling
+/// picture, the keyboard's inside the frame.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn fill_rings_over_the_picture() {
+    let (nodes, bg) = filled_nodes();
+    let textured = nodes
+        .iter()
+        .position(|node| node.node_type() == gsk::RenderNodeType::TextureScaleNode)
+        .expect("the picture is drawn");
+    let rings: Vec<graphene::Rect> = nodes
+        .iter()
+        .skip(textured)
+        .filter(|node| node.node_type() == gsk::RenderNodeType::BorderNode)
+        .map(gsk::RenderNode::bounds)
+        .collect();
+    assert!(
+        rings.contains(&bg.inset_r(4.0, 4.0)),
+        "the keyboard's ring: {rings:?}"
+    );
+    assert!(rings.contains(&bg), "the selected frame: {rings:?}");
 }

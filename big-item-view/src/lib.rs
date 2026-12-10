@@ -191,6 +191,11 @@ pub enum IconFrame {
     /// Half the picture box, centered: a symbolic mark of a kind of item in
     /// rows whose other items show covers.
     Small,
+    /// Filling the item's background down to its words, or all of it with no
+    /// line kept for words, cropped to it and to [`Geometry::radius`]: a
+    /// photograph in a gallery. A soft placeholder holds its place while the
+    /// item has no picture yet, and a themed icon sits in its middle.
+    Fill,
 }
 
 /// A small mark on a corner of an item's picture.

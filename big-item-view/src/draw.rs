@@ -143,6 +143,56 @@ pub(crate) fn icon_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> grap
     mirror(graphene::Rect::new(x, y, w, h), size.0, rtl)
 }
 
+/// Where an [`IconFrame::Fill`] picture goes: the item's background, short of
+/// the gap before its words when the geometry keeps any.
+pub(crate) fn fill_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> graphene::Rect {
+    let bg = background(geometry, size);
+    if geometry.title_lines == 0 && !geometry.subtitle {
+        return bg;
+    }
+    // Worked out left to right and mirrored once at the end.
+    let words = text_box(geometry, size, false);
+    let gap = geometry.gap as f32;
+    let rect = match geometry.composition {
+        Composition::Stacked => graphene::Rect::new(
+            bg.x(),
+            bg.y(),
+            bg.width(),
+            (words.y() - gap - bg.y()).max(0.0),
+        ),
+        Composition::Inline => graphene::Rect::new(
+            bg.x(),
+            bg.y(),
+            (words.x() - gap - bg.x()).max(0.0),
+            bg.height(),
+        ),
+    };
+    mirror(rect, size.0, rtl)
+}
+
+/// Where a picture framed by `frame` goes.
+pub(crate) fn picture_box(
+    geometry: &Geometry,
+    frame: IconFrame,
+    size: (f32, f32),
+    rtl: bool,
+) -> graphene::Rect {
+    if frame == IconFrame::Fill {
+        fill_box(geometry, size, rtl)
+    } else {
+        icon_box(geometry, size, rtl)
+    }
+}
+
+/// The corner radius a picture framed by `frame` is cut to.
+fn picture_radius(geometry: &Geometry, frame: IconFrame) -> f32 {
+    if frame == IconFrame::Fill {
+        geometry.radius
+    } else {
+        8.0
+    }
+}
+
 /// The disc an item's tint and rings take with [`Geometry::picture_disc`]:
 /// centered on the picture, `padding` clear of it on every side, and inside the
 /// item's background. `None` when no such disc goes around the whole picture (a
@@ -374,22 +424,23 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     }
     // A card around what the item draws is its own mark, as in Dolphin, and a
     // cover's own frame already marks it: a second ring there is noise.
+    let photograph = matches!(item.content.frame, IconFrame::Cover | IconFrame::Fill);
+    // A picture filling the item would cover a ring drawn under it.
+    let ring_over_picture = item.content.frame == IconFrame::Fill;
     let ring_role = if state.editing {
         None
     } else if state.drop_target {
         Some(Role::DropRing)
     } else if state.cursor && state.focus_visible {
         Some(Role::FocusRing)
-    } else if state.selected
-        && state.view_focused
-        && item.content.frame != IconFrame::Cover
-        && !geometry.hit_drawn_only
-    {
+    } else if state.selected && state.view_focused && !photograph && !geometry.hit_drawn_only {
         Some(Role::SelectedFocusRing)
     } else {
         None
     };
-    if let Some(role) = ring_role {
+    if let Some(role) = ring_role
+        && !ring_over_picture
+    {
         ring(&snapshot, &mark, radius, 2.0, palette.get(role));
     }
 
@@ -406,7 +457,7 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     // The picture, the name and their marks, in the primary column of a row.
     snapshot.save();
     snapshot.translate(&graphene::Point::new(item.primary.0, 0.0));
-    let icon = icon_box(geometry, item.primary.1, item.rtl);
+    let icon = picture_box(geometry, item.content.frame, item.primary.1, item.rtl);
     if item.content.dimmed {
         snapshot.push_opacity(0.55);
         snapshot.push_color_matrix(&grayscale(), &graphene::Vec4::zero());
@@ -422,11 +473,11 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     }
     // A cover is a photograph, and a tint over it hides the thing being
     // chosen: the chosen one is framed as well, focused or not.
-    if item.content.frame == IconFrame::Cover && state.selected {
+    if photograph && state.selected {
         ring(
             &snapshot,
             &icon,
-            8.0,
+            picture_radius(geometry, item.content.frame),
             3.0,
             palette.get(Role::SelectedFocusRing),
         );
@@ -434,6 +485,20 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     if item.content.dimmed {
         snapshot.pop();
         snapshot.pop();
+    }
+    // Inside the selected frame, so the keyboard's ring and the selection
+    // read apart on one item.
+    if let Some(role) = ring_role
+        && ring_over_picture
+    {
+        let inset = 4.0;
+        ring(
+            &snapshot,
+            &icon.inset_r(inset, inset),
+            (geometry.radius - inset).max(0.0),
+            2.0,
+            palette.get(role),
+        );
     }
     for badge in &item.content.badges {
         draw_badge(&snapshot, item, &icon, badge);
@@ -620,9 +685,29 @@ fn draw_picture(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect
     match item.picture {
         Picture::None => {}
         Picture::Placeholder => {
-            snapshot.push_rounded_clip(&rounded(icon, 8.0));
+            let radius = picture_radius(item.geometry, item.content.frame);
+            snapshot.push_rounded_clip(&rounded(icon, radius));
             snapshot.append_color(&palette.get(Role::PlaceholderFill), icon);
             snapshot.pop();
+        }
+        Picture::Paintable(paintable) if item.content.frame == IconFrame::Fill => {
+            // Stretched to the box, a themed icon would lose its shape: it
+            // stands, square, on the placeholder until the photograph comes.
+            snapshot.push_rounded_clip(&rounded(icon, item.geometry.radius));
+            snapshot.append_color(&palette.get(Role::PlaceholderFill), icon);
+            snapshot.pop();
+            let side = icon.width().min(icon.height()) / 2.0;
+            let spot = fitted((side, side), icon);
+            snapshot.save();
+            snapshot.translate(&graphene::Point::new(spot.x(), spot.y()));
+            let (w, h) = (f64::from(spot.width()), f64::from(spot.height()));
+            paintable.snapshot_symbolic(
+                snapshot.upcast_ref::<gdk::Snapshot>(),
+                w,
+                h,
+                &[palette.get(Role::TextDim)],
+            );
+            snapshot.restore();
         }
         Picture::Paintable(paintable) => {
             snapshot.save();
@@ -634,7 +719,9 @@ fn draw_picture(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect
             paintable.snapshot_symbolic(snapshot.upcast_ref::<gdk::Snapshot>(), w, h, &[fg]);
             snapshot.restore();
         }
-        Picture::Texture(texture) if item.content.frame == IconFrame::Cover => {
+        Picture::Texture(texture)
+            if matches!(item.content.frame, IconFrame::Cover | IconFrame::Fill) =>
+        {
             let scale = item.scale.max(1) as f32;
             let natural = (
                 (texture.width() as f32).max(1.0),
@@ -660,7 +747,10 @@ fn draw_picture(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect
                 w,
                 h,
             );
-            snapshot.push_rounded_clip(&rounded(icon, 8.0));
+            snapshot.push_rounded_clip(&rounded(
+                icon,
+                picture_radius(item.geometry, item.content.frame),
+            ));
             if small {
                 snapshot.append_color(&palette.get(Role::PlaceholderFill), icon);
             }
@@ -766,9 +856,12 @@ fn draw_badge(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect, 
     // letter nobody reads. A row's mark keeps a size a letter survives at and
     // hangs further off the corner, into the row's margin, so the picture
     // under it still shows.
-    let (smallest, hang) = match item.geometry.composition {
-        Composition::Inline => (14.0, 0.4),
-        Composition::Stacked => (11.0, 0.25),
+    // On a picture that fills the item there is no room beyond it: the mark
+    // sits inside the corner.
+    let (smallest, hang) = match (item.content.frame, item.geometry.composition) {
+        (IconFrame::Fill, _) => (11.0, -0.3),
+        (_, Composition::Inline) => (14.0, 0.4),
+        (_, Composition::Stacked) => (11.0, 0.25),
     };
     let d = if badge.corner == Corner::Trailing {
         TRAILING_BADGE

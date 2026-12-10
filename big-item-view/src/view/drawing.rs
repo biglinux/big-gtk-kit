@@ -262,7 +262,9 @@ impl imp::ItemView {
             (_, Some(IconState::Texture(texture))) => draw::Picture::Texture(texture),
             (_, Some(IconState::Paintable(paintable))) => draw::Picture::Paintable(paintable),
             (IconSource::Gicon(_), _) => draw::Picture::Placeholder,
-            (IconSource::None, _) if entry.content.frame == IconFrame::Cover => {
+            (IconSource::None, _)
+                if matches!(entry.content.frame, IconFrame::Cover | IconFrame::Fill) =>
+            {
                 draw::Picture::Placeholder
             }
             _ => draw::Picture::None,
