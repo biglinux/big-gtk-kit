@@ -3,13 +3,13 @@
 
 //! Many items in an [`ItemView`], for measuring and looking at.
 //!
-//! `cargo run -p big-item-view --example item_view_story -- [grid|compact|rows|details] [N]`
+//! `cargo run -p big-item-view --example item_view_story -- [grid|compact|rows|details|gallery|gallery-select] [N]`
 
 use std::rc::Rc;
 
 use big_item_view::{
-    Badge, Column, ColumnHeader, ColumnShows, Corner, Flow, Geometry, Glyph, IconSource,
-    ItemContent, ItemPresenter, ItemView, TickMode,
+    Badge, Column, ColumnHeader, ColumnShows, Corner, Flow, Geometry, Glyph, IconFrame, IconSource,
+    ItemContent, ItemControl, ItemPresenter, ItemView, TickMode,
 };
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -53,6 +53,62 @@ impl ItemPresenter for Names {
 
     fn tooltip(&self, position: u32, _item: &glib::Object) -> Option<String> {
         Some(format!("Item {position}"))
+    }
+}
+
+/// Photographs, one flat color each: a star on hover or when set, where the
+/// tick is not, an actions button always, a mark on every fifth, which is a
+/// video.
+struct Photos {
+    selecting: bool,
+}
+
+const STAR: u32 = 0;
+const ACTIONS: u32 = 1;
+
+impl ItemPresenter for Photos {
+    fn content(&self, position: u32, _item: &glib::Object, out: &mut ItemContent) {
+        let hue = (position * 47 % 360) as f32;
+        let [r, g, b] = [0.0_f32, 120.0, 240.0].map(|shift| {
+            ((((hue + shift) / 360.0 * std::f32::consts::TAU).cos() + 1.0) * 100.0 + 40.0) as u8
+        });
+        let pixels = glib::Bytes::from_owned([r, g, b, 255].repeat(160 * 120));
+        out.icon = IconSource::Texture(
+            gdk::MemoryTexture::new(160, 120, gdk::MemoryFormat::R8g8b8a8, &pixels, 160 * 4)
+                .upcast(),
+        );
+        out.frame = IconFrame::Fill;
+        out.title = format!("IMG_{position:04}.jpg");
+        let starred = position % 4 == 1;
+        if !self.selecting {
+            out.controls.push(ItemControl {
+                id: STAR,
+                corner: Corner::TopEnd,
+                icon: if starred {
+                    "starred-symbolic"
+                } else {
+                    "non-starred-symbolic"
+                },
+                label: "Favorite".into(),
+                on: Some(starred),
+                always: false,
+            });
+        }
+        out.controls.push(ItemControl {
+            id: ACTIONS,
+            corner: Corner::TopStart,
+            icon: "view-more-symbolic",
+            label: "Actions".into(),
+            on: None,
+            always: true,
+        });
+        if position.is_multiple_of(5) {
+            out.badges.push(Badge {
+                corner: Corner::BottomEnd,
+                fill: gdk::RGBA::new(0.0, 0.0, 0.0, 0.55),
+                glyph: Glyph::Icon("media-playback-start-symbolic".into()),
+            });
+        }
     }
 }
 
@@ -104,10 +160,49 @@ fn main() -> glib::ExitCode {
                 cell_width: 22 + 180,
                 ..Geometry::rows(22)
             },
+            "gallery" | "gallery-select" => Geometry {
+                picture_height: Some(150),
+                title_lines: 0,
+                margin: (5, 5),
+                padding: 0,
+                radius: 14.0,
+                // The room between photographs starts a rubber band.
+                hit_drawn_only: true,
+                ..Geometry::grid(210, 200)
+            },
             _ => Geometry::grid(112, 64),
         };
-        geometry.tick = TickMode::Selection;
-        let view = ItemView::new(Rc::new(Names), geometry);
+        // A gallery shows its ticks only while selecting.
+        geometry.tick = if mode == "gallery" {
+            TickMode::None
+        } else {
+            TickMode::Selection
+        };
+        let gallery = mode.starts_with("gallery");
+        let presenter: Rc<dyn ItemPresenter> = if gallery {
+            Rc::new(Photos {
+                selecting: mode == "gallery-select",
+            })
+        } else {
+            Rc::new(Names)
+        };
+        let view = ItemView::new(presenter, geometry);
+        if gallery {
+            view.add_css_class("gallery");
+            big_gtk_kit::css::install(
+                "itemview.gallery > probe.tick-bg { color: alpha(black, 0.45); } \
+                 itemview.gallery > probe.tick-border { color: white; } \
+                 itemview.gallery > probe.tick-on-border { color: var(--accent-fg-color); } \
+                 itemview.gallery > probe.control-on-bg { color: var(--warning-bg-color); } \
+                 itemview.gallery > probe.control-on-fg { color: var(--warning-fg-color); }",
+                800,
+            );
+            view.set_tick_placement(Corner::TopEnd, 26);
+            view.set_toggle_selection(mode == "gallery-select");
+            view.connect_control_pressed(|_, position, id| {
+                println!("control {id} of {position} pressed");
+            });
+        }
         view.set_model(Some(&model));
         view.set_enable_rubberband(true);
         view.connect_activate(|_, position| println!("activate {position}"));
