@@ -162,6 +162,7 @@ fn node_of(
     content: &ItemContent,
     picture: Picture<'_>,
     state: State,
+    tick: TickPlace,
 ) -> gsk::RenderNode {
     let display = gdk::Display::default().expect("a display");
     let context = gtk::Label::new(None).pango_context();
@@ -181,6 +182,7 @@ fn node_of(
         picture,
         palette: &palette,
         state,
+        tick,
         rtl: false,
         display: &display,
         scale: 1,
@@ -228,13 +230,25 @@ fn no_name_lines_draw_no_name() {
         title_lines: 0,
         ..Geometry::grid(120, 48)
     };
-    let node = node_of(&unnamed, &content, Picture::Placeholder, State::default());
+    let node = node_of(
+        &unnamed,
+        &content,
+        Picture::Placeholder,
+        State::default(),
+        TICK,
+    );
     assert!(!has_text(&node), "no name drawn");
     let named = Geometry {
         title_lines: 1,
         ..unnamed
     };
-    let node = node_of(&named, &content, Picture::Placeholder, State::default());
+    let node = node_of(
+        &named,
+        &content,
+        Picture::Placeholder,
+        State::default(),
+        TICK,
+    );
     assert!(has_text(&node), "the name drawn");
 }
 
@@ -318,7 +332,7 @@ fn filled_nodes() -> (Vec<gsk::RenderNode>, graphene::Rect) {
         ..State::default()
     };
     let picture = texture();
-    let node = node_of(&geometry, &content, Picture::Texture(&picture), state);
+    let node = node_of(&geometry, &content, Picture::Texture(&picture), state, TICK);
     (flattened(&node), background(&geometry, size))
 }
 
@@ -365,4 +379,59 @@ fn fill_rings_over_the_picture() {
         "the keyboard's ring: {rings:?}"
     );
     assert!(rings.contains(&bg), "the selected frame: {rings:?}");
+}
+
+/// Unless placed, the tick keeps its hotspot 3 pixels in from the top start
+/// corner and 18 wide; placed top end at 26, its disc stays a quarter of its
+/// size in from that corner, which is the top start one in right-to-left.
+#[test]
+fn tick_sits_in_its_corner() {
+    let geometry = Geometry::grid(120, 48);
+    let size = (150.0, 110.0);
+    let bg = background(&geometry, size);
+    let spot = tick_box(&geometry, TICK, size, false);
+    assert_eq!(
+        (spot.x(), spot.y(), spot.width()),
+        (bg.x() + 3.0, bg.y() + 3.0, 18.0)
+    );
+    let rtl = tick_box(&geometry, TICK, size, true);
+    assert_eq!(rtl.x() + rtl.width(), bg.x() + bg.width() - 3.0);
+    let large = TickPlace {
+        corner: Corner::TopEnd,
+        size: 26.0,
+    };
+    let spot = tick_box(&geometry, large, size, false);
+    // The disc is the hotspot less a pixel on every side.
+    assert_eq!(spot.width(), 28.0);
+    assert_eq!(spot.x() + spot.width() - 1.0, bg.x() + bg.width() - 6.5);
+    assert_eq!(spot.y() + 1.0, bg.y() + 6.5);
+    let rtl = tick_box(&geometry, large, size, true);
+    assert_eq!(rtl.x() + 1.0, bg.x() + 6.5);
+}
+
+/// A placed tick draws its disc where its hotspot is, at its size.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn placed_tick_draws_there() {
+    let geometry = Geometry {
+        tick: TickMode::Check,
+        ..Geometry::grid(120, 48)
+    };
+    let content = ItemContent {
+        checked: Some(true),
+        ..ItemContent::default()
+    };
+    let large = TickPlace {
+        corner: Corner::TopEnd,
+        size: 26.0,
+    };
+    let node = node_of(&geometry, &content, Picture::None, State::default(), large);
+    let size = (160.0, cell_height(&geometry, 17.0, 15.0));
+    let disc = tick_box(&geometry, large, size, false).inset_r(1.0, 1.0);
+    let drawn = flattened(&node)
+        .iter()
+        .filter_map(|node| node.downcast_ref::<gsk::RoundedClipNode>())
+        .map(|node| *node.clip().bounds())
+        .collect::<Vec<_>>();
+    assert!(drawn.contains(&disc), "{disc:?} among {drawn:?}");
 }

@@ -283,6 +283,7 @@ impl imp::ItemView {
             picture,
             palette: &palette,
             state,
+            tick: self.tick.get(),
             rtl,
             display: &display,
             scale,

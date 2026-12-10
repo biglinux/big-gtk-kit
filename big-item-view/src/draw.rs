@@ -58,6 +58,7 @@ pub(crate) struct Item<'a> {
     pub(crate) picture: Picture<'a>,
     pub(crate) palette: &'a Palette,
     pub(crate) state: State,
+    pub(crate) tick: TickPlace,
     pub(crate) rtl: bool,
     pub(crate) display: &'a gdk::Display,
     pub(crate) scale: i32,
@@ -240,13 +241,57 @@ pub(crate) fn text_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> grap
     mirror(rect, size.0, rtl)
 }
 
-/// The tick's hotspot: the corner of the item it is drawn on.
-pub(crate) fn tick_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> graphene::Rect {
+/// Which corner of the item its tick takes, and its disc's size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TickPlace {
+    pub(crate) corner: Corner,
+    pub(crate) size: f32,
+}
+
+/// Where a tick goes unless the consumer says otherwise.
+pub(crate) const TICK: TickPlace = TickPlace {
+    corner: Corner::TopStart,
+    size: 16.0,
+};
+
+/// A square `side` wide in `corner` of `area`, `inset` in from both its
+/// edges; a trailing one at the end, halfway down.
+fn corner_spot(
+    area: &graphene::Rect,
+    corner: Corner,
+    side: f32,
+    inset: f32,
+    rtl: bool,
+) -> graphene::Rect {
+    let left = area.x() + inset;
+    let right = area.x() + area.width() - inset - side;
+    let (start, end) = if rtl { (right, left) } else { (left, right) };
+    let top = area.y() + inset;
+    let bottom = area.y() + area.height() - inset - side;
+    let (x, y) = match corner {
+        Corner::TopStart => (start, top),
+        Corner::TopEnd => (end, top),
+        Corner::BottomStart => (start, bottom),
+        Corner::BottomEnd => (end, bottom),
+        Corner::Trailing => (end, area.y() + (area.height() - side) / 2.0),
+    };
+    graphene::Rect::new(x, y, side, side)
+}
+
+/// The tick's hotspot: a pixel around its disc, which sits a quarter of its
+/// size in from the item's corner.
+pub(crate) fn tick_box(
+    geometry: &Geometry,
+    tick: TickPlace,
+    size: (f32, f32),
+    rtl: bool,
+) -> graphene::Rect {
     let bg = background(geometry, size);
-    let side = 18.0;
-    mirror(
-        graphene::Rect::new(bg.x() + 3.0, bg.y() + 3.0, side, side),
-        size.0,
+    corner_spot(
+        &bg,
+        tick.corner,
+        tick.size + 2.0,
+        tick.size / 4.0 - 1.0,
         rtl,
     )
 }
@@ -956,9 +1001,10 @@ fn symbolic_at(
 
 fn draw_tick(snapshot: &gtk::Snapshot, item: &Item<'_>, on: bool) {
     let palette = item.palette;
-    let spot = tick_box(item.geometry, item.primary.1, item.rtl);
-    let d = 16.0;
+    let spot = tick_box(item.geometry, item.tick, item.primary.1, item.rtl);
+    let d = item.tick.size;
     let disc = graphene::Rect::new(spot.x() + 1.0, spot.y() + 1.0, d, d);
+    let edge = (d / 16.0).round().max(1.0);
     let round = rounded(&disc, d / 2.0);
     snapshot.push_rounded_clip(&round);
     snapshot.append_color(
@@ -966,10 +1012,15 @@ fn draw_tick(snapshot: &gtk::Snapshot, item: &Item<'_>, on: bool) {
         &disc,
     );
     snapshot.pop();
-    if !on {
-        ring(snapshot, &disc, d / 2.0, 1.0, palette.get(Role::TickBorder));
+    let border = palette.get(if on {
+        Role::TickOnBorder
+    } else {
+        Role::TickBorder
+    });
+    if border.alpha() > 0.0 {
+        ring(snapshot, &disc, d / 2.0, edge, border);
     }
-    let side = 12.0;
+    let side = d * 0.75;
     let fg = if on {
         palette.get(Role::TickOnFg)
     } else {

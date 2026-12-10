@@ -148,7 +148,7 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
     };
     let rtl = view.direction() == gtk::TextDirection::Rtl;
     let (offset, primary) = view.primary_of(position, &geometry, (rect.width(), rect.height()));
-    let tick = crate::draw::tick_box(&geometry, primary, rtl);
+    let tick = crate::draw::tick_box(&geometry, imp.tick.get(), primary, rtl);
     shown
         && tick.contains_point(&graphene::Point::new(
             x as f32 - rect.x() - offset,

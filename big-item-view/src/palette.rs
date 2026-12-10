@@ -41,13 +41,14 @@ pub(crate) enum Role {
     TickBorder,
     TickOnBg,
     TickOnFg,
+    TickOnBorder,
     RubberbandFill,
     RubberbandEdge,
     PlaceholderFill,
     Accent,
 }
 
-pub(crate) const ROLES: [Role; 22] = [
+pub(crate) const ROLES: [Role; 23] = [
     Role::Text,
     Role::TextDim,
     Role::HoverFill,
@@ -66,6 +67,7 @@ pub(crate) const ROLES: [Role; 22] = [
     Role::TickBorder,
     Role::TickOnBg,
     Role::TickOnFg,
+    Role::TickOnBorder,
     Role::RubberbandFill,
     Role::RubberbandEdge,
     Role::PlaceholderFill,
@@ -93,6 +95,7 @@ impl Role {
             Self::TickBorder => "tick-border",
             Self::TickOnBg => "tick-on-bg",
             Self::TickOnFg => "tick-on-fg",
+            Self::TickOnBorder => "tick-on-border",
             Self::RubberbandFill => "rubberband-fill",
             Self::RubberbandEdge => "rubberband-edge",
             Self::PlaceholderFill => "placeholder-fill",
@@ -126,6 +129,7 @@ itemview > probe.tick-bg { color: var(--view-bg-color); }
 itemview > probe.tick-border { color: alpha(currentColor, 0.45); }
 itemview > probe.tick-on-bg { color: var(--accent-bg-color); }
 itemview > probe.tick-on-fg { color: var(--accent-fg-color); }
+itemview > probe.tick-on-border { color: transparent; }
 itemview > probe.rubberband-fill { color: alpha(var(--accent-bg-color), 0.2); }
 itemview > probe.rubberband-edge { color: var(--accent-bg-color); }
 itemview > probe.placeholder-fill { color: alpha(currentColor, 0.08); }

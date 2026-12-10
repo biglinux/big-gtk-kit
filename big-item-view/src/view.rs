@@ -12,7 +12,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
 
 use crate::draw;
-use crate::{Composition, Geometry, ItemContent, ItemPresenter, TickMode};
+use crate::{Composition, Corner, Geometry, ItemContent, ItemPresenter, TickMode};
 
 /// Room around a section heading's words: above, and below them.
 const HEADING_AIR: f32 = 16.0;
@@ -116,6 +116,21 @@ impl ItemView {
     pub fn set_stripes(&self, stripes: bool) {
         self.imp().stripes.set(stripes);
         self.queue_draw();
+    }
+
+    /// Put each item's tick in `corner` of its background, its disc `size`
+    /// pixels across; a 16 pixel disc at the top start unless set. Its
+    /// colors are the `tick-*` probes'.
+    pub fn set_tick_placement(&self, corner: Corner, size: i32) {
+        let imp = self.imp();
+        let tick = draw::TickPlace {
+            corner,
+            size: size.max(1) as f32,
+        };
+        if imp.tick.replace(tick) != tick {
+            imp.geometry_rev.set(imp.geometry_rev.get().wrapping_add(1));
+            self.queue_draw();
+        }
     }
 
     /// Select by dragging a rectangle over the items from empty space.
@@ -273,7 +288,7 @@ impl ItemView {
         let rtl = self.direction() == gtk::TextDirection::Rtl;
         let mut areas = Vec::new();
         if geometry.tick != TickMode::None {
-            areas.push(draw::tick_box(&geometry, size, rtl));
+            areas.push(draw::tick_box(&geometry, imp.tick.get(), size, rtl));
         }
         // The card the item is drawn on (`draw::card`), from the layouts of the
         // last drawing; a new shape drops them until the next frame, and an
