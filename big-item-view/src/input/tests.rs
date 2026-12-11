@@ -811,22 +811,26 @@ fn moved_press_opens_nothing() {
     window.destroy();
 }
 
-/// Where only what an item draws counts for a press, a shown control does
-/// too, even where it reaches past the card under it.
+/// Where only what an item draws counts for a press, a shown control on a
+/// picture that does not fill its item is on what the item draws.
 #[gtk::test]
 #[ignore = "needs a display"]
 fn shown_controls_count_as_drawn() {
     let (view, _selection, window) = gallery();
-    let mut actions = None;
-    view.find_control(0, |control, spot| {
-        if control.id == ACTIONS {
-            actions = Some(spot);
-        }
-        None::<()>
+    view.set_geometry(Geometry {
+        title_lines: 1,
+        hit_drawn_only: true,
+        ..Geometry::grid(130, 90)
     });
-    let actions = actions.expect("the actions button");
-    let areas = view.drawn_areas(0).expect("the first item");
-    assert!(areas.contains(&actions), "{areas:?} lacks {actions:?}");
+    pump();
+    let actions = view
+        .find_control(0, |control, spot| (control.id == ACTIONS).then_some(spot))
+        .expect("the actions button");
+    let (x, y) = (
+        f64::from(actions.x() + 1.0),
+        f64::from(actions.y() + actions.height() - 1.0),
+    );
+    assert_eq!(view.position_at(x, y), Some(0));
     window.destroy();
 }
 

@@ -320,7 +320,7 @@ impl ItemView {
     }
 
     /// What the item at `position` draws, in the view's coordinates: the card
-    /// under its picture and words, its tick, and its shown controls.
+    /// under its picture and words, and its tick.
     pub(crate) fn drawn_areas(&self, position: u32) -> Option<Vec<graphene::Rect>> {
         let imp = self.imp();
         let geometry = imp.geometry.borrow();
@@ -381,20 +381,14 @@ impl ItemView {
             draw::card(&geometry, primary, rtl, frame, &title, subtitle.as_ref())
                 .offset_r(offset, 0.0),
         );
-        let mut areas: Vec<graphene::Rect> = areas
-            .into_iter()
-            .map(|area| area.offset_r(cell.x(), cell.y()))
-            .collect();
-        // A control may reach past the card under it; where it shows, a press
-        // on it is the item's.
-        let state = imp.state_of(position);
-        self.find_control(position, |control, spot| {
-            if draw::control_shown(control, state) {
-                areas.push(spot);
-            }
-            None::<()>
-        });
-        Some(areas)
+        // Item controls need no area of their own: they lie inside the
+        // picture (`draw::control_boxes`), which lies inside the card.
+        Some(
+            areas
+                .into_iter()
+                .map(|area| area.offset_r(cell.x(), cell.y()))
+                .collect(),
+        )
     }
 
     /// The first answer `pick` gives for a control of the item at `position`

@@ -337,6 +337,28 @@ fn hits_only_drawn_parts() {
     window.destroy();
 }
 
+/// Where only what an item draws is the item, finding whether a point is on
+/// an item not drawn since a refresh asks the presenter about it once.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn undrawn_hit_asks_once() {
+    let (window, view, presenter, _) = shown(100);
+    view.set_geometry(Geometry {
+        hit_drawn_only: true,
+        ..Geometry::grid(100, 48)
+    });
+    pump();
+    let rect = view.item_rect(0).expect("the first item");
+    view.refresh_all();
+    presenter.asked.set(0);
+    let hit = view.position_at(
+        f64::from(rect.x() + rect.width() / 2.0),
+        f64::from(rect.y() + 30.0),
+    );
+    assert_eq!((hit, presenter.asked.get()), (Some(0), 1));
+    window.destroy();
+}
+
 /// A name being edited has its editor laid over it, following the item when
 /// the list scrolls, and the editor goes when the edit ends.
 #[gtk::test]
