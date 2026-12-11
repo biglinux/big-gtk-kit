@@ -359,8 +359,24 @@ fn select_on_press(view: &ItemView, position: u32, ctrl: bool, shift: bool) {
 fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, x: f64, y: f64) {
     let imp = view.imp();
     let pending = imp.pending.take();
-    // After a change to the model, only the pressed item itself opens.
-    let disturbed = imp.press_disturbed.replace(false);
+    let mut disturbed = imp.press_disturbed.replace(false);
+    match pending {
+        Some(Pending::Toggle(position)) => toggle(view, position),
+        Some(Pending::SelectOnly(position)) => {
+            if let Some(model) = view.model() {
+                model.select_item(position, true);
+            }
+        }
+        Some(Pending::Taken) => {
+            imp.press_item.set(None);
+            return;
+        }
+        None => {}
+    }
+    // After a change to the model, only the pressed item itself opens; the
+    // selection above may have changed it too, through its handlers, and a
+    // new model forgets the pressed item.
+    disturbed |= imp.press_disturbed.replace(false);
     let pressed = imp.press_item.upgrade();
     imp.press_item.set(None);
     let opens = |position: u32| {
@@ -369,16 +385,6 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
                 view.model().and_then(|model| model.item(position)).as_ref() == Some(pressed)
             })
     };
-    match pending {
-        Some(Pending::Toggle(position)) => toggle(view, position),
-        Some(Pending::SelectOnly(position)) => {
-            if let Some(model) = view.model() {
-                model.select_item(position, true);
-            }
-        }
-        Some(Pending::Taken) => return,
-        None => {}
-    }
     let (ctrl, shift) = modifiers(gesture);
     if imp.single_click.get()
         && !imp.toggle_selection.get()

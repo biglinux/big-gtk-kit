@@ -537,27 +537,25 @@ fn displaced_control_stays_on_picture() {
     assert_eq!(spot, graphene::Rect::new(66.0, 102.0, 28.0, 28.0));
 }
 
-/// A control pushed past the tick never lands on one already placed.
+/// A control pushed past the tick into another's corner sends that one to
+/// the row below. Oracle: the tick over 36 to 70 leaves slot 6 alone free.
 #[test]
 fn controls_never_cover_each_other() {
-    let picture = graphene::Rect::new(0.0, 0.0, 130.0, 98.0);
-    let tick = graphene::Rect::new(49.0, 15.0, 66.0, 66.0);
+    let picture = graphene::Rect::new(0.0, 0.0, 72.0, 100.0);
+    let tick = Some(graphene::Rect::new(36.0, 4.0, 34.0, 36.0));
     let controls = [
         control(1, Corner::TopEnd, true, None),
         control(2, Corner::TopStart, true, None),
     ];
-    let boxes: Vec<graphene::Rect> = control_boxes(picture, &controls, Some(tick), false)
-        .flatten()
-        .collect();
-    assert_eq!(boxes.len(), 2, "both find room");
-    assert!(boxes[0].intersection(&boxes[1]).is_none(), "{boxes:?}");
-    for spot in &boxes {
-        assert!(spot.intersection(&tick).is_none(), "{spot:?}");
-        assert!(
-            spot.x() >= 0.0 && spot.x() + spot.width() <= 130.0,
-            "{spot:?}"
-        );
-    }
+    let boxes = placed(picture, &controls, tick);
+    assert_eq!(
+        boxes,
+        [
+            Some(graphene::Rect::new(6.0, 6.0, 28.0, 28.0)),
+            Some(graphene::Rect::new(6.0, 38.0, 28.0, 28.0)),
+        ]
+    );
+    assert_clear(picture, tick, &boxes);
 }
 
 /// Where `controls` go on `picture` beside `tick`; `None` for one with no
@@ -570,7 +568,7 @@ fn placed(
     control_boxes(picture, controls, tick, false).collect()
 }
 
-/// Every placed control lies inside `picture` on both axes, clear of `tick`
+/// Every placed control lies inside `picture`'s inset on both axes, clear of `tick`
 /// and of every other.
 fn assert_clear(
     picture: graphene::Rect,
@@ -579,7 +577,8 @@ fn assert_clear(
 ) {
     let shown: Vec<graphene::Rect> = boxes.iter().flatten().copied().collect();
     for (index, spot) in shown.iter().enumerate() {
-        assert!(picture.contains_rect(spot), "{spot:?} outside {picture:?}");
+        let room = picture.inset_r(6.0, 6.0);
+        assert!(room.contains_rect(spot), "{spot:?} outside {room:?}");
         assert!(
             tick.is_none_or(|tick| spot.intersection(&tick).is_none()),
             "{spot:?} on the tick"
@@ -742,4 +741,67 @@ fn ninth_control_is_left_out() {
     assert!(boxes[..8].iter().all(Option::is_some), "{boxes:?}");
     assert_eq!(boxes[8], None);
     assert_clear(picture, None, &boxes);
+}
+
+/// Controls keep the six pixel inset on every side: a 34 pixel picture
+/// shows none, and a 66 by 40 one has room for one in its top row alone.
+#[test]
+fn controls_keep_the_inset() {
+    let small = graphene::Rect::new(0.0, 0.0, 34.0, 34.0);
+    let one = [control(1, Corner::TopStart, true, None)];
+    assert_eq!(placed(small, &one, None), [None]);
+    let flat = graphene::Rect::new(0.0, 0.0, 66.0, 40.0);
+    let two = [
+        control(1, Corner::TopStart, true, None),
+        control(2, Corner::TopStart, true, None),
+    ];
+    let boxes = placed(flat, &two, None);
+    assert_eq!(
+        boxes,
+        [Some(graphene::Rect::new(6.0, 6.0, 28.0, 28.0)), None]
+    );
+}
+
+/// An overlay on a filling picture is cut to the picture's rounded corners.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn fill_overlay_keeps_the_corners() {
+    let geometry = Geometry {
+        title_lines: 0,
+        radius: 14.0,
+        ..Geometry::grid(120, 48)
+    };
+    let size = (160.0, cell_height(&geometry, 17.0, 15.0));
+    let bg = background(&geometry, size);
+    let content = ItemContent {
+        frame: IconFrame::Fill,
+        overlay: Some(texture(154, 60)),
+        ..ItemContent::default()
+    };
+    let nodes = flattened(&node_of(
+        &geometry,
+        &content,
+        Picture::None,
+        State::default(),
+        TICK,
+    ));
+    let clip = texture_clip(&nodes).expect("the overlay is clipped");
+    assert_eq!((*clip.bounds(), clip.corner()[0].width()), (bg, 14.0));
+}
+
+/// A control fits a picture of any fractional size and origin that has room
+/// for it: its far edge meeting the inset's is not taken for crossing it.
+#[test]
+fn fractional_pictures_keep_their_controls() {
+    let controls = [
+        control(1, Corner::TopEnd, true, None),
+        control(2, Corner::BottomEnd, true, None),
+    ];
+    for step in 0..800_u16 {
+        let width = 72.0 + f32::from(step) * 0.13;
+        let height = 40.0 + f32::from(step % 97) * 0.29;
+        let picture = graphene::Rect::new(f32::from(step % 13) * 0.7 + 0.1, 3.3, width, height);
+        let boxes = placed(picture, &controls, None);
+        assert!(boxes.iter().all(Option::is_some), "{picture:?}: {boxes:?}");
+    }
 }
