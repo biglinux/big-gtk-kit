@@ -131,7 +131,7 @@ mod control_imp {
 
     #[derive(Default)]
     pub struct ControlProxy {
-        pub(super) id: Cell<u32>,
+        pub(crate) id: Cell<u32>,
         pub(crate) label: RefCell<String>,
         pub(crate) on: Cell<Option<bool>>,
     }
@@ -232,30 +232,32 @@ impl ControlProxy {
 
 /// Give `proxy` one [`ControlProxy`] per control of its item, in their
 /// order, keeping a button only for the control it stood for, of the same
-/// kind: one held by assistive technology never turns into another control.
+/// kind, wherever it was: one held by assistive technology never turns into
+/// another control.
 pub(crate) fn describe_controls(proxy: &ItemProxy, controls: &[crate::ItemControl]) {
-    let mut had = big_gtk_kit::widget_tree::children(proxy).peekable();
+    let mut had: Vec<ControlProxy> = big_gtk_kit::widget_tree::children(proxy)
+        .filter_map(|child| child.downcast::<ControlProxy>().ok())
+        .collect();
+    let mut previous: Option<gtk::Widget> = None;
     for control in controls {
+        debug_assert!(!control.label.is_empty(), "an item control needs a label");
         let toggle = control.on.is_some();
-        let fits = had
-            .peek()
-            .and_then(|widget| widget.downcast_ref::<ControlProxy>())
-            .filter(|kept| {
-                kept.imp().id.get() == control.id && kept.imp().on.get().is_some() == toggle
-            })
-            .cloned();
-        let button = if let Some(kept) = fits {
-            had.next();
-            kept
-        } else {
-            let made = ControlProxy::new(toggle);
-            made.insert_before(proxy, had.peek());
-            made
+        let kept = had.iter().position(|button| {
+            button.imp().id.get() == control.id && button.imp().on.get().is_some() == toggle
+        });
+        let button = match kept {
+            Some(at) => had.swap_remove(at),
+            None => ControlProxy::new(toggle),
         };
+        // Moved only when out of place: each move is news to assistive technology.
+        if button.parent().is_none() || button.prev_sibling() != previous {
+            button.insert_after(proxy, previous.as_ref());
+        }
         button.describe(control);
+        previous = Some(button.upcast());
     }
-    for extra in had {
-        extra.unparent();
+    for gone in had {
+        gone.unparent();
     }
 }
 
@@ -508,41 +510,4 @@ impl Window {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn plain(id: u32) -> crate::ItemControl {
-        crate::ItemControl {
-            id,
-            corner: crate::Corner::TopStart,
-            icon: "view-more-symbolic",
-            label: format!("control {id}"),
-            on: None,
-            always: true,
-        }
-    }
-
-    fn ids(proxy: &ItemProxy) -> Vec<u32> {
-        big_gtk_kit::widget_tree::children(proxy)
-            .filter_map(|child| child.downcast::<ControlProxy>().ok())
-            .map(|control| control.imp().id.get())
-            .collect()
-    }
-
-    /// A button assistive technology holds keeps standing for its control
-    /// when the item's controls change order: it never turns into another.
-    #[gtk::test]
-    #[ignore = "needs a display"]
-    fn reordered_controls_keep_their_buttons() {
-        let proxy = ItemProxy::new();
-        describe_controls(&proxy, &[plain(1), plain(2)]);
-        let held: Vec<ControlProxy> = big_gtk_kit::widget_tree::children(&proxy)
-            .filter_map(|child| child.downcast::<ControlProxy>().ok())
-            .collect();
-        describe_controls(&proxy, &[plain(2), plain(1)]);
-        assert_eq!(ids(&proxy), [2, 1]);
-        for (button, id) in held.iter().zip([1, 2]) {
-            assert_eq!(button.imp().id.get(), id, "a held button changed control");
-        }
-    }
-}
+mod tests;

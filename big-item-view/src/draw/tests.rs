@@ -490,7 +490,7 @@ fn control(id: u32, corner: Corner, always: bool, on: Option<bool>) -> ItemContr
     ItemControl {
         id,
         corner,
-        icon: "starred-symbolic",
+        icon: "starred-symbolic".into(),
         label: format!("control {id}"),
         on,
         always,
@@ -518,12 +518,11 @@ fn controls_line_up_in_their_corner() {
     assert_eq!(rtl[2], graphene::Rect::new(48.0, 26.0, 28.0, 28.0));
 }
 
-/// A control that is not always shown is drawn on the hovered item, on the
-/// keyboard's item and while it is on; one always shown is drawn on every
-/// item; both sit on a filling picture's corners.
+/// A control not always shown is drawn only on the hovered item, the
+/// keyboard's item, or while it is on.
 #[gtk::test]
 #[ignore = "needs a display"]
-fn controls_show_when_they_should() {
+fn controls_show_on_hover_focus_or_on() {
     let geometry = Geometry {
         title_lines: 0,
         ..Geometry::grid(120, 48)

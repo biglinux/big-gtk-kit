@@ -645,10 +645,8 @@ fn pump_until(is_ready: impl Fn() -> bool) -> bool {
     true
 }
 
-/// A view whose names are not drawn has no name to place an editor on, and
-/// its column flow is not widened for them. Oracle: `Geometry::rows(16)` is
-/// 2 + 4 + 16 + 8 + 4 + 2 wide around its words, and a pixel more each side
-/// for rounding (`measure.rs`).
+/// Oracle: `Geometry::rows(16)` is 2 + 4 + 16 + 8 + 4 + 2 wide around its
+/// words, and a pixel more each side for rounding (`measure.rs`).
 #[gtk::test]
 #[ignore = "needs a display"]
 fn hidden_names_take_no_room() {

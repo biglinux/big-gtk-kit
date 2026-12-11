@@ -156,36 +156,30 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
         ))
 }
 
-/// What `take` reads of the control of the item at `position` shown at
-/// `(x, y)` in view coordinates, and where it is drawn there; of the one drawn
-/// last where two meet.
-fn item_control_at<R>(
+/// The id of the item control shown at `(x, y)` in view coordinates on the
+/// item at `position`, and where it is drawn.
+fn item_control_at(
     view: &ItemView,
     position: u32,
     x: f64,
     y: f64,
-    take: impl Fn(&crate::ItemControl, graphene::Rect) -> R,
-) -> Option<R> {
+) -> Option<(u32, graphene::Rect)> {
     let state = view.imp().state_of(position);
     let point = graphene::Point::new(x as f32, y as f32);
-    let mut last = None;
     view.find_control(position, |control, spot| {
-        if crate::draw::control_shown(control, state) && spot.contains_point(&point) {
-            last = Some(take(control, spot));
-        }
-        None::<()>
-    });
-    last
+        (crate::draw::control_shown(control, state) && spot.contains_point(&point))
+            .then_some((control.id, spot))
+    })
 }
 
-/// What a press at `(x, y)` in view coordinates lands on besides the item:
-/// a tree row's expander, or a cell that acts.
-pub(crate) enum Control {
+/// What a press at `(x, y)` in view coordinates lands on in a row besides the
+/// item: a tree row's expander, or a cell that acts.
+pub(crate) enum RowControl {
     Expander(gtk::TreeListRow),
     Cell { column: u32, value: u32 },
 }
 
-pub(crate) fn control_at(view: &ItemView, position: u32, x: f64, y: f64) -> Option<Control> {
+pub(crate) fn row_control_at(view: &ItemView, position: u32, x: f64, y: f64) -> Option<RowControl> {
     let imp = view.imp();
     let rect = view.item_rect(position)?;
     let geometry = imp.geometry.borrow();
@@ -199,7 +193,7 @@ pub(crate) fn control_at(view: &ItemView, position: u32, x: f64, y: f64) -> Opti
         let outer = crate::draw::primary_span(&geometry, size, rtl);
         let depth = u16::try_from(row.depth()).unwrap_or(u16::MAX);
         if crate::draw::expander_box(&geometry, outer, depth, rtl).contains_point(&point) {
-            return Some(Control::Expander(row.clone()));
+            return Some(RowControl::Expander(row.clone()));
         }
     }
     let spans = crate::draw::column_spans(&geometry, size.0, rtl);
@@ -220,7 +214,7 @@ pub(crate) fn control_at(view: &ItemView, position: u32, x: f64, y: f64) -> Opti
         crate::ColumnShows::Button(_) => 0,
         crate::ColumnShows::Primary | crate::ColumnShows::Cell(_) => return None,
     };
-    Some(Control::Cell {
+    Some(RowControl::Cell {
         column: column.id,
         value: u32::from(value),
     })
@@ -286,9 +280,9 @@ fn primary_pressed(
         }
         return;
     };
-    if press_control(view, position, x, y) {
+    if take_press(view, position, x, y) {
         gesture.set_state(gtk::EventSequenceState::Claimed);
-        imp.pending.set(Some(Pending::Control));
+        imp.pending.set(Some(Pending::Taken));
         return;
     }
     select_on_press(view, position, ctrl, shift);
@@ -299,17 +293,18 @@ fn primary_pressed(
     }
 }
 
-/// Act on the expander, cell control or tick under a press on `position`;
-/// whether there was one, so the press is the view's alone.
-fn press_control(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
+/// Act on what a press on `position` lands on inside the item: a tree row's
+/// expander, a row's cell, the tick or an item control. Whether one took the
+/// press, which then selects nothing.
+fn take_press(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
     let imp = view.imp();
-    match control_at(view, position, x, y) {
-        Some(Control::Expander(row)) => {
+    match row_control_at(view, position, x, y) {
+        Some(RowControl::Expander(row)) => {
             row.set_expanded(!row.is_expanded());
             imp.set_cursor(Some(position));
             return true;
         }
-        Some(Control::Cell { column, value }) => {
+        Some(RowControl::Cell { column, value }) => {
             imp.set_cursor(Some(position));
             view.emit_by_name::<()>("cell-pressed", &[&position, &column, &value]);
             return true;
@@ -326,7 +321,7 @@ fn press_control(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
         imp.anchor.set(Some(position));
         return true;
     }
-    let Some(id) = item_control_at(view, position, x, y, |control, _| control.id) else {
+    let Some((id, _)) = item_control_at(view, position, x, y) else {
         return false;
     };
     imp.set_cursor(Some(position));
@@ -367,7 +362,7 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
                 model.select_item(position, true);
             }
         }
-        Some(Pending::Control) => return,
+        Some(Pending::Taken) => return,
         None => {}
     }
     let (ctrl, shift) = modifiers(gesture);
@@ -378,52 +373,61 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
         && !shift
         && let Some(position) = view.position_at(x, y)
         && !on_tick(view, position, x, y)
-        && control_at(view, position, x, y).is_none()
-        && item_control_at(view, position, x, y, |_, _| ()).is_none()
+        && row_control_at(view, position, x, y).is_none()
+        && item_control_at(view, position, x, y).is_none()
     {
         view.emit_by_name::<()>("activate", &[&position]);
     }
 }
 
-/// What a band starting now keeps of the selection, and whether it toggles
-/// what it meets rather than adding it: Ctrl keeps and toggles, a view that
-/// toggles on a click keeps and adds, and a plain band starts afresh.
-fn band_base(view: &ItemView, ctrl: bool) -> (gtk::Bitset, bool) {
-    let keeps = ctrl || view.imp().toggle_selection.get();
-    let initial = match view.model() {
-        Some(model) if keeps => model.selection(),
-        _ => gtk::Bitset::new_empty(),
-    };
-    (initial, ctrl)
+/// A rubber band being dragged from empty space.
+struct Band {
+    start: (f32, f32),
+    pointer: Cell<(f64, f64)>,
+    /// Past the drag threshold: until then the press is a click on the
+    /// background, and a hand's tremor selects nothing.
+    moved: Cell<bool>,
+    initial: gtk::Bitset,
+    toggle: bool,
+    scroller: RefCell<Option<gtk::TickCallbackId>>,
 }
 
-/// Drag a rectangle from empty space to select what it meets.
-fn install_band(view: &ItemView) {
-    struct Band {
-        start: (f32, f32),
-        pointer: Cell<(f64, f64)>,
-        /// Past the drag threshold: until then the press is a click on the
-        /// background, and a hand's tremor selects nothing.
-        moved: Cell<bool>,
-        initial: gtk::Bitset,
-        toggle: bool,
-        scroller: RefCell<Option<gtk::TickCallbackId>>,
-    }
-    let state: Rc<RefCell<Option<Rc<Band>>>> = Rc::new(RefCell::new(None));
-    let drag = gtk::GestureDrag::builder()
-        .button(gdk::BUTTON_PRIMARY)
-        .build();
-
-    fn update(view: &ItemView, band: &Band) {
+impl Band {
+    /// A band from `(x, y)` in view coordinates; `None` on an item, or with
+    /// bands off. With Ctrl it keeps the selection and toggles what it meets,
+    /// in a view that toggles on a click it keeps the selection and adds, and
+    /// otherwise it starts afresh.
+    fn start(view: &ItemView, x: f64, y: f64, ctrl: bool) -> Option<Self> {
         let imp = view.imp();
-        let (x, y) = band.pointer.get();
+        if !imp.rubberband.get() || view.position_at(x, y).is_some() {
+            return None;
+        }
+        let initial = match view.model() {
+            Some(model) if ctrl || imp.toggle_selection.get() => model.selection(),
+            _ => gtk::Bitset::new_empty(),
+        };
+        let scroll = imp.scroll();
+        Some(Self {
+            start: (x as f32 + scroll.0, y as f32 + scroll.1),
+            pointer: Cell::new((x, y)),
+            moved: Cell::new(false),
+            initial,
+            toggle: ctrl,
+            scroller: RefCell::new(None),
+        })
+    }
+
+    /// Select what the band from its start to the pointer meets.
+    fn update(&self, view: &ItemView) {
+        let imp = view.imp();
+        let (x, y) = self.pointer.get();
         let scroll = imp.scroll();
         let now = (x as f32 + scroll.0, y as f32 + scroll.1);
         let rect = Rect {
-            x: band.start.0.min(now.0),
-            y: band.start.1.min(now.1),
-            width: (band.start.0 - now.0).abs(),
-            height: (band.start.1 - now.1).abs(),
+            x: self.start.0.min(now.0),
+            y: self.start.1.min(now.1),
+            width: (self.start.0 - now.0).abs(),
+            height: (self.start.1 - now.1).abs(),
         };
         imp.band.set(Some(rect));
         // The cells the band crosses; where only what an item draws is the
@@ -448,9 +452,9 @@ fn install_band(view: &ItemView) {
             })
             .collect();
         if let Some(model) = view.model() {
-            let selected = band.initial.copy();
+            let selected = self.initial.copy();
             for position in met {
-                if band.toggle && selected.contains(position) {
+                if self.toggle && selected.contains(position) {
                     selected.remove(position);
                 } else {
                     selected.add(position);
@@ -461,6 +465,14 @@ fn install_band(view: &ItemView) {
         }
         view.queue_draw();
     }
+}
+
+/// Drag a rectangle from empty space to select what it meets.
+fn install_band(view: &ItemView) {
+    let state: Rc<RefCell<Option<Rc<Band>>>> = Rc::new(RefCell::new(None));
+    let drag = gtk::GestureDrag::builder()
+        .button(gdk::BUTTON_PRIMARY)
+        .build();
 
     let weak = view.downgrade();
     let slot = Rc::clone(&state);
@@ -468,21 +480,12 @@ fn install_band(view: &ItemView) {
         let Some(view) = weak.upgrade() else {
             return;
         };
-        if !view.imp().rubberband.get() || view.position_at(x, y).is_some() {
+        let (ctrl, _) = modifiers(gesture);
+        let Some(band) = Band::start(&view, x, y, ctrl) else {
             gesture.set_state(gtk::EventSequenceState::Denied);
             return;
-        }
-        let (ctrl, _) = modifiers(gesture);
-        let scroll = view.imp().scroll();
-        let (initial, toggle) = band_base(&view, ctrl);
-        slot.replace(Some(Rc::new(Band {
-            start: (x as f32 + scroll.0, y as f32 + scroll.1),
-            pointer: Cell::new((x, y)),
-            moved: Cell::new(false),
-            initial,
-            toggle,
-            scroller: RefCell::new(None),
-        })));
+        };
+        slot.replace(Some(Rc::new(band)));
     });
     let weak = view.downgrade();
     let slot = Rc::clone(&state);
@@ -501,7 +504,7 @@ fn install_band(view: &ItemView) {
             band.moved.set(true);
         }
         band.pointer.set((x0 + dx, y0 + dy));
-        update(&view, &band);
+        band.update(&view);
         // Past an edge, keep scrolling while the pointer stays there.
         if band.scroller.borrow().is_none() {
             let weak_band = Rc::downgrade(&band);
@@ -526,7 +529,7 @@ fn install_band(view: &ItemView) {
                 };
                 if speed != 0.0 {
                     adjustment.set_value(adjustment.value() + speed);
-                    update(view, &band);
+                    band.update(view);
                 }
                 glib::ControlFlow::Continue
             });
@@ -885,8 +888,14 @@ fn install_tooltip(view: &ItemView) {
     big_gtk_kit::tooltip::set_area_tips(view, |view, x, y| {
         let view = view.downcast_ref::<ItemView>()?;
         let position = view.position_at(x, y)?;
-        let labeled = |control: &crate::ItemControl, spot| (control.label.clone(), spot);
-        let (text, rect) = match item_control_at(view, position, x, y, labeled) {
+        // A control without a label falls back to the item's tooltip.
+        let control = item_control_at(view, position, x, y).and_then(|(id, spot)| {
+            let label = view.find_control(position, |control, _| {
+                (control.id == id).then(|| control.label.clone())
+            })?;
+            (!label.is_empty()).then_some((label, spot))
+        });
+        let (text, rect) = match control {
             Some(found) => found,
             None => {
                 let presenter = view.imp().presenter.borrow().clone()?;

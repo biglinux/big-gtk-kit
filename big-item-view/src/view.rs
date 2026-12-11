@@ -16,6 +16,9 @@ use crate::{Composition, Corner, Geometry, ItemContent, ItemControl, ItemPresent
 
 /// Room around a section heading's words: above, and below them.
 const HEADING_AIR: f32 = 16.0;
+/// The sizes a tick's disc may take, in pixels: a smaller one would sit on
+/// the item's edge, a larger one cover much of its picture.
+const TICK_SIZES: std::ops::RangeInclusive<i32> = 8..=64;
 const HEADING_BELOW: f32 = 4.0;
 
 /// A press deferred to its release: what it does depends on whether the pointer
@@ -24,9 +27,9 @@ const HEADING_BELOW: f32 = 4.0;
 pub(crate) enum Pending {
     SelectOnly(u32),
     Toggle(u32),
-    /// A control under the press acted on it: the release does nothing more,
-    /// whatever the control's handler changed meanwhile.
-    Control,
+    /// Something on the item (its tick, an expander, a cell, an item control)
+    /// took the press: the release does nothing more, whatever that changed.
+    Taken,
 }
 
 impl Pending {
@@ -37,7 +40,7 @@ impl Pending {
         match self {
             Self::SelectOnly(old) => at(old).map(Self::SelectOnly),
             Self::Toggle(old) => at(old).map(Self::Toggle),
-            Self::Control => Some(Self::Control),
+            Self::Taken => Some(Self::Taken),
         }
     }
 }
@@ -130,9 +133,10 @@ impl ItemView {
     /// Make a plain click, Space and the arrows act as they do with Ctrl held,
     /// for a gallery's selection mode: a click or Space adds the item to the
     /// selection or takes it out and keeps the rest, the arrows move without
-    /// selecting, and a band from empty space adds what it meets. A click no
-    /// longer activates, Enter still does, and every item shows its
-    /// [`TickMode::Selection`] tick.
+    /// selecting, and a band from empty space adds what it meets. A click does
+    /// not activate, Enter does, and every item shows its
+    /// [`TickMode::Selection`] tick. With [`TickMode::Check`] Space is the
+    /// selection's, so an item's own check answers to a press on it alone.
     pub fn set_toggle_selection(&self, toggle: bool) {
         if self.imp().toggle_selection.replace(toggle) != toggle {
             self.queue_draw();
@@ -147,18 +151,31 @@ impl ItemView {
     }
 
     /// Put each item's tick in `corner` of its background, its disc `size`
-    /// pixels across; a 16 pixel disc at the top start unless set. Its
-    /// colors are the `tick-*` probes'.
+    /// pixels across, from 8 to 64 (a size outside is held to that range);
+    /// a 16 pixel disc at the top start unless set. Its colors are the
+    /// `tick-*` probes'.
     pub fn set_tick_placement(&self, corner: Corner, size: i32) {
         let imp = self.imp();
+        debug_assert!(
+            TICK_SIZES.contains(&size),
+            "a tick is {TICK_SIZES:?} pixels across"
+        );
         let tick = draw::TickPlace {
             corner,
-            size: size.max(1) as f32,
+            size: size.clamp(*TICK_SIZES.start(), *TICK_SIZES.end()) as f32,
         };
         if imp.tick.replace(tick) != tick {
             imp.geometry_rev.set(imp.geometry_rev.get().wrapping_add(1));
             self.queue_draw();
         }
+    }
+
+    /// The tick's corner and its disc's size, as [`Self::set_tick_placement`]
+    /// set them.
+    #[must_use]
+    pub fn tick_placement(&self) -> (Corner, i32) {
+        let tick = self.imp().tick.get();
+        (tick.corner, tick.size as i32)
     }
 
     /// Select by dragging a rectangle over the items from empty space.
@@ -426,9 +443,7 @@ impl ItemView {
         let (offset, size) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
         let words = draw::text_box(&geometry, size, rtl);
         let height = match geometry.composition {
-            Composition::Stacked => {
-                imp.line_heights.get().0 * f32::from(geometry.title_lines.max(1))
-            }
+            Composition::Stacked => imp.line_heights.get().0 * f32::from(geometry.title_lines),
             Composition::Inline => words.height(),
         };
         Some(graphene::Rect::new(
@@ -441,9 +456,14 @@ impl ItemView {
 
     /// Lay `editor` over the name of the item at `position`, in place of the
     /// name, until [`Self::end_editing`]. It follows the item through
-    /// scrolling, and through a change to the model that moves it.
+    /// scrolling, and through a change to the model that moves it. Nothing
+    /// is laid where the geometry draws no name (`title_lines` zero), as
+    /// [`Self::name_rect`] says.
     pub fn begin_editing(&self, position: u32, editor: &impl IsA<gtk::Widget>) {
         self.end_editing();
+        if self.imp().geometry.borrow().title_lines == 0 {
+            return;
+        }
         let Some(item) = self.imp().model().and_then(|model| model.item(position)) else {
             return;
         };

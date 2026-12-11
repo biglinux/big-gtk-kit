@@ -306,6 +306,16 @@ pub(crate) fn tick_box(
     )
 }
 
+/// The tick's hotspot, where items carry a tick.
+pub(crate) fn tick_area(
+    geometry: &Geometry,
+    tick: TickPlace,
+    size: (f32, f32),
+    rtl: bool,
+) -> Option<graphene::Rect> {
+    (geometry.tick != TickMode::None).then(|| tick_box(geometry, tick, size, rtl))
+}
+
 fn mirror(rect: graphene::Rect, width: f32, rtl: bool) -> graphene::Rect {
     if rtl {
         graphene::Rect::new(
@@ -420,11 +430,13 @@ pub(crate) fn star_at(
     Some(if rtl { 5 - slot } else { slot + 1 })
 }
 
-/// The side of an item control's disc, the icon on it, how far in from the
-/// picture's corner it sits, and the room between two in one corner.
-const CONTROL: f32 = 28.0;
+/// The side of an item control's disc.
+const CONTROL_SIDE: f32 = 28.0;
+/// The side of the icon on it.
 const CONTROL_ICON: f32 = 16.0;
+/// How far in from the picture's corner the first control of a corner sits.
 const CONTROL_INSET: f32 = 6.0;
+/// The room between two controls in one corner.
 const CONTROL_GAP: f32 = 4.0;
 
 /// Where each of `controls` is drawn on `picture`, in their order: controls
@@ -448,7 +460,7 @@ pub(crate) fn control_boxes(
         };
         let at_start = matches!(control.corner, Corner::TopStart | Corner::BottomStart);
         let inward = if at_start != rtl { 1.0 } else { -1.0 };
-        let corner = corner_spot(&picture, control.corner, CONTROL, CONTROL_INSET, rtl);
+        let corner = corner_spot(&picture, control.corner, CONTROL_SIDE, CONTROL_INSET, rtl);
         let mut spot = corner.offset_r(inward * reach[line], 0.0);
         if let Some(tick) = tick
             && spot.intersection(&tick).is_some()
@@ -456,31 +468,23 @@ pub(crate) fn control_boxes(
             let x = if inward > 0.0 {
                 tick.x() + tick.width() + CONTROL_GAP
             } else {
-                tick.x() - CONTROL_GAP - CONTROL
+                tick.x() - CONTROL_GAP - CONTROL_SIDE
             };
-            spot = graphene::Rect::new(x, spot.y(), CONTROL, CONTROL);
+            spot = graphene::Rect::new(x, spot.y(), CONTROL_SIDE, CONTROL_SIDE);
         }
-        reach[line] = (spot.x() - corner.x()).abs() + CONTROL + CONTROL_GAP;
+        reach[line] = (spot.x() - corner.x()).abs() + CONTROL_SIDE + CONTROL_GAP;
         spot
     })
 }
 
-/// The tick's hotspot, where items carry a tick.
-pub(crate) fn tick_area(
-    geometry: &Geometry,
-    tick: TickPlace,
-    size: (f32, f32),
-    rtl: bool,
-) -> Option<graphene::Rect> {
-    (geometry.tick != TickMode::None).then(|| tick_box(geometry, tick, size, rtl))
-}
-
-/// Whether an item in `state` shows `control`.
+/// Whether an item in `state` shows `control`, which is also whether a press
+/// there is the control's. None while the item's name is edited.
 pub(crate) fn control_shown(control: &ItemControl, state: State) -> bool {
-    control.always
-        || control.on == Some(true)
-        || state.hovered
-        || (state.cursor && state.focus_visible)
+    !state.editing
+        && (control.always
+            || control.on == Some(true)
+            || state.hovered
+            || (state.cursor && state.focus_visible))
 }
 
 /// How big a [`Corner::Trailing`] mark is; the name leaves room for it.
@@ -623,7 +627,7 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
         draw_badge(&snapshot, item, &icon, badge);
     }
     let controls = &item.content.controls;
-    if !state.editing && !controls.is_empty() {
+    if !controls.is_empty() {
         let tick = tick_area(geometry, item.tick, item.primary.1, item.rtl);
         for (control, spot) in controls
             .iter()
@@ -1083,7 +1087,7 @@ fn draw_control(
     snapshot.append_color(&item.palette.get(bg), spot);
     snapshot.pop();
     let icon = fitted((CONTROL_ICON, CONTROL_ICON), spot);
-    symbolic_at(snapshot, item, control.icon, &icon, item.palette.get(fg));
+    symbolic_at(snapshot, item, &control.icon, &icon, item.palette.get(fg));
 }
 
 /// A symbolic icon filling `spot`, in `color`.
@@ -1137,7 +1141,8 @@ fn draw_tick(snapshot: &gtk::Snapshot, item: &Item<'_>, on: bool) {
     symbolic_at(snapshot, item, "object-select-symbolic", &spot, fg);
 }
 
-/// A layout for the item's name in `width` pixels.
+/// A layout for the item's name in `width` pixels; an empty one where the
+/// geometry draws no name, so no name is shaped that nobody sees.
 pub(crate) fn title_layout(
     context: &pango::Context,
     geometry: &Geometry,
@@ -1145,7 +1150,7 @@ pub(crate) fn title_layout(
     width: f32,
 ) -> pango::Layout {
     let layout = pango::Layout::new(context);
-    layout.set_text(text);
+    layout.set_text(if geometry.title_lines == 0 { "" } else { text });
     layout.set_width((width.max(1.0) * pango::SCALE as f32) as i32);
     layout.set_ellipsize(geometry.title_ellipsize);
     if geometry.title_lines > 1 {
