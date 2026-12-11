@@ -157,7 +157,8 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
 }
 
 /// The id of the item control shown at `(x, y)` in view coordinates on the
-/// item at `position`, and where it is drawn.
+/// item at `position`, and where it is drawn: the one painted last, on top,
+/// where two meet.
 fn item_control_at(
     view: &ItemView,
     position: u32,
@@ -166,10 +167,14 @@ fn item_control_at(
 ) -> Option<(u32, graphene::Rect)> {
     let state = view.imp().state_of(position);
     let point = graphene::Point::new(x as f32, y as f32);
+    let mut top = None;
     view.find_control(position, |control, spot| {
-        (crate::draw::control_shown(control, state) && spot.contains_point(&point))
-            .then_some((control.id, spot))
-    })
+        if crate::draw::control_shown(control, state) && spot.contains_point(&point) {
+            top = Some((control.id, spot));
+        }
+        None::<()>
+    });
+    top
 }
 
 /// What a press at `(x, y)` in view coordinates lands on in a row besides the
@@ -355,6 +360,11 @@ fn select_on_press(view: &ItemView, position: u32, ctrl: bool, shift: bool) {
 fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, x: f64, y: f64) {
     let imp = view.imp();
     let pending = imp.pending.take();
+    // The item pressed, as the model moved it meanwhile.
+    let pressed = match pending {
+        Some(Pending::Toggle(position) | Pending::SelectOnly(position)) => Some(position),
+        Some(Pending::Taken) | None => None,
+    };
     match pending {
         Some(Pending::Toggle(position)) => toggle(view, position),
         Some(Pending::SelectOnly(position)) => {
@@ -372,6 +382,7 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
         && !ctrl
         && !shift
         && let Some(position) = view.position_at(x, y)
+        && pressed.is_none_or(|pressed| pressed == position)
         && !on_tick(view, position, x, y)
         && row_control_at(view, position, x, y).is_none()
         && item_control_at(view, position, x, y).is_none()
@@ -403,7 +414,9 @@ impl Band {
             return None;
         }
         let initial = match view.model() {
-            Some(model) if ctrl || imp.toggle_selection.get() => model.selection(),
+            // A multi-selection hands out its live set, which the band's
+            // own changes would rewrite.
+            Some(model) if ctrl || imp.toggle_selection.get() => model.selection().copy(),
             _ => gtk::Bitset::new_empty(),
         };
         let scroll = imp.scroll();

@@ -556,6 +556,24 @@ fn toggle_band_adds() {
     window.destroy();
 }
 
+/// A band that grows over "b" and "c" and shrinks back to "c" leaves "b"
+/// as it was: the band starts from a copy of the selection, not the live set
+/// its own changes rewrite.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_band_shrinks_back() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_item(0, true);
+    let band = Band::start(&view, 10.0, 250.0, false).expect("a band from empty space");
+    band.pointer.set((10.0, middle(&view, 1).1));
+    band.update(&view);
+    band.pointer.set((10.0, middle(&view, 2).1));
+    band.update(&view);
+    assert_eq!(selected(&selection), [0, 2]);
+    window.destroy();
+}
+
 const STAR: u32 = 1;
 const ACTIONS: u32 = 2;
 
@@ -764,6 +782,63 @@ fn toggle_press_follows_its_item() {
         .filter(|position| selection.is_selected(*position))
         .collect();
     assert_eq!(chosen, [2], "b, which moved to 2");
+    window.destroy();
+}
+
+/// A single click on a selected item that moved before the release opens
+/// nothing: the item under the release is another one.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn moved_press_opens_nothing() {
+    let (view, selection, window) = shown_view();
+    view.set_single_click_activate(true);
+    selection.select_item(1, true);
+    let opened = activations(&view);
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = middle(&view, 1);
+    primary_pressed(&view, &click, 1, Some(1), x, y);
+    let list = selection
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("strings");
+    list.splice(0, 0, &["new"]);
+    primary_released(&view, &click, 1, x, y);
+    assert_eq!(
+        opened.get(),
+        0,
+        "the item under the release is not the one pressed"
+    );
+    window.destroy();
+}
+
+/// Where only what an item draws counts for a press, a shown control does
+/// too, even where it reaches past the card under it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn shown_controls_count_as_drawn() {
+    let (view, _selection, window) = gallery();
+    let mut actions = None;
+    view.find_control(0, |control, spot| {
+        if control.id == ACTIONS {
+            actions = Some(spot);
+        }
+        None::<()>
+    });
+    let actions = actions.expect("the actions button");
+    let areas = view.drawn_areas(0).expect("the first item");
+    assert!(areas.contains(&actions), "{areas:?} lacks {actions:?}");
+    window.destroy();
+}
+
+/// A tick size outside 8 to 64 is held to that range, as documented.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn tick_size_held_to_range() {
+    let (view, _selection, window) = shown_view();
+    view.set_tick_placement(crate::Corner::TopEnd, 7);
+    assert_eq!(view.tick_placement(), (crate::Corner::TopEnd, 8));
+    view.set_tick_placement(crate::Corner::TopEnd, 100);
+    assert_eq!(view.tick_placement(), (crate::Corner::TopEnd, 64));
     window.destroy();
 }
 

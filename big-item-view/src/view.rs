@@ -156,10 +156,6 @@ impl ItemView {
     /// `tick-*` probes'.
     pub fn set_tick_placement(&self, corner: Corner, size: i32) {
         let imp = self.imp();
-        debug_assert!(
-            TICK_SIZES.contains(&size),
-            "a tick is {TICK_SIZES:?} pixels across"
-        );
         let tick = draw::TickPlace {
             corner,
             size: size.clamp(*TICK_SIZES.start(), *TICK_SIZES.end()) as f32,
@@ -324,7 +320,7 @@ impl ItemView {
     }
 
     /// What the item at `position` draws, in the view's coordinates: the card
-    /// under its picture and words, and its tick.
+    /// under its picture and words, its tick, and its shown controls.
     pub(crate) fn drawn_areas(&self, position: u32) -> Option<Vec<graphene::Rect>> {
         let imp = self.imp();
         let geometry = imp.geometry.borrow();
@@ -385,12 +381,20 @@ impl ItemView {
             draw::card(&geometry, primary, rtl, frame, &title, subtitle.as_ref())
                 .offset_r(offset, 0.0),
         );
-        Some(
-            areas
-                .into_iter()
-                .map(|area| area.offset_r(cell.x(), cell.y()))
-                .collect(),
-        )
+        let mut areas: Vec<graphene::Rect> = areas
+            .into_iter()
+            .map(|area| area.offset_r(cell.x(), cell.y()))
+            .collect();
+        // A control may reach past the card under it; where it shows, a press
+        // on it is the item's.
+        let state = imp.state_of(position);
+        self.find_control(position, |control, spot| {
+            if draw::control_shown(control, state) {
+                areas.push(spot);
+            }
+            None::<()>
+        });
+        Some(areas)
     }
 
     /// The first answer `pick` gives for a control of the item at `position`
