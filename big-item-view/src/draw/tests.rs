@@ -537,16 +537,25 @@ fn displaced_control_stays_on_picture() {
     assert_eq!(spot, graphene::Rect::new(66.0, 102.0, 28.0, 28.0));
 }
 
-/// A control pushed past the tick never lands on one already placed.
+/// A control pushed past the tick into another's corner sends that one to
+/// the row below. Oracle: the tick over 36 to 70 leaves slot 6 alone free.
 #[test]
 fn controls_never_cover_each_other() {
-    let picture = graphene::Rect::new(0.0, 0.0, 130.0, 98.0);
-    let tick = graphene::Rect::new(49.0, 15.0, 66.0, 66.0);
+    let picture = graphene::Rect::new(0.0, 0.0, 72.0, 100.0);
+    let tick = Some(graphene::Rect::new(36.0, 4.0, 34.0, 36.0));
     let controls = [
         control(1, Corner::TopEnd, true, None),
         control(2, Corner::TopStart, true, None),
     ];
-    assert_clear(picture, Some(tick), &placed(picture, &controls, Some(tick)));
+    let boxes = placed(picture, &controls, tick);
+    assert_eq!(
+        boxes,
+        [
+            Some(graphene::Rect::new(6.0, 6.0, 28.0, 28.0)),
+            Some(graphene::Rect::new(6.0, 38.0, 28.0, 28.0)),
+        ]
+    );
+    assert_clear(picture, tick, &boxes);
 }
 
 /// Where `controls` go on `picture` beside `tick`; `None` for one with no
