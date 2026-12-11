@@ -182,6 +182,14 @@ impl ItemView {
         self.imp().rubberband.set(enable);
     }
 
+    /// The actions a drag of the items offers its target, from the next drag
+    /// on; a copy or a move unless set. A gallery of a folder the program
+    /// owns offers a copy alone, so a file manager never takes a picture out
+    /// of it.
+    pub fn set_drag_actions(&self, actions: gdk::DragAction) {
+        self.imp().drag_source.set_actions(actions);
+    }
+
     /// Accept drops of `types`; the presenter decides where they may land.
     pub fn set_drop_types(&self, types: &[glib::Type], actions: gdk::DragAction) {
         crate::input::install_drop(self, types, actions);

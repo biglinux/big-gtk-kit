@@ -290,6 +290,22 @@ fn enter_and_motion_move_before_load() {
     window.destroy();
 }
 
+/// The drag source the view installs is the one the setter reaches: a
+/// gallery that offers a copy alone never lets a file manager move a picture.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn drag_offers_set_actions() {
+    let (view, _selection, window) = shown_view();
+    let source: gtk::DragSource = controller(&view);
+    assert_eq!(
+        source.actions(),
+        gdk::DragAction::COPY | gdk::DragAction::MOVE
+    );
+    view.set_drag_actions(gdk::DragAction::COPY);
+    assert_eq!(source.actions(), gdk::DragAction::COPY);
+    window.destroy();
+}
+
 /// Oracle: GTK's list widgets activate on a second press only when single
 /// click activation is off (`gtklistfactorywidget.c`).
 #[gtk::test]
