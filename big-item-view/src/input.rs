@@ -284,6 +284,7 @@ fn primary_pressed(
     };
     if press_control(view, position, x, y) {
         gesture.set_state(gtk::EventSequenceState::Claimed);
+        imp.pending.set(Some(Pending::Control));
         return;
     }
     select_on_press(view, position, ctrl, shift);
@@ -362,6 +363,7 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
                 model.select_item(position, true);
             }
         }
+        Some(Pending::Control) => return,
         None => {}
     }
     let (ctrl, shift) = modifiers(gesture);

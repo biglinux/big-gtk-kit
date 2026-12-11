@@ -714,3 +714,25 @@ fn toggle_press_follows_its_item() {
     assert_eq!(chosen, [2], "b, which moved to 2");
     window.destroy();
 }
+
+/// A press a control took opens nothing on release, even when the handler
+/// took the control away.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn control_press_never_activates() {
+    let (view, _selection, window) = gallery();
+    view.set_single_click_activate(true);
+    let opened = activations(&view);
+    view.connect_control_pressed(|view, _, _| {
+        // The pointer has gone, and the star that is off with it.
+        view.imp().hover.set(None);
+        view.refresh_all();
+    });
+    let click: gtk::GestureClick = controller(&view);
+    view.imp().hover.set(Some(0));
+    let (x, y) = control_middle(&view, 0, STAR);
+    primary_pressed(&view, &click, 1, Some(0), x, y);
+    primary_released(&view, &click, 1, x, y);
+    assert_eq!(opened.get(), 0);
+    window.destroy();
+}
