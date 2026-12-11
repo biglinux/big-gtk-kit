@@ -627,10 +627,8 @@ fn control_middle(view: &ItemView, position: u32, id: u32) -> (f64, f64) {
     )
 }
 
-/// A press on a shown control reports the item and the control and leaves
-/// the selection alone, and a click there opens nothing; where a control
-/// shows only on hover, a press on its spot with the pointer elsewhere is a
-/// press on the item.
+/// A press on a shown control reports its item and id, and selects or opens
+/// nothing.
 #[gtk::test]
 #[ignore = "needs a display"]
 fn control_press_reports_item() {
@@ -694,9 +692,7 @@ fn controls_of(item: &gtk::Accessible) -> Vec<crate::a11y::ControlProxy> {
     .collect()
 }
 
-/// Each control is a button inside its item for assistive technology, under
-/// its own name, a toggle when it has a state, where it is drawn, and its
-/// action presses it.
+/// Assistive technology finds each control as a named button inside its item.
 #[gtk::test]
 #[ignore = "needs a display"]
 fn controls_are_named_buttons() {
