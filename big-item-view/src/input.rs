@@ -461,7 +461,9 @@ impl Band {
             rect.width,
             rect.height,
         );
-        let drawn_only = view.hits_drawn_only();
+        // A row of a list with columns is met anywhere, as in Dolphin's
+        // details view: its empty part only starts a band.
+        let drawn_only = view.hits_drawn_only() && view.imp().geometry.borrow().columns.is_empty();
         let met: Vec<u32> = imp
             .with_runs(|runs| runs.positions_in(&rect))
             .into_iter()

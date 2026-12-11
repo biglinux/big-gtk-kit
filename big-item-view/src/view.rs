@@ -326,8 +326,7 @@ impl ItemView {
     /// Whether only what an item draws is the item, and the rest of its cell
     /// the view's background (`Geometry::hit_drawn_only`).
     pub(crate) fn hits_drawn_only(&self) -> bool {
-        let geometry = self.imp().geometry.borrow();
-        geometry.hit_drawn_only && geometry.columns.is_empty()
+        self.imp().geometry.borrow().hit_drawn_only
     }
 
     /// What the item at `position` draws, in the view's coordinates: the card
@@ -339,14 +338,17 @@ impl ItemView {
         let size = (cell.width(), cell.height());
         let rtl = self.direction() == gtk::TextDirection::Rtl;
         let mut areas = Vec::new();
+        // In a row the tick and the card are in its primary column.
+        let (offset, primary) = self.primary_of(position, &geometry, size);
         if geometry.tick != TickMode::None {
-            areas.push(draw::tick_box(&geometry, imp.tick.get(), size, rtl));
+            areas.push(
+                draw::tick_box(&geometry, imp.tick.get(), primary, rtl).offset_r(offset, 0.0),
+            );
         }
         // The card the item is drawn on (`draw::card`), from the layouts of the
         // last drawing; a new shape drops them until the next frame, and an
         // item not drawn yet has none, so they are made now from what the item
         // says.
-        let (offset, primary) = self.primary_of(position, &geometry, size);
         let words = draw::text_box(&geometry, primary, rtl);
         let item = imp.model().and_then(|model| model.item(position))?;
         let key = item.as_ptr() as usize;

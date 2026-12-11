@@ -337,6 +337,49 @@ fn hits_only_drawn_parts() {
     window.destroy();
 }
 
+/// In a list with columns and `hit_drawn_only`, a row is its picture and its
+/// name; the rest of the row and the margin beside it are background, where
+/// a rubber band starts, as in Dolphin's details view.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn row_hits_picture_and_name() {
+    let (window, view, _, _) = shown(100);
+    let column = |id, shows, expand| Column {
+        id,
+        title: String::new(),
+        shows,
+        width: 120,
+        expand,
+        xalign: 0.0,
+        sort: None,
+    };
+    view.set_geometry(Geometry {
+        columns: vec![
+            column(0, ColumnShows::Primary, true),
+            column(1, ColumnShows::Cell(0), false),
+        ],
+        margin: (2, 12),
+        hit_drawn_only: true,
+        ..Geometry::rows(22)
+    });
+    assert!(
+        pump_until(|| view.item_rect(0).is_some_and(|rect| rect.width() > 400.0)),
+        "the rows were never laid out"
+    );
+    let rect = view.item_rect(0).unwrap();
+    let (x, y) = (f64::from(rect.x()), f64::from(rect.y()));
+    let (w, h) = (f64::from(rect.width()), f64::from(rect.height()));
+    // Margin 12, padding 4: the 22 px picture spans 16 to 38, and its name
+    // ("entry 0") starts 8 past it.
+    assert_eq!(view.position_at(x + 27.0, y + h / 2.0), Some(0));
+    assert_eq!(view.position_at(x + 56.0, y + h / 2.0), Some(0));
+    // The margin, the empty rest of the name's column and the other column.
+    assert_eq!(view.position_at(x + 4.0, y + h / 2.0), None);
+    assert_eq!(view.position_at(x + w / 2.0, y + h / 2.0), None);
+    assert_eq!(view.position_at(x + w - 40.0, y + h / 2.0), None);
+    window.destroy();
+}
+
 /// Where only what an item draws is the item, finding whether a point is on
 /// an item not drawn since a refresh asks the presenter about it once.
 #[gtk::test]

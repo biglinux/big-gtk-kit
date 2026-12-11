@@ -530,7 +530,9 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     let geometry = item.geometry;
     let palette = item.palette;
     let state = item.state;
-    let bg = if geometry.hit_drawn_only && geometry.columns.is_empty() {
+    // A row is tinted whole, also where only its picture and name are hit.
+    let card_marks = geometry.hit_drawn_only && geometry.columns.is_empty();
+    let bg = if card_marks {
         card(
             geometry,
             item.primary.1,
@@ -590,7 +592,7 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
         Some(Role::DropRing)
     } else if state.cursor && state.focus_visible {
         Some(Role::FocusRing)
-    } else if state.selected && state.view_focused && !photograph && !geometry.hit_drawn_only {
+    } else if state.selected && state.view_focused && !photograph && !card_marks {
         Some(Role::SelectedFocusRing)
     } else {
         None
