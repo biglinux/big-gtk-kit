@@ -197,7 +197,13 @@ impl imp::ItemView {
                 } else {
                     0.0
                 };
-                around + title.max(subtitle)
+                let words = title.max(subtitle);
+                // Without words the picture keeps no gap for them.
+                if words > 0.0 {
+                    around + words
+                } else {
+                    around - geometry.gap as f32
+                }
             })
             .collect();
         drop((title_chars, caption_chars));

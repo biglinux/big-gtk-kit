@@ -645,8 +645,9 @@ fn pump_until(is_ready: impl Fn() -> bool) -> bool {
     true
 }
 
-/// Oracle: `Geometry::rows(16)` is 2 + 4 + 16 + 8 + 4 + 2 wide around its
-/// words, and a pixel more each side for rounding (`measure.rs`).
+/// Oracle: `Geometry::rows(16)` with no words is 2 + 4 + 16 + 4 + 2 wide, its
+/// gap kept for words dropped, and a pixel more each side for rounding
+/// (`measure.rs`).
 #[gtk::test]
 #[ignore = "needs a display"]
 fn hidden_names_take_no_room() {
@@ -676,6 +677,6 @@ fn hidden_names_take_no_room() {
     pump();
     assert_eq!(view.name_rect(0), None);
     let width = view.item_rect(0).expect("the first item").width();
-    assert_eq!(width, 38.0);
+    assert_eq!(width, 30.0);
     window.destroy();
 }
