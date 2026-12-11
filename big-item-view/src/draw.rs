@@ -1141,7 +1141,8 @@ fn draw_tick(snapshot: &gtk::Snapshot, item: &Item<'_>, on: bool) {
     symbolic_at(snapshot, item, "object-select-symbolic", &spot, fg);
 }
 
-/// A layout for the item's name in `width` pixels.
+/// A layout for the item's name in `width` pixels; an empty one where the
+/// geometry draws no name, so no name is shaped that nobody sees.
 pub(crate) fn title_layout(
     context: &pango::Context,
     geometry: &Geometry,
@@ -1149,7 +1150,7 @@ pub(crate) fn title_layout(
     width: f32,
 ) -> pango::Layout {
     let layout = pango::Layout::new(context);
-    layout.set_text(text);
+    layout.set_text(if geometry.title_lines == 0 { "" } else { text });
     layout.set_width((width.max(1.0) * pango::SCALE as f32) as i32);
     layout.set_ellipsize(geometry.title_ellipsize);
     if geometry.title_lines > 1 {
