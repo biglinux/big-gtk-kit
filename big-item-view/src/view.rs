@@ -384,8 +384,9 @@ impl ItemView {
             draw::card(&geometry, primary, rtl, frame, &title, subtitle.as_ref())
                 .offset_r(offset, 0.0),
         );
-        // Item controls need no area of their own: they lie inside the
-        // picture (`draw::control_boxes`), which lies inside the card.
+        // Item controls need no area of their own: they lie on the part of
+        // the picture inside the background (`draw::control_boxes`), which
+        // the card covers.
         Some(
             areas
                 .into_iter()
@@ -415,7 +416,13 @@ impl ItemView {
             content
                 .controls
                 .iter()
-                .zip(draw::control_boxes(picture, &content.controls, tick, rtl))
+                .zip(draw::control_boxes(
+                    picture,
+                    draw::background(&geometry, primary),
+                    &content.controls,
+                    tick,
+                    rtl,
+                ))
                 .find_map(|(control, spot)| {
                     pick(control, spot?.offset_r(cell.x() + offset, cell.y()))
                 })

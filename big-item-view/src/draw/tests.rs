@@ -508,13 +508,13 @@ fn controls_line_up_in_their_corner() {
         control(2, Corner::TopStart, true, None),
         control(3, Corner::TopEnd, true, None),
     ];
-    let boxes: Vec<graphene::Rect> = control_boxes(picture, &controls, None, false)
+    let boxes: Vec<graphene::Rect> = control_boxes(picture, picture, &controls, None, false)
         .map(|spot| spot.expect("room in a wide picture"))
         .collect();
     assert_eq!(boxes[0], graphene::Rect::new(176.0, 26.0, 28.0, 28.0));
     assert_eq!(boxes[1], graphene::Rect::new(16.0, 26.0, 28.0, 28.0));
     assert_eq!(boxes[2], graphene::Rect::new(144.0, 26.0, 28.0, 28.0));
-    let rtl: Vec<graphene::Rect> = control_boxes(picture, &controls, None, true)
+    let rtl: Vec<graphene::Rect> = control_boxes(picture, picture, &controls, None, true)
         .map(|spot| spot.expect("room in a wide picture"))
         .collect();
     assert_eq!(rtl[0], graphene::Rect::new(16.0, 26.0, 28.0, 28.0));
@@ -530,7 +530,7 @@ fn displaced_control_stays_on_picture() {
     let picture = graphene::Rect::new(0.0, 0.0, 100.0, 150.0);
     let tick = graphene::Rect::new(15.0, 15.0, 66.0, 66.0);
     let controls = [control(1, Corner::TopEnd, true, None)];
-    let spot = control_boxes(picture, &controls, Some(tick), false)
+    let spot = control_boxes(picture, picture, &controls, Some(tick), false)
         .next()
         .flatten()
         .expect("a box");
@@ -565,7 +565,7 @@ fn placed(
     controls: &[ItemControl],
     tick: Option<graphene::Rect>,
 ) -> Vec<Option<graphene::Rect>> {
-    control_boxes(picture, controls, tick, false).collect()
+    control_boxes(picture, picture, controls, tick, false).collect()
 }
 
 /// Every placed control lies inside `picture`'s inset on both axes, clear of `tick`
@@ -670,7 +670,7 @@ fn controls_show_on_hover_focus_or_on() {
         .filter_map(|node| node.downcast_ref::<gsk::RoundedClipNode>())
         .map(|node| *node.clip().bounds())
         .collect();
-        control_boxes(picture, &controls, None, false)
+        control_boxes(picture, background(&geometry, size), &controls, None, false)
             .map(|spot| spot.is_some_and(|spot| clips.contains(&spot)))
             .collect::<Vec<bool>>()
     };
@@ -804,4 +804,25 @@ fn fractional_pictures_keep_their_controls() {
         let boxes = placed(picture, &controls, None);
         assert!(boxes.iter().all(Option::is_some), "{picture:?}: {boxes:?}");
     }
+}
+
+/// Oracle: a 200 wide picture centered on a 50 wide background spans -75 to
+/// 125; the background's part, 0 to 50, less the 6 inset each side, leaves 38
+/// across: one 28 wide control a row, at 50 - 6 - 28 = 16 from the end and 6
+/// from the start, rows 32 apart from 10 + 6 down, each clear of the ones
+/// before.
+#[test]
+fn controls_stay_on_their_background() {
+    let picture = graphene::Rect::new(-75.0, 10.0, 200.0, 200.0);
+    let background = graphene::Rect::new(0.0, 0.0, 50.0, 300.0);
+    let controls = [
+        control(1, Corner::TopEnd, true, None),
+        control(2, Corner::TopEnd, true, None),
+        control(3, Corner::TopStart, true, None),
+    ];
+    let boxes: Vec<Option<graphene::Rect>> =
+        control_boxes(picture, background, &controls, None, false).collect();
+    assert_eq!(boxes[0], Some(graphene::Rect::new(16.0, 16.0, 28.0, 28.0)));
+    assert_eq!(boxes[1], Some(graphene::Rect::new(16.0, 48.0, 28.0, 28.0)));
+    assert_eq!(boxes[2], Some(graphene::Rect::new(6.0, 80.0, 28.0, 28.0)));
 }

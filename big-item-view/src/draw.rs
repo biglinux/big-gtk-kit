@@ -442,8 +442,8 @@ const CONTROL_GAP: f32 = 4.0;
 /// The most controls an item shows; they are laid out with no allocation.
 const SHOWN_CONTROLS: usize = 8;
 
-/// How many controls fit one after another along `span` pixels. Counted, not
-/// tested edge by edge, and a 64th of a pixel of rounding drops none.
+/// How many controls fit one after another along `span` pixels; a 64th of a
+/// pixel of rounding drops none.
 fn controls_along(span: f32) -> usize {
     let past_first = span + 1.0 / 64.0 - CONTROL_SIDE;
     if !past_first.is_finite() || past_first < 0.0 {
@@ -456,12 +456,19 @@ fn controls_along(span: f32) -> usize {
 /// Where each of `controls` is drawn on `picture`, in their order: the first
 /// spot from its corner, along rows away from that corner's edge, inside the
 /// picture's inset and clear of `tick` and of earlier controls; `None` where none is.
+/// Only the part of `picture` on the item's `background` takes controls: a
+/// picture wider than that would put them where a press finds a neighbor, a
+/// column or no item.
 pub(crate) fn control_boxes(
     picture: graphene::Rect,
+    background: graphene::Rect,
     controls: &[ItemControl],
     tick: Option<graphene::Rect>,
     rtl: bool,
 ) -> impl Iterator<Item = Option<graphene::Rect>> + '_ {
+    let picture = picture
+        .intersection(&background)
+        .unwrap_or_else(graphene::Rect::zero);
     let mut placed = [graphene::Rect::zero(); SHOWN_CONTROLS];
     let mut count = 0;
     let step = CONTROL_SIDE + CONTROL_GAP;
@@ -663,10 +670,13 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     let controls = &item.content.controls;
     if !controls.is_empty() {
         let tick = tick_area(geometry, item.tick, item.primary.1, item.rtl);
-        for (control, spot) in controls
-            .iter()
-            .zip(control_boxes(icon, controls, tick, item.rtl))
-        {
+        for (control, spot) in controls.iter().zip(control_boxes(
+            icon,
+            background(geometry, item.primary.1),
+            controls,
+            tick,
+            item.rtl,
+        )) {
             if let Some(spot) = spot
                 && control_shown(control, state)
             {
