@@ -604,7 +604,14 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
             overlay.width() as f32 / scale,
             overlay.height() as f32 / scale,
         );
+        let fill = item.content.frame == IconFrame::Fill;
+        if fill {
+            snapshot.push_rounded_clip(&rounded(&icon, geometry.radius));
+        }
         append_texture(&snapshot, overlay, &fitted(natural, &icon), scale);
+        if fill {
+            snapshot.pop();
+        }
     }
     // A cover is a photograph, and a tint over it hides the thing being
     // chosen: the chosen one is framed as well, focused or not.

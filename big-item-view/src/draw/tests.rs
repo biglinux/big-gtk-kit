@@ -752,3 +752,30 @@ fn controls_keep_the_inset() {
         [Some(graphene::Rect::new(6.0, 6.0, 28.0, 28.0)), None]
     );
 }
+
+/// An overlay on a filling picture is cut to the picture's rounded corners.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn fill_overlay_keeps_the_corners() {
+    let geometry = Geometry {
+        title_lines: 0,
+        radius: 14.0,
+        ..Geometry::grid(120, 48)
+    };
+    let size = (160.0, cell_height(&geometry, 17.0, 15.0));
+    let bg = background(&geometry, size);
+    let content = ItemContent {
+        frame: IconFrame::Fill,
+        overlay: Some(texture(154, 60)),
+        ..ItemContent::default()
+    };
+    let nodes = flattened(&node_of(
+        &geometry,
+        &content,
+        Picture::None,
+        State::default(),
+        TICK,
+    ));
+    let clip = texture_clip(&nodes).expect("the overlay is clipped");
+    assert_eq!((*clip.bounds(), clip.corner()[0].width()), (bg, 14.0));
+}
