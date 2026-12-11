@@ -174,10 +174,8 @@ mod control_imp {
             let position = item.position();
             let cell = view.item_rect(position)?;
             let id = self.id.get();
-            let (_, rect) = view
-                .item_controls(position)
-                .into_iter()
-                .find(|(control, _)| control.id == id)?;
+            let rect =
+                view.find_control(position, |control, spot| (control.id == id).then_some(spot))?;
             // Within the item, which is the control's accessible parent.
             Some((
                 (rect.x() - cell.x()).round() as i32,

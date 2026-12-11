@@ -326,30 +326,37 @@ impl ItemView {
         let words = draw::text_box(&geometry, primary, rtl);
         let item = imp.model().and_then(|model| model.item(position))?;
         let key = item.as_ptr() as usize;
+        // The words are copied only where their layouts have to be made.
         let drawn = imp.cache.borrow().entries.get(&key).map(|entry| {
+            let words = entry
+                .title
+                .is_none()
+                .then(|| (entry.content.title.clone(), entry.content.subtitle.clone()));
             (
                 entry.title.clone(),
                 entry.subtitle.clone(),
-                entry.content.clone(),
+                entry.content.frame,
+                words,
             )
         });
-        let (title, subtitle, content) = drawn.unwrap_or_else(|| {
+        let (title, subtitle, frame, text) = drawn.unwrap_or_else(|| {
             let mut content = ItemContent::default();
             if let Some(presenter) = imp.presenter.borrow().clone() {
                 presenter.content(position, &crate::view::presented(&item), &mut content);
             }
-            (None, None, content)
-        });
-        let title = title.unwrap_or_else(|| {
-            draw::title_layout(
-                &self.pango_context(),
-                &geometry,
-                &content.title,
-                words.width(),
+            (
+                None,
+                None,
+                content.frame,
+                Some((content.title, content.subtitle)),
             )
         });
+        let (name, caption) = text.unwrap_or_default();
+        let title = title.unwrap_or_else(|| {
+            draw::title_layout(&self.pango_context(), &geometry, &name, words.width())
+        });
         let subtitle = subtitle.or_else(|| {
-            let text = content.subtitle.as_deref().filter(|_| geometry.subtitle)?;
+            let text = caption.as_deref().filter(|_| geometry.subtitle)?;
             Some(draw::subtitle_layout(
                 &self.pango_context(),
                 &geometry,
@@ -358,15 +365,8 @@ impl ItemView {
             ))
         });
         areas.push(
-            draw::card(
-                &geometry,
-                primary,
-                rtl,
-                content.frame,
-                &title,
-                subtitle.as_ref(),
-            )
-            .offset_r(offset, 0.0),
+            draw::card(&geometry, primary, rtl, frame, &title, subtitle.as_ref())
+                .offset_r(offset, 0.0),
         );
         Some(
             areas
@@ -376,38 +376,39 @@ impl ItemView {
         )
     }
 
-    /// The controls of the item at `position` and where each is drawn, in the
-    /// view's coordinates: as the item was last drawn, else as the presenter
-    /// says now, since assistive technology asks about items off screen.
-    pub(crate) fn item_controls(&self, position: u32) -> Vec<(ItemControl, graphene::Rect)> {
+    /// The first answer `pick` gives for a control of the item at `position`
+    /// and where it is drawn, in the view's coordinates. The controls are the
+    /// item's as last drawn, else as the presenter says now, since assistive
+    /// technology asks about items off screen.
+    pub(crate) fn find_control<R>(
+        &self,
+        position: u32,
+        mut pick: impl FnMut(&ItemControl, graphene::Rect) -> Option<R>,
+    ) -> Option<R> {
         let imp = self.imp();
-        let (Some(item), Some(cell)) = (
-            imp.model().and_then(|model| model.item(position)),
-            self.item_rect(position),
-        ) else {
-            return Vec::new();
-        };
-        let read = |content: &ItemContent| (content.frame, content.controls.clone());
-        let Some((frame, controls)) = imp.drawn(&item, read).or_else(|| {
-            let presenter = imp.presenter.borrow().clone()?;
-            let mut content = ItemContent::default();
-            presenter.content(position, &presented(&item), &mut content);
-            Some(read(&content))
-        }) else {
-            return Vec::new();
-        };
-        if controls.is_empty() {
-            return Vec::new();
-        }
+        let item = imp.model()?.item(position)?;
+        let cell = self.item_rect(position)?;
         let geometry = imp.geometry.borrow();
         let rtl = self.direction() == gtk::TextDirection::Rtl;
         let (offset, primary) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
-        let picture = draw::picture_box(&geometry, frame, primary, rtl);
         let tick = draw::tick_area(&geometry, imp.tick.get(), primary, rtl);
-        let boxes: Vec<graphene::Rect> = draw::control_boxes(picture, &controls, tick, rtl)
-            .map(|spot| spot.offset_r(cell.x() + offset, cell.y()))
-            .collect();
-        controls.into_iter().zip(boxes).collect()
+        let mut search = |content: &ItemContent| {
+            let picture = draw::picture_box(&geometry, content.frame, primary, rtl);
+            content
+                .controls
+                .iter()
+                .zip(draw::control_boxes(picture, &content.controls, tick, rtl))
+                .find_map(|(control, spot)| {
+                    pick(control, spot.offset_r(cell.x() + offset, cell.y()))
+                })
+        };
+        if let Some(found) = imp.drawn(&item, &mut search) {
+            return found;
+        }
+        let presenter = imp.presenter.borrow().clone()?;
+        let mut content = ItemContent::default();
+        presenter.content(position, &presented(&item), &mut content);
+        search(&content)
     }
 
     /// Where the name of the item at `position` is drawn, in the view's

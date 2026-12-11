@@ -156,22 +156,26 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
         ))
 }
 
-/// The control of the item at `position` shown at `(x, y)` in view
-/// coordinates, and where it is drawn there; the one drawn last where two meet.
-fn item_control_at(
+/// What `take` reads of the control of the item at `position` shown at
+/// `(x, y)` in view coordinates, and where it is drawn there; of the one drawn
+/// last where two meet.
+fn item_control_at<R>(
     view: &ItemView,
     position: u32,
     x: f64,
     y: f64,
-) -> Option<(crate::ItemControl, graphene::Rect)> {
+    take: impl Fn(&crate::ItemControl, graphene::Rect) -> R,
+) -> Option<R> {
     let state = view.imp().state_of(position);
     let point = graphene::Point::new(x as f32, y as f32);
-    view.item_controls(position)
-        .into_iter()
-        .rev()
-        .find(|(control, spot)| {
-            crate::draw::control_shown(control, state) && spot.contains_point(&point)
-        })
+    let mut last = None;
+    view.find_control(position, |control, spot| {
+        if crate::draw::control_shown(control, state) && spot.contains_point(&point) {
+            last = Some(take(control, spot));
+        }
+        None::<()>
+    });
+    last
 }
 
 /// What a press at `(x, y)` in view coordinates lands on besides the item:
@@ -322,11 +326,11 @@ fn press_control(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
         imp.anchor.set(Some(position));
         return true;
     }
-    let Some((control, _)) = item_control_at(view, position, x, y) else {
+    let Some(id) = item_control_at(view, position, x, y, |control, _| control.id) else {
         return false;
     };
     imp.set_cursor(Some(position));
-    view.emit_by_name::<()>("control-pressed", &[&position, &control.id]);
+    view.emit_by_name::<()>("control-pressed", &[&position, &id]);
     true
 }
 
@@ -375,7 +379,7 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
         && let Some(position) = view.position_at(x, y)
         && !on_tick(view, position, x, y)
         && control_at(view, position, x, y).is_none()
-        && item_control_at(view, position, x, y).is_none()
+        && item_control_at(view, position, x, y, |_, _| ()).is_none()
     {
         view.emit_by_name::<()>("activate", &[&position]);
     }
@@ -881,8 +885,9 @@ fn install_tooltip(view: &ItemView) {
     big_gtk_kit::tooltip::set_area_tips(view, |view, x, y| {
         let view = view.downcast_ref::<ItemView>()?;
         let position = view.position_at(x, y)?;
-        let (text, rect) = match item_control_at(view, position, x, y) {
-            Some((control, spot)) => (control.label, spot),
+        let labeled = |control: &crate::ItemControl, spot| (control.label.clone(), spot);
+        let (text, rect) = match item_control_at(view, position, x, y, labeled) {
+            Some(found) => found,
             None => {
                 let presenter = view.imp().presenter.borrow().clone()?;
                 let item = view.model()?.item(position)?;

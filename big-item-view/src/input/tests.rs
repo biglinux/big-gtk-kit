@@ -562,10 +562,8 @@ fn gallery() -> (ItemView, gtk::MultiSelection, gtk::Window) {
 
 /// The middle of the control `id` of the item at `position`.
 fn control_middle(view: &ItemView, position: u32, id: u32) -> (f64, f64) {
-    let (_, spot) = view
-        .item_controls(position)
-        .into_iter()
-        .find(|(control, _)| control.id == id)
+    let spot = view
+        .find_control(position, |control, spot| (control.id == id).then_some(spot))
         .expect("the item has the control");
     (
         f64::from(spot.x() + spot.width() / 2.0),
@@ -675,7 +673,9 @@ fn controls_are_named_buttons() {
             (gtk::AccessibleRole::Button, "Actions".into(), None),
         ]
     );
-    let (_, star) = view.item_controls(1).remove(0);
+    let star = view
+        .find_control(1, |control, spot| (control.id == STAR).then_some(spot))
+        .expect("b has a star");
     assert_eq!(
         controls[0].bounds(),
         Some((
