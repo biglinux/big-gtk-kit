@@ -986,3 +986,37 @@ fn hidden_names_are_not_edited() {
     assert!(editor.parent().is_none());
     window.destroy();
 }
+
+/// Press the middle of "b" in a single-click view, change the model with
+/// `change`, and release where the press was; how many items opened.
+fn opened_after(change: impl FnOnce(&gtk::StringList)) -> u32 {
+    let (view, selection, window) = shown_view();
+    view.set_single_click_activate(true);
+    let opened = activations(&view);
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = middle(&view, 1);
+    primary_pressed(&view, &click, 1, Some(1), x, y);
+    change(
+        &selection
+            .model()
+            .and_downcast::<gtk::StringList>()
+            .expect("strings"),
+    );
+    primary_released(&view, &click, 1, x, y);
+    window.destroy();
+    opened.get()
+}
+
+/// The item a release lands on after an insertion is not the one pressed.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn press_then_insert_opens_nothing() {
+    assert_eq!(opened_after(|list| list.splice(0, 0, &["new"])), 0);
+}
+
+/// An item removed between press and release is opened by neither.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn press_then_remove_opens_nothing() {
+    assert_eq!(opened_after(|list| list.remove(1)), 0);
+}

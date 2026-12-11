@@ -276,6 +276,7 @@ fn primary_pressed(
     let toggling = imp.toggle_selection.get();
     let ctrl = ctrl || toggling;
     imp.pending.set(None);
+    imp.pressed.set(position.map(Some));
     let Some(position) = position else {
         if !ctrl
             && !shift
@@ -360,11 +361,7 @@ fn select_on_press(view: &ItemView, position: u32, ctrl: bool, shift: bool) {
 fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, x: f64, y: f64) {
     let imp = view.imp();
     let pending = imp.pending.take();
-    // The item pressed, as the model moved it meanwhile.
-    let pressed = match pending {
-        Some(Pending::Toggle(position) | Pending::SelectOnly(position)) => Some(position),
-        Some(Pending::Taken) | None => None,
-    };
+    let pressed = imp.pressed.take().flatten();
     match pending {
         Some(Pending::Toggle(position)) => toggle(view, position),
         Some(Pending::SelectOnly(position)) => {
@@ -382,7 +379,7 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
         && !ctrl
         && !shift
         && let Some(position) = view.position_at(x, y)
-        && pressed.is_none_or(|pressed| pressed == position)
+        && pressed == Some(position)
         && !on_tick(view, position, x, y)
         && row_control_at(view, position, x, y).is_none()
         && item_control_at(view, position, x, y).is_none()

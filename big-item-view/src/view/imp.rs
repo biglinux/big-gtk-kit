@@ -61,6 +61,9 @@ pub struct ItemView {
     pub(crate) drop_target: Cell<Option<u32>>,
     pub(crate) band: Cell<Option<layout::Rect>>,
     pub(crate) pending: Cell<Option<Pending>>,
+    /// The item the last primary press landed on, as the model moved it
+    /// since: `Some(None)` once it is gone, `None` after a press on no item.
+    pub(crate) pressed: Cell<Option<Option<u32>>>,
     pub(crate) single_click: Cell<bool>,
     pub(crate) toggle_selection: Cell<bool>,
     /// Every other row shaded, for a long list of rows read across.
@@ -139,6 +142,7 @@ impl Default for ItemView {
             drop_target: Cell::new(None),
             band: Cell::new(None),
             pending: Cell::new(None),
+            pressed: Cell::new(None),
             single_click: Cell::new(false),
             toggle_selection: Cell::new(false),
             stripes: Cell::new(false),
@@ -692,6 +696,11 @@ impl ItemView {
             );
         };
         remap(&self.anchor);
+        self.pressed.set(
+            self.pressed.get().map(|pressed| {
+                pressed.and_then(|old| layout::remap(old, position, removed, added))
+            }),
+        );
         self.pending.set(
             self.pending
                 .get()
