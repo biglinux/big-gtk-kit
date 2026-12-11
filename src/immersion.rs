@@ -444,6 +444,31 @@ mod tests {
         });
     }
 
+    /// Activity arms the hide the configured delay away. Oracle: GLib sets a
+    /// timer's ready time to the nanosecond clock when it is armed plus its
+    /// interval, rounded up to the microsecond, while a clock read rounds
+    /// down; so it lies between the clock read before arming and a
+    /// microsecond past the one after, each plus the delay, whatever the
+    /// host's load.
+    #[test]
+    fn hide_waits_configured_delay() {
+        require_gtk_test(|| {
+            let (window, _revealer, controller) = bar_with(&gtk::Button::with_label("Next"));
+            let delay = Duration::from_millis(1_500);
+            controller.set_idle_timeout(delay);
+            let before = gtk::glib::monotonic_time();
+            controller.show_and_schedule_hide();
+            let after = gtk::glib::monotonic_time();
+            let ready = controller.idle_timer.ready_time().expect("a pending hide");
+            let delay = i64::try_from(delay.as_micros()).expect("a short delay");
+            assert!(
+                (before + delay..=after + delay + 1).contains(&ready),
+                "ready at {ready}, armed between {before} and {after}"
+            );
+            window.destroy();
+        });
+    }
+
     /// Activity during the delay starts it again.
     #[test]
     fn activity_extends_the_delay() {
