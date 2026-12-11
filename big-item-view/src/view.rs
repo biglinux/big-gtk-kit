@@ -441,9 +441,14 @@ impl ItemView {
 
     /// Lay `editor` over the name of the item at `position`, in place of the
     /// name, until [`Self::end_editing`]. It follows the item through
-    /// scrolling, and through a change to the model that moves it.
+    /// scrolling, and through a change to the model that moves it. Nothing
+    /// is laid where the geometry draws no name (`title_lines` zero), as
+    /// [`Self::name_rect`] says.
     pub fn begin_editing(&self, position: u32, editor: &impl IsA<gtk::Widget>) {
         self.end_editing();
+        if self.imp().geometry.borrow().title_lines == 0 {
+            return;
+        }
         let Some(item) = self.imp().model().and_then(|model| model.item(position)) else {
             return;
         };

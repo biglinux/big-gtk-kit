@@ -848,3 +848,14 @@ fn edited_item_hides_its_controls() {
     assert!(pressed.borrow().is_empty());
     window.destroy();
 }
+
+/// Where no name is drawn there is none to edit in place.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn hidden_names_are_not_edited() {
+    let (view, _selection, window) = gallery();
+    let editor = gtk::Entry::new();
+    view.begin_editing(0, &editor);
+    assert!(editor.parent().is_none());
+    window.destroy();
+}
