@@ -439,76 +439,42 @@ const CONTROL_INSET: f32 = 6.0;
 /// The room between two controls in one corner.
 const CONTROL_GAP: f32 = 4.0;
 
-/// The controls [`control_boxes`] keeps clear of each other; past these, a
-/// control may cover another, which no gallery needs.
-const PLACED_CONTROLS: usize = 8;
-
-/// Where each of `controls` is drawn on `picture`, in their order: controls
-/// sharing a corner line up from it towards the middle, past `tick`, the
-/// tick's hotspot where items carry one, and past the controls already
-/// placed; one that would leave the picture that way goes under the tick (or
-/// over it, in a bottom corner) instead.
+/// Where each of `controls` is drawn on `picture`, in their order: the first
+/// spot from its corner, along rows away from that corner's edge, inside the
+/// picture and clear of `tick` and of earlier controls; `None` where none is.
 pub(crate) fn control_boxes(
     picture: graphene::Rect,
     controls: &[ItemControl],
     tick: Option<graphene::Rect>,
     rtl: bool,
-) -> impl Iterator<Item = graphene::Rect> + '_ {
-    // How far each corner's line already reaches towards the middle.
-    let mut reach = [0.0_f32; 5];
-    let mut placed = [graphene::Rect::zero(); PLACED_CONTROLS];
-    let mut count = 0;
+) -> impl Iterator<Item = Option<graphene::Rect>> + '_ {
+    let mut placed: Vec<graphene::Rect> = Vec::with_capacity(controls.len());
+    let step = CONTROL_SIDE + CONTROL_GAP;
     controls.iter().map(move |control| {
-        let line = match control.corner {
-            Corner::TopStart => 0,
-            Corner::TopEnd => 1,
-            Corner::BottomStart => 2,
-            Corner::BottomEnd => 3,
-            Corner::Trailing => 4,
-        };
         let at_start = matches!(control.corner, Corner::TopStart | Corner::BottomStart);
-        let inward = if at_start != rtl { 1.0 } else { -1.0 };
-        let corner = corner_spot(&picture, control.corner, CONTROL_SIDE, CONTROL_INSET, rtl);
-        let mut spot = corner.offset_r(inward * reach[line], 0.0);
-        if let Some(tick) = tick
-            && spot.intersection(&tick).is_some()
-        {
-            let x = if inward > 0.0 {
-                tick.x() + tick.width() + CONTROL_GAP
-            } else {
-                tick.x() - CONTROL_GAP - CONTROL_SIDE
-            };
-            spot = graphene::Rect::new(x, spot.y(), CONTROL_SIDE, CONTROL_SIDE);
-        }
-        let blocked = |spot: &graphene::Rect, placed: &[graphene::Rect]| {
-            tick.is_some_and(|tick| spot.intersection(&tick).is_some())
-                || placed
-                    .iter()
-                    .any(|other| spot.intersection(other).is_some())
+        let inward = if at_start != rtl { step } else { -step };
+        let away = match control.corner {
+            Corner::BottomStart | Corner::BottomEnd => -step,
+            Corner::TopStart | Corner::TopEnd | Corner::Trailing => step,
         };
-        for _ in 0..PLACED_CONTROLS {
-            if !blocked(&spot, &placed[..count]) {
-                break;
-            }
-            spot = spot.offset_r(inward * (CONTROL_SIDE + CONTROL_GAP), 0.0);
-        }
-        let inside =
-            spot.x() >= picture.x() && spot.x() + CONTROL_SIDE <= picture.x() + picture.width();
-        if (!inside || blocked(&spot, &placed[..count]))
-            && let Some(tick) = tick
-        {
-            let top = !matches!(control.corner, Corner::BottomStart | Corner::BottomEnd);
-            let y = if top {
-                tick.y() + tick.height() + CONTROL_GAP
-            } else {
-                tick.y() - CONTROL_GAP - CONTROL_SIDE
-            };
-            spot = graphene::Rect::new(corner.x(), y, CONTROL_SIDE, CONTROL_SIDE);
-        }
-        reach[line] = (spot.x() - corner.x()).abs() + CONTROL_SIDE + CONTROL_GAP;
-        if count < PLACED_CONTROLS {
-            placed[count] = spot;
-            count += 1;
+        let corner = corner_spot(&picture, control.corner, CONTROL_SIDE, CONTROL_INSET, rtl);
+        let rows = (0..)
+            .map(|row| corner.offset_r(0.0, away * row as f32))
+            .take_while(|first| picture.contains_rect(first));
+        let spot = rows
+            .flat_map(|first| {
+                (0..)
+                    .map(move |slot| first.offset_r(inward * slot as f32, 0.0))
+                    .take_while(|spot| picture.contains_rect(spot))
+            })
+            .find(|spot| {
+                tick.is_none_or(|tick| spot.intersection(&tick).is_none())
+                    && placed
+                        .iter()
+                        .all(|other| spot.intersection(other).is_none())
+            });
+        if let Some(spot) = spot {
+            placed.push(spot);
         }
         spot
     })
@@ -670,7 +636,9 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
             .iter()
             .zip(control_boxes(icon, controls, tick, item.rtl))
         {
-            if control_shown(control, state) {
+            if let Some(spot) = spot
+                && control_shown(control, state)
+            {
                 draw_control(&snapshot, item, &spot, control);
             }
         }

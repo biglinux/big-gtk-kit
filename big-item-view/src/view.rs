@@ -420,7 +420,7 @@ impl ItemView {
                 .iter()
                 .zip(draw::control_boxes(picture, &content.controls, tick, rtl))
                 .find_map(|(control, spot)| {
-                    pick(control, spot.offset_r(cell.x() + offset, cell.y()))
+                    pick(control, spot?.offset_r(cell.x() + offset, cell.y()))
                 })
         };
         if let Some(found) = imp.drawn(&item, &mut search) {
