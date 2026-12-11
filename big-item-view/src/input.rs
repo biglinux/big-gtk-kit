@@ -795,17 +795,17 @@ fn install_keys(view: &ItemView) {
                 emit_menu_at_cursor(&view);
                 return glib::Propagation::Stop;
             }
-            // Space ticks the item the keyboard is on, where items carry a tick
-            // of their own; elsewhere it is left to the consumer.
-            gdk::Key::space if !ctrl && view.imp().geometry.borrow().tick == TickMode::Check => {
-                if let Some(position) = cursor {
-                    view.emit_by_name::<()>("check-toggled", &[&position]);
-                    return glib::Propagation::Stop;
-                }
-            }
             gdk::Key::space if ctrl || view.imp().toggle_selection.get() => {
                 if let Some(position) = cursor {
                     toggle(&view, position);
+                    return glib::Propagation::Stop;
+                }
+            }
+            // Space ticks the item the keyboard is on, where items carry a tick
+            // of their own; elsewhere it is left to the consumer.
+            gdk::Key::space if view.imp().geometry.borrow().tick == TickMode::Check => {
+                if let Some(position) = cursor {
+                    view.emit_by_name::<()>("check-toggled", &[&position]);
                     return glib::Propagation::Stop;
                 }
             }

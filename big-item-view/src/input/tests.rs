@@ -736,3 +736,30 @@ fn control_press_never_activates() {
     assert_eq!(opened.get(), 0);
     window.destroy();
 }
+
+/// Space selects in a view that toggles on a click, though its items carry
+/// checks of their own.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_space_selects_over_check() {
+    let (view, selection, window) = shown_view();
+    view.set_geometry(Geometry {
+        tick: crate::TickMode::Check,
+        ..view.geometry()
+    });
+    view.set_toggle_selection(true);
+    let checked = Rc::new(std::cell::Cell::new(0));
+    view.connect_check_toggled({
+        let checked = Rc::clone(&checked);
+        move |_, _| checked.set(checked.get() + 1)
+    });
+    let keys: gtk::EventControllerKey = controller(&view);
+    view.imp().set_cursor(Some(1));
+    let taken = keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[&gdk::Key::space, &0_u32, &gdk::ModifierType::empty()],
+    );
+    assert!(taken);
+    assert_eq!((selected(&selection), checked.get()), (vec![1], 0));
+    window.destroy();
+}
