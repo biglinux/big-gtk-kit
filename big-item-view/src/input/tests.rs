@@ -826,8 +826,8 @@ fn opened_after(
     opened.take()
 }
 
-/// With no change to the model, a release opens the item under it, as a
-/// press that slid from one item to the next always has.
+/// With no change to the model, a release opens the item under it, as for
+/// a press that slid from one item to the next.
 #[gtk::test]
 #[ignore = "needs a display"]
 fn slid_press_opens_item_under_release() {

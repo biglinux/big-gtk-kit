@@ -404,8 +404,8 @@ mod tests {
         revealer.has_css_class(BIG_MEDIA_CHROME_IDLE_CSS_CLASS)
     }
 
-    /// Whether the bars hide within a generous deadline: a fixed wait of
-    /// twice the delay was too short while the whole suite loads the host.
+    /// Whether the bars hide before a deadline well past the delay: when
+    /// they hide depends on how loaded the host is.
     fn hides(revealer: &gtk::Revealer) -> bool {
         let until = Instant::now() + 20 * MIN_IDLE_TIMEOUT;
         while Instant::now() < until {

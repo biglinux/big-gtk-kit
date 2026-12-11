@@ -724,7 +724,7 @@ fn empty_names_keep_their_gap() {
     window.destroy();
 }
 
-/// A tick size outside 8 to 64 is held to that range, as documented.
+/// A tick size outside 8 to 64 is held to that range.
 #[gtk::test]
 #[ignore = "needs a display"]
 fn tick_size_held_to_range() {
