@@ -121,6 +121,25 @@ fn scroll_to_selects_and_focuses() {
     window.destroy();
 }
 
+/// Focus places the cursor on the first item without selecting it, and the
+/// first arrow selects that item rather than skipping it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn first_arrow_selects_first_item() {
+    let (window, view, _, model) = shown(100);
+    view.grab_focus();
+    pump();
+    assert_eq!(view.cursor(), Some(0));
+    assert!(model.selection().is_empty(), "focus alone selects nothing");
+    assert!(view.step_cursor(gtk::DirectionType::Right));
+    assert_eq!(view.cursor(), Some(0));
+    assert!(model.is_selected(0));
+    assert!(view.step_cursor(gtk::DirectionType::Right));
+    assert_eq!(view.cursor(), Some(1));
+    assert!(model.is_selected(1) && !model.is_selected(0));
+    window.destroy();
+}
+
 #[gtk::test]
 #[ignore = "needs a display"]
 fn cursor_follows_its_item() {

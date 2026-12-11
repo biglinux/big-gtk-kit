@@ -681,9 +681,18 @@ fn move_cursor(view: &ItemView, step: Step, ctrl: bool, shift: bool) -> bool {
     if n == 0 {
         return false;
     }
+    // With no cursor, or one only the focus placed, the first arrow takes
+    // the item it starts from: the first, or the one under the cursor.
     let from = imp.cursor.get().unwrap_or(0);
-    let Some(target) = imp.with_runs(|runs| runs.step(from, step)) else {
-        return false;
+    let lands_on_cursor = (imp.cursor.get().is_none() || imp.cursor_unvisited.get())
+        && matches!(step, Step::Previous | Step::Next | Step::Up | Step::Down);
+    let target = if lands_on_cursor {
+        from
+    } else {
+        let Some(target) = imp.with_runs(|runs| runs.step(from, step)) else {
+            return false;
+        };
+        target
     };
     if shift {
         select_range(view, imp.anchor.get().unwrap_or(from), target, !ctrl);
@@ -958,6 +967,7 @@ fn install_focus(view: &ItemView) {
                 })
                 .unwrap_or(0);
             imp.set_cursor(Some(first));
+            imp.cursor_unvisited.set(true);
         }
     });
     view.add_controller(focus);

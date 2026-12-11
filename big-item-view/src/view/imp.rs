@@ -55,6 +55,8 @@ pub struct ItemView {
     /// consumer that walks the arrows in a capture handler never lets the
     /// window see one.
     pub(crate) keyboard_cursor: Cell<bool>,
+    /// The focus placed the cursor and nothing has moved it since.
+    pub(crate) cursor_unvisited: Cell<bool>,
     pub(super) cursor_item: glib::WeakRef<glib::Object>,
     pub(crate) anchor: Cell<Option<u32>>,
     pub(crate) hover: Cell<Option<u32>>,
@@ -139,6 +141,7 @@ impl Default for ItemView {
             metrics: RefCell::new(Metrics::default()),
             cursor: Cell::new(None),
             keyboard_cursor: Cell::new(false),
+            cursor_unvisited: Cell::new(false),
             cursor_item: glib::WeakRef::new(),
             anchor: Cell::new(None),
             hover: Cell::new(None),
@@ -929,6 +932,7 @@ impl ItemView {
 
     pub(crate) fn set_cursor(&self, position: Option<u32>) {
         self.cursor.set(position);
+        self.cursor_unvisited.set(false);
         let item = position.and_then(|position| self.model()?.item(position));
         self.cursor_item.set(item.as_ref());
         self.sync_focus();
