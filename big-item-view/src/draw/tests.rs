@@ -508,11 +508,11 @@ fn controls_line_up_in_their_corner() {
         control(2, Corner::TopStart, true, None),
         control(3, Corner::TopEnd, true, None),
     ];
-    let boxes: Vec<graphene::Rect> = control_boxes(picture, &controls, false).collect();
+    let boxes: Vec<graphene::Rect> = control_boxes(picture, &controls, None, false).collect();
     assert_eq!(boxes[0], graphene::Rect::new(176.0, 26.0, 28.0, 28.0));
     assert_eq!(boxes[1], graphene::Rect::new(16.0, 26.0, 28.0, 28.0));
     assert_eq!(boxes[2], graphene::Rect::new(144.0, 26.0, 28.0, 28.0));
-    let rtl: Vec<graphene::Rect> = control_boxes(picture, &controls, true).collect();
+    let rtl: Vec<graphene::Rect> = control_boxes(picture, &controls, None, true).collect();
     assert_eq!(rtl[0], graphene::Rect::new(16.0, 26.0, 28.0, 28.0));
     assert_eq!(rtl[1], graphene::Rect::new(176.0, 26.0, 28.0, 28.0));
     assert_eq!(rtl[2], graphene::Rect::new(48.0, 26.0, 28.0, 28.0));
@@ -547,7 +547,7 @@ fn controls_show_when_they_should() {
         .filter_map(|node| node.downcast_ref::<gsk::RoundedClipNode>())
         .map(|node| *node.clip().bounds())
         .collect();
-        control_boxes(picture, &controls, false)
+        control_boxes(picture, &controls, None, false)
             .map(|spot| clips.contains(&spot))
             .collect::<Vec<bool>>()
     };

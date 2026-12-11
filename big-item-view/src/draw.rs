@@ -428,28 +428,51 @@ const CONTROL_INSET: f32 = 6.0;
 const CONTROL_GAP: f32 = 4.0;
 
 /// Where each of `controls` is drawn on `picture`, in their order: controls
-/// sharing a corner line up from it towards the middle.
+/// sharing a corner line up from it towards the middle, and past `tick`, the
+/// tick's hotspot where items carry one.
 pub(crate) fn control_boxes(
     picture: graphene::Rect,
     controls: &[ItemControl],
+    tick: Option<graphene::Rect>,
     rtl: bool,
 ) -> impl Iterator<Item = graphene::Rect> + '_ {
-    controls.iter().enumerate().map(move |(index, control)| {
-        let before = controls
-            .iter()
-            .take(index)
-            .filter(|earlier| earlier.corner == control.corner)
-            .count();
-        let spot = corner_spot(&picture, control.corner, CONTROL, CONTROL_INSET, rtl);
-        let toward_middle = (CONTROL + CONTROL_GAP) * before as f32;
-        let at_start = matches!(control.corner, Corner::TopStart | Corner::BottomStart);
-        let step = if at_start != rtl {
-            toward_middle
-        } else {
-            -toward_middle
+    // How far each corner's line already reaches towards the middle.
+    let mut reach = [0.0_f32; 5];
+    controls.iter().map(move |control| {
+        let line = match control.corner {
+            Corner::TopStart => 0,
+            Corner::TopEnd => 1,
+            Corner::BottomStart => 2,
+            Corner::BottomEnd => 3,
+            Corner::Trailing => 4,
         };
-        spot.offset_r(step, 0.0)
+        let at_start = matches!(control.corner, Corner::TopStart | Corner::BottomStart);
+        let inward = if at_start != rtl { 1.0 } else { -1.0 };
+        let corner = corner_spot(&picture, control.corner, CONTROL, CONTROL_INSET, rtl);
+        let mut spot = corner.offset_r(inward * reach[line], 0.0);
+        if let Some(tick) = tick
+            && spot.intersection(&tick).is_some()
+        {
+            let x = if inward > 0.0 {
+                tick.x() + tick.width() + CONTROL_GAP
+            } else {
+                tick.x() - CONTROL_GAP - CONTROL
+            };
+            spot = graphene::Rect::new(x, spot.y(), CONTROL, CONTROL);
+        }
+        reach[line] = (spot.x() - corner.x()).abs() + CONTROL + CONTROL_GAP;
+        spot
     })
+}
+
+/// The tick's hotspot, where items carry a tick.
+pub(crate) fn tick_area(
+    geometry: &Geometry,
+    tick: TickPlace,
+    size: (f32, f32),
+    rtl: bool,
+) -> Option<graphene::Rect> {
+    (geometry.tick != TickMode::None).then(|| tick_box(geometry, tick, size, rtl))
 }
 
 /// Whether an item in `state` shows `control`.
@@ -599,9 +622,13 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     for badge in &item.content.badges {
         draw_badge(&snapshot, item, &icon, badge);
     }
-    if !state.editing {
-        let controls = &item.content.controls;
-        for (control, spot) in controls.iter().zip(control_boxes(icon, controls, item.rtl)) {
+    let controls = &item.content.controls;
+    if !state.editing && !controls.is_empty() {
+        let tick = tick_area(geometry, item.tick, item.primary.1, item.rtl);
+        for (control, spot) in controls
+            .iter()
+            .zip(control_boxes(icon, controls, tick, item.rtl))
+        {
             if control_shown(control, state) {
                 draw_control(&snapshot, item, &spot, control);
             }

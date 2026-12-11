@@ -403,7 +403,8 @@ impl ItemView {
         let rtl = self.direction() == gtk::TextDirection::Rtl;
         let (offset, primary) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
         let picture = draw::picture_box(&geometry, frame, primary, rtl);
-        let boxes: Vec<graphene::Rect> = draw::control_boxes(picture, &controls, rtl)
+        let tick = draw::tick_area(&geometry, imp.tick.get(), primary, rtl);
+        let boxes: Vec<graphene::Rect> = draw::control_boxes(picture, &controls, tick, rtl)
             .map(|spot| spot.offset_r(cell.x() + offset, cell.y()))
             .collect();
         controls.into_iter().zip(boxes).collect()

@@ -795,3 +795,30 @@ fn filled_row_is_hit_across() {
     assert_eq!(view.position_at(x, y), Some(0), "the star is on the item");
     window.destroy();
 }
+
+/// A control in the corner a large tick takes is laid out clear of it, and
+/// a press on the control is the control's, not the tick's.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn control_clears_the_tick() {
+    let (view, selection, window) = gallery();
+    view.set_geometry(Geometry {
+        tick: crate::TickMode::Selection,
+        ..view.geometry()
+    });
+    view.set_tick_placement(crate::Corner::TopEnd, 26);
+    view.set_toggle_selection(true);
+    pump();
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = control_middle(&view, 1, STAR);
+    primary_pressed(&view, &click, 1, Some(1), x, y);
+    primary_released(&view, &click, 1, x, y);
+    assert_eq!(*pressed.borrow(), [(1, STAR)]);
+    assert_eq!(selection.selection().size(), 0, "the tick was not pressed");
+    window.destroy();
+}
