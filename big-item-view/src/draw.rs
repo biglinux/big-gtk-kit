@@ -13,7 +13,8 @@ use gtk::{gdk, graphene, gsk, pango};
 
 use crate::palette::{Palette, Role};
 use crate::{
-    Badge, ColumnShows, Composition, Corner, Geometry, Glyph, IconFrame, ItemContent, TickMode,
+    Badge, ColumnShows, Composition, Corner, Geometry, Glyph, IconFrame, ItemContent, ItemControl,
+    TickMode,
 };
 
 /// What decides how an item looks, beyond its content.
@@ -29,6 +30,8 @@ pub(crate) struct State {
     pub(crate) striped: bool,
     /// An editor is laid over the name, which is therefore not drawn.
     pub(crate) editing: bool,
+    /// A click toggles the item in the selection (`ItemView::set_toggle_selection`).
+    pub(crate) toggling: bool,
     /// In a tree: the row's depth, and whether it is expanded when it can be.
     pub(crate) tree: Option<(u16, Option<bool>)>,
 }
@@ -58,6 +61,7 @@ pub(crate) struct Item<'a> {
     pub(crate) picture: Picture<'a>,
     pub(crate) palette: &'a Palette,
     pub(crate) state: State,
+    pub(crate) tick: TickPlace,
     pub(crate) rtl: bool,
     pub(crate) display: &'a gdk::Display,
     pub(crate) scale: i32,
@@ -95,8 +99,12 @@ pub(crate) fn card(
     match geometry.composition {
         Composition::Stacked => {
             // A caption sits right under the name (`draw_words`).
-            let text = title.pixel_extents().1.height() as f32
-                + subtitle.map_or(0.0, |line| line.pixel_extents().1.height() as f32);
+            let name = if geometry.title_lines > 0 {
+                title.pixel_extents().1.height() as f32
+            } else {
+                0.0
+            };
+            let text = name + subtitle.map_or(0.0, |line| line.pixel_extents().1.height() as f32);
             let bottom = (words.y() + text + pad).min(bg.y() + bg.height());
             graphene::Rect::new(bg.x(), bg.y(), bg.width(), (bottom - bg.y()).max(0.0))
         }
@@ -109,9 +117,12 @@ pub(crate) fn card(
                     .max()
                     .unwrap_or(0) as f32
             };
-            let text = widest(title)
-                .max(subtitle.map_or(0.0, widest))
-                .min(words.width());
+            let name = if geometry.title_lines > 0 {
+                widest(title)
+            } else {
+                0.0
+            };
+            let text = name.max(subtitle.map_or(0.0, widest)).min(words.width());
             let end = words.x() + text + pad;
             let rect = graphene::Rect::new(
                 bg.x(),
@@ -134,6 +145,56 @@ pub(crate) fn icon_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> grap
         Composition::Inline => (bg.x() + pad, bg.y() + (bg.height() - h) / 2.0),
     };
     mirror(graphene::Rect::new(x, y, w, h), size.0, rtl)
+}
+
+/// Where an [`IconFrame::Fill`] picture goes: the item's background, short of
+/// the gap before its words when the geometry keeps any.
+pub(crate) fn fill_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> graphene::Rect {
+    let bg = background(geometry, size);
+    if geometry.title_lines == 0 && !geometry.subtitle {
+        return bg;
+    }
+    // Worked out left to right and mirrored once at the end.
+    let words = text_box(geometry, size, false);
+    let gap = geometry.gap as f32;
+    let rect = match geometry.composition {
+        Composition::Stacked => graphene::Rect::new(
+            bg.x(),
+            bg.y(),
+            bg.width(),
+            (words.y() - gap - bg.y()).max(0.0),
+        ),
+        Composition::Inline => graphene::Rect::new(
+            bg.x(),
+            bg.y(),
+            (words.x() - gap - bg.x()).max(0.0),
+            bg.height(),
+        ),
+    };
+    mirror(rect, size.0, rtl)
+}
+
+/// Where a picture framed by `frame` goes.
+pub(crate) fn picture_box(
+    geometry: &Geometry,
+    frame: IconFrame,
+    size: (f32, f32),
+    rtl: bool,
+) -> graphene::Rect {
+    if frame == IconFrame::Fill {
+        fill_box(geometry, size, rtl)
+    } else {
+        icon_box(geometry, size, rtl)
+    }
+}
+
+/// The corner radius a picture framed by `frame` is cut to.
+fn picture_radius(geometry: &Geometry, frame: IconFrame) -> f32 {
+    if frame == IconFrame::Fill {
+        geometry.radius
+    } else {
+        8.0
+    }
 }
 
 /// The disc an item's tint and rings take with [`Geometry::picture_disc`]:
@@ -183,13 +244,57 @@ pub(crate) fn text_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> grap
     mirror(rect, size.0, rtl)
 }
 
-/// The tick's hotspot: the corner of the item it is drawn on.
-pub(crate) fn tick_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> graphene::Rect {
+/// Which corner of the item its tick takes, and its disc's size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TickPlace {
+    pub(crate) corner: Corner,
+    pub(crate) size: f32,
+}
+
+/// Where a tick goes unless the consumer says otherwise.
+pub(crate) const TICK: TickPlace = TickPlace {
+    corner: Corner::TopStart,
+    size: 16.0,
+};
+
+/// A square `side` wide in `corner` of `area`, `inset` in from both its
+/// edges; a trailing one at the end, halfway down.
+fn corner_spot(
+    area: &graphene::Rect,
+    corner: Corner,
+    side: f32,
+    inset: f32,
+    rtl: bool,
+) -> graphene::Rect {
+    let left = area.x() + inset;
+    let right = area.x() + area.width() - inset - side;
+    let (start, end) = if rtl { (right, left) } else { (left, right) };
+    let top = area.y() + inset;
+    let bottom = area.y() + area.height() - inset - side;
+    let (x, y) = match corner {
+        Corner::TopStart => (start, top),
+        Corner::TopEnd => (end, top),
+        Corner::BottomStart => (start, bottom),
+        Corner::BottomEnd => (end, bottom),
+        Corner::Trailing => (end, area.y() + (area.height() - side) / 2.0),
+    };
+    graphene::Rect::new(x, y, side, side)
+}
+
+/// The tick's hotspot: a pixel around its disc, which sits a quarter of its
+/// size in from the item's corner.
+pub(crate) fn tick_box(
+    geometry: &Geometry,
+    tick: TickPlace,
+    size: (f32, f32),
+    rtl: bool,
+) -> graphene::Rect {
     let bg = background(geometry, size);
-    let side = 18.0;
-    mirror(
-        graphene::Rect::new(bg.x() + 3.0, bg.y() + 3.0, side, side),
-        size.0,
+    corner_spot(
+        &bg,
+        tick.corner,
+        tick.size + 2.0,
+        tick.size / 4.0 - 1.0,
         rtl,
     )
 }
@@ -308,6 +413,46 @@ pub(crate) fn star_at(
     Some(if rtl { 5 - slot } else { slot + 1 })
 }
 
+/// The side of an item control's disc, the icon on it, how far in from the
+/// picture's corner it sits, and the room between two in one corner.
+const CONTROL: f32 = 28.0;
+const CONTROL_ICON: f32 = 16.0;
+const CONTROL_INSET: f32 = 6.0;
+const CONTROL_GAP: f32 = 4.0;
+
+/// Where each of `controls` is drawn on `picture`, in their order: controls
+/// sharing a corner line up from it towards the middle.
+pub(crate) fn control_boxes(
+    picture: graphene::Rect,
+    controls: &[ItemControl],
+    rtl: bool,
+) -> impl Iterator<Item = graphene::Rect> + '_ {
+    controls.iter().enumerate().map(move |(index, control)| {
+        let before = controls
+            .iter()
+            .take(index)
+            .filter(|earlier| earlier.corner == control.corner)
+            .count();
+        let spot = corner_spot(&picture, control.corner, CONTROL, CONTROL_INSET, rtl);
+        let toward_middle = (CONTROL + CONTROL_GAP) * before as f32;
+        let at_start = matches!(control.corner, Corner::TopStart | Corner::BottomStart);
+        let step = if at_start != rtl {
+            toward_middle
+        } else {
+            -toward_middle
+        };
+        spot.offset_r(step, 0.0)
+    })
+}
+
+/// Whether an item in `state` shows `control`.
+pub(crate) fn control_shown(control: &ItemControl, state: State) -> bool {
+    control.always
+        || control.on == Some(true)
+        || state.hovered
+        || (state.cursor && state.focus_visible)
+}
+
 /// How big a [`Corner::Trailing`] mark is; the name leaves room for it.
 pub(crate) const TRAILING_BADGE: f32 = 16.0;
 
@@ -367,22 +512,23 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     }
     // A card around what the item draws is its own mark, as in Dolphin, and a
     // cover's own frame already marks it: a second ring there is noise.
+    let photograph = matches!(item.content.frame, IconFrame::Cover | IconFrame::Fill);
+    // A picture filling the item would cover a ring drawn under it.
+    let ring_over_picture = item.content.frame == IconFrame::Fill;
     let ring_role = if state.editing {
         None
     } else if state.drop_target {
         Some(Role::DropRing)
     } else if state.cursor && state.focus_visible {
         Some(Role::FocusRing)
-    } else if state.selected
-        && state.view_focused
-        && item.content.frame != IconFrame::Cover
-        && !geometry.hit_drawn_only
-    {
+    } else if state.selected && state.view_focused && !photograph && !geometry.hit_drawn_only {
         Some(Role::SelectedFocusRing)
     } else {
         None
     };
-    if let Some(role) = ring_role {
+    if let Some(role) = ring_role
+        && !ring_over_picture
+    {
         ring(&snapshot, &mark, radius, 2.0, palette.get(role));
     }
 
@@ -399,7 +545,7 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     // The picture, the name and their marks, in the primary column of a row.
     snapshot.save();
     snapshot.translate(&graphene::Point::new(item.primary.0, 0.0));
-    let icon = icon_box(geometry, item.primary.1, item.rtl);
+    let icon = picture_box(geometry, item.content.frame, item.primary.1, item.rtl);
     if item.content.dimmed {
         snapshot.push_opacity(0.55);
         snapshot.push_color_matrix(&grayscale(), &graphene::Vec4::zero());
@@ -415,11 +561,11 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     }
     // A cover is a photograph, and a tint over it hides the thing being
     // chosen: the chosen one is framed as well, focused or not.
-    if item.content.frame == IconFrame::Cover && state.selected {
+    if photograph && state.selected {
         ring(
             &snapshot,
             &icon,
-            8.0,
+            picture_radius(geometry, item.content.frame),
             3.0,
             palette.get(Role::SelectedFocusRing),
         );
@@ -428,8 +574,30 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
         snapshot.pop();
         snapshot.pop();
     }
+    // Inside the selected frame, so the keyboard's ring and the selection
+    // read apart on one item.
+    if let Some(role) = ring_role
+        && ring_over_picture
+    {
+        let inset = 4.0;
+        ring(
+            &snapshot,
+            &icon.inset_r(inset, inset),
+            (geometry.radius - inset).max(0.0),
+            2.0,
+            palette.get(role),
+        );
+    }
     for badge in &item.content.badges {
         draw_badge(&snapshot, item, &icon, badge);
+    }
+    if !state.editing {
+        let controls = &item.content.controls;
+        for (control, spot) in controls.iter().zip(control_boxes(icon, controls, item.rtl)) {
+            if control_shown(control, state) {
+                draw_control(&snapshot, item, &spot, control);
+            }
+        }
     }
 
     if !state.editing {
@@ -439,7 +607,9 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     match geometry.tick {
         TickMode::Selection
             if !state.editing
-                && (state.hovered || (state.selected && state.cursor && state.focus_visible)) =>
+                && (state.hovered
+                    || state.toggling
+                    || (state.selected && state.cursor && state.focus_visible)) =>
         {
             draw_tick(&snapshot, item, state.selected);
         }
@@ -613,9 +783,29 @@ fn draw_picture(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect
     match item.picture {
         Picture::None => {}
         Picture::Placeholder => {
-            snapshot.push_rounded_clip(&rounded(icon, 8.0));
+            let radius = picture_radius(item.geometry, item.content.frame);
+            snapshot.push_rounded_clip(&rounded(icon, radius));
             snapshot.append_color(&palette.get(Role::PlaceholderFill), icon);
             snapshot.pop();
+        }
+        Picture::Paintable(paintable) if item.content.frame == IconFrame::Fill => {
+            // Stretched to the box, a themed icon would lose its shape: it
+            // stands, square, on the placeholder until the photograph comes.
+            snapshot.push_rounded_clip(&rounded(icon, item.geometry.radius));
+            snapshot.append_color(&palette.get(Role::PlaceholderFill), icon);
+            snapshot.pop();
+            let side = icon.width().min(icon.height()) / 2.0;
+            let spot = fitted((side, side), icon);
+            snapshot.save();
+            snapshot.translate(&graphene::Point::new(spot.x(), spot.y()));
+            let (w, h) = (f64::from(spot.width()), f64::from(spot.height()));
+            paintable.snapshot_symbolic(
+                snapshot.upcast_ref::<gdk::Snapshot>(),
+                w,
+                h,
+                &[palette.get(Role::TextDim)],
+            );
+            snapshot.restore();
         }
         Picture::Paintable(paintable) => {
             snapshot.save();
@@ -627,7 +817,9 @@ fn draw_picture(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect
             paintable.snapshot_symbolic(snapshot.upcast_ref::<gdk::Snapshot>(), w, h, &[fg]);
             snapshot.restore();
         }
-        Picture::Texture(texture) if item.content.frame == IconFrame::Cover => {
+        Picture::Texture(texture)
+            if matches!(item.content.frame, IconFrame::Cover | IconFrame::Fill) =>
+        {
             let scale = item.scale.max(1) as f32;
             let natural = (
                 (texture.width() as f32).max(1.0),
@@ -653,7 +845,10 @@ fn draw_picture(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect
                 w,
                 h,
             );
-            snapshot.push_rounded_clip(&rounded(icon, 8.0));
+            snapshot.push_rounded_clip(&rounded(
+                icon,
+                picture_radius(item.geometry, item.content.frame),
+            ));
             if small {
                 snapshot.append_color(&palette.get(Role::PlaceholderFill), icon);
             }
@@ -718,8 +913,12 @@ fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
     let geometry = item.geometry;
     let palette = item.palette;
     let words = text_box(geometry, item.primary.1, item.rtl);
-    let (_, title) = item.title.pixel_extents();
-    let title_h = title.height() as f32;
+    let names = geometry.title_lines > 0;
+    let title_h = if names {
+        item.title.pixel_extents().1.height() as f32
+    } else {
+        0.0
+    };
     let title_color = if item.content.emphasized {
         palette.get(Role::Accent)
     } else {
@@ -733,10 +932,12 @@ fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
         // A row centers its words; a line that is not there leaves no gap.
         Composition::Inline => words.y() + ((words.height() - title_h - subtitle_h) / 2.0).max(0.0),
     };
-    snapshot.save();
-    snapshot.translate(&graphene::Point::new(words.x(), top));
-    snapshot.append_layout(item.title, &dimmed_if(item, title_color));
-    snapshot.restore();
+    if names {
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(words.x(), top));
+        snapshot.append_layout(item.title, &dimmed_if(item, title_color));
+        snapshot.restore();
+    }
     if let Some(subtitle) = item.subtitle {
         // Right under the name, whatever lines it took: a grid row is as tall
         // as its longest name (`Metrics::fit_rows`), and a caption kept under
@@ -753,9 +954,12 @@ fn draw_badge(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect, 
     // letter nobody reads. A row's mark keeps a size a letter survives at and
     // hangs further off the corner, into the row's margin, so the picture
     // under it still shows.
-    let (smallest, hang) = match item.geometry.composition {
-        Composition::Inline => (14.0, 0.4),
-        Composition::Stacked => (11.0, 0.25),
+    // On a picture that fills the item there is no room beyond it: the mark
+    // sits inside the corner.
+    let (smallest, hang) = match (item.content.frame, item.geometry.composition) {
+        (IconFrame::Fill, _) => (11.0, -0.3),
+        (_, Composition::Inline) => (14.0, 0.4),
+        (_, Composition::Stacked) => (11.0, 0.25),
     };
     let d = if badge.corner == Corner::Trailing {
         TRAILING_BADGE
@@ -828,6 +1032,24 @@ fn draw_badge(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect, 
     }
 }
 
+fn draw_control(
+    snapshot: &gtk::Snapshot,
+    item: &Item<'_>,
+    spot: &graphene::Rect,
+    control: &ItemControl,
+) {
+    let (bg, fg) = if control.on == Some(true) {
+        (Role::ControlOnBg, Role::ControlOnFg)
+    } else {
+        (Role::ControlBg, Role::ControlFg)
+    };
+    snapshot.push_rounded_clip(&rounded(spot, spot.width() / 2.0));
+    snapshot.append_color(&item.palette.get(bg), spot);
+    snapshot.pop();
+    let icon = fitted((CONTROL_ICON, CONTROL_ICON), spot);
+    symbolic_at(snapshot, item, control.icon, &icon, item.palette.get(fg));
+}
+
 /// A symbolic icon filling `spot`, in `color`.
 fn symbolic_at(
     snapshot: &gtk::Snapshot,
@@ -850,9 +1072,10 @@ fn symbolic_at(
 
 fn draw_tick(snapshot: &gtk::Snapshot, item: &Item<'_>, on: bool) {
     let palette = item.palette;
-    let spot = tick_box(item.geometry, item.primary.1, item.rtl);
-    let d = 16.0;
+    let spot = tick_box(item.geometry, item.tick, item.primary.1, item.rtl);
+    let d = item.tick.size;
     let disc = graphene::Rect::new(spot.x() + 1.0, spot.y() + 1.0, d, d);
+    let edge = (d / 16.0).round().max(1.0);
     let round = rounded(&disc, d / 2.0);
     snapshot.push_rounded_clip(&round);
     snapshot.append_color(
@@ -860,10 +1083,15 @@ fn draw_tick(snapshot: &gtk::Snapshot, item: &Item<'_>, on: bool) {
         &disc,
     );
     snapshot.pop();
-    if !on {
-        ring(snapshot, &disc, d / 2.0, 1.0, palette.get(Role::TickBorder));
+    let border = palette.get(if on {
+        Role::TickOnBorder
+    } else {
+        Role::TickBorder
+    });
+    if border.alpha() > 0.0 {
+        ring(snapshot, &disc, d / 2.0, edge, border);
     }
-    let side = 12.0;
+    let side = d * 0.75;
     let fg = if on {
         palette.get(Role::TickOnFg)
     } else {
@@ -928,10 +1156,11 @@ pub(crate) fn line_height(context: &pango::Context) -> f32 {
 /// How tall a cell of `geometry` is with lines `title_line` and `caption_line` high.
 pub(crate) fn cell_height(geometry: &Geometry, title_line: f32, caption_line: f32) -> f32 {
     let (my, pad) = (geometry.margin.0 as f32, geometry.padding as f32);
-    let text = title_line * f32::from(geometry.title_lines.max(1))
+    let text = title_line * f32::from(geometry.title_lines)
         + if geometry.subtitle { caption_line } else { 0.0 };
     let body = match geometry.composition {
-        Composition::Stacked => geometry.picture().1 + geometry.gap as f32 + text,
+        Composition::Stacked if text > 0.0 => geometry.picture().1 + geometry.gap as f32 + text,
+        Composition::Stacked => geometry.picture().1,
         Composition::Inline => geometry.picture().1.max(text),
     };
     (2.0 * my + 2.0 * pad + body).ceil()

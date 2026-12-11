@@ -397,7 +397,9 @@ pub fn has_password() -> Result<bool, Error> {
     match password_helper("status", None, Duration::from_secs(10))?.trim() {
         "set" => Ok(true),
         "unset" => Ok(false),
-        other => Err(Error::Refused(format!("{PASSWORD_HELPER} answered {other:?}"))),
+        other => Err(Error::Refused(format!(
+            "{PASSWORD_HELPER} answered {other:?}"
+        ))),
     }
 }
 

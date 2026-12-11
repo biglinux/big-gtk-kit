@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
-use crate::{Column, ColumnShows};
+use crate::{Badge, Column, ColumnShows, Corner, Glyph, IconFrame, ItemControl};
 
 fn stars() -> (Geometry, Column) {
     let geometry = Geometry::rows(16);
@@ -144,4 +144,412 @@ fn wrapped_title_adds_no_hyphen() {
             name[start..end].chars().count()
         );
     }
+}
+
+/// Every node under `node`, `node` first, in drawing order.
+fn flattened(node: &gsk::RenderNode) -> Vec<gsk::RenderNode> {
+    let mut nodes = vec![node.clone()];
+    for child in node.children() {
+        nodes.extend(flattened(&child));
+    }
+    nodes
+}
+
+/// The node of `content` drawn in a cell 160 wide of `geometry`, on a black
+/// palette.
+fn node_of(
+    geometry: &Geometry,
+    content: &ItemContent,
+    picture: Picture<'_>,
+    state: State,
+    tick: TickPlace,
+) -> gsk::RenderNode {
+    let display = gdk::Display::default().expect("a display");
+    let context = gtk::Label::new(None).pango_context();
+    let size = (160.0, cell_height(geometry, 17.0, 15.0));
+    let words = text_box(geometry, size, false).width();
+    let title = title_layout(&context, geometry, &content.title, words);
+    let palette = Palette::default();
+    item_node(&Item {
+        size,
+        primary: (0.0, size),
+        outer: (0.0, size),
+        cells: &[],
+        geometry,
+        content,
+        title: &title,
+        subtitle: None,
+        picture,
+        palette: &palette,
+        state,
+        tick,
+        rtl: false,
+        display: &display,
+        scale: 1,
+    })
+    .expect("a node")
+}
+
+fn has_text(node: &gsk::RenderNode) -> bool {
+    flattened(node)
+        .iter()
+        .any(|node| node.node_type() == gsk::RenderNodeType::TextNode)
+}
+
+/// A geometry with no name lines keeps no room under the picture, and one
+/// line keeps the gap and the line. Oracle: `Geometry::grid`'s margin of 6
+/// and padding of 6 above and below a 48 picture, and its gap of 4.
+#[test]
+fn no_name_lines_keep_no_room() {
+    let pictures = Geometry {
+        title_lines: 0,
+        ..Geometry::grid(120, 48)
+    };
+    assert_eq!(cell_height(&pictures, 17.0, 15.0), 72.0);
+    let named = Geometry {
+        title_lines: 1,
+        ..pictures.clone()
+    };
+    assert_eq!(cell_height(&named, 17.0, 15.0), 72.0 + 4.0 + 17.0);
+    let captioned = Geometry {
+        subtitle: true,
+        ..pictures
+    };
+    assert_eq!(cell_height(&captioned, 17.0, 15.0), 72.0 + 4.0 + 15.0);
+}
+
+/// With no name lines the name is not drawn; with one it is.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn no_name_lines_draw_no_name() {
+    let content = ItemContent {
+        title: "IMG_0001.jpg".into(),
+        ..ItemContent::default()
+    };
+    let unnamed = Geometry {
+        title_lines: 0,
+        ..Geometry::grid(120, 48)
+    };
+    let node = node_of(
+        &unnamed,
+        &content,
+        Picture::Placeholder,
+        State::default(),
+        TICK,
+    );
+    assert!(!has_text(&node), "no name drawn");
+    let named = Geometry {
+        title_lines: 1,
+        ..unnamed
+    };
+    let node = node_of(
+        &named,
+        &content,
+        Picture::Placeholder,
+        State::default(),
+        TICK,
+    );
+    assert!(has_text(&node), "the name drawn");
+}
+
+/// A picture filling its item covers its whole background when no line is
+/// kept for words, and stops a gap above the words, or before them in a row
+/// (mirrored in right-to-left), when there are some.
+#[test]
+fn fill_reaches_the_words() {
+    let bare = Geometry {
+        title_lines: 0,
+        ..Geometry::grid(120, 48)
+    };
+    let size = (150.0, cell_height(&bare, 17.0, 15.0));
+    assert_eq!(fill_box(&bare, size, false), background(&bare, size));
+    let named = Geometry {
+        title_lines: 1,
+        ..bare
+    };
+    let size = (150.0, cell_height(&named, 17.0, 15.0));
+    let fill = fill_box(&named, size, false);
+    let bg = background(&named, size);
+    let icon = icon_box(&named, size, false);
+    assert_eq!(
+        (fill.x(), fill.y(), fill.width()),
+        (bg.x(), bg.y(), bg.width())
+    );
+    assert_eq!(fill.y() + fill.height(), icon.y() + icon.height());
+    let row = Geometry::rows(16);
+    let size = (300.0, cell_height(&row, 17.0, 15.0));
+    let (fill, bg) = (fill_box(&row, size, false), background(&row, size));
+    let pad = row.padding as f32;
+    assert_eq!((fill.x(), fill.width()), (bg.x(), pad + 16.0));
+    let rtl = fill_box(&row, size, true);
+    assert_eq!(rtl.x() + rtl.width(), bg.x() + bg.width());
+}
+
+fn texture() -> gdk::Texture {
+    let pixels = gtk::glib::Bytes::from_owned(vec![200_u8; 4 * 3 * 4]);
+    gdk::MemoryTexture::new(4, 3, gdk::MemoryFormat::R8g8b8a8, &pixels, 4 * 4).upcast()
+}
+
+/// The rounded clip whose subtree draws a texture.
+fn texture_clip(nodes: &[gsk::RenderNode]) -> Option<gsk::RoundedRect> {
+    nodes.iter().find_map(|node| {
+        let clip = node.downcast_ref::<gsk::RoundedClipNode>()?;
+        flattened(node)
+            .iter()
+            .any(|inner| {
+                matches!(
+                    inner.node_type(),
+                    gsk::RenderNodeType::TextureNode | gsk::RenderNodeType::TextureScaleNode
+                )
+            })
+            .then(|| clip.clip())
+    })
+}
+
+/// The nodes of a selected photograph under the keyboard's cursor, filling
+/// a grid item with a 14 pixel radius and a badge, and the item's background.
+fn filled_nodes() -> (Vec<gsk::RenderNode>, graphene::Rect) {
+    let geometry = Geometry {
+        title_lines: 0,
+        radius: 14.0,
+        ..Geometry::grid(120, 48)
+    };
+    let size = (160.0, cell_height(&geometry, 17.0, 15.0));
+    let content = ItemContent {
+        frame: IconFrame::Fill,
+        badges: vec![Badge {
+            corner: Corner::BottomEnd,
+            fill: gdk::RGBA::WHITE,
+            glyph: Glyph::Text("V".into()),
+        }],
+        ..ItemContent::default()
+    };
+    let state = State {
+        selected: true,
+        cursor: true,
+        focus_visible: true,
+        view_focused: true,
+        ..State::default()
+    };
+    let picture = texture();
+    let node = node_of(&geometry, &content, Picture::Texture(&picture), state, TICK);
+    (flattened(&node), background(&geometry, size))
+}
+
+/// A filling picture is cut to the item's background and the geometry's
+/// radius, and its badge sits inside it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn fill_is_cut_to_the_item() {
+    let (nodes, bg) = filled_nodes();
+    let clip = texture_clip(&nodes).expect("the picture is clipped");
+    assert_eq!(*clip.bounds(), bg);
+    assert_eq!(clip.corner()[0].width(), 14.0);
+    let badge = nodes
+        .iter()
+        .filter_map(|node| node.downcast_ref::<gsk::RoundedClipNode>())
+        .map(|node| node.clip())
+        .find(|clip| clip.corner()[0].width() == clip.bounds().width() / 2.0)
+        .expect("the badge's disc");
+    assert!(
+        bg.contains_rect(badge.bounds()),
+        "{:?} inside {bg:?}",
+        badge.bounds()
+    );
+}
+
+/// The selected frame and the keyboard's ring are drawn over a filling
+/// picture, the keyboard's inside the frame.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn fill_rings_over_the_picture() {
+    let (nodes, bg) = filled_nodes();
+    let textured = nodes
+        .iter()
+        .position(|node| node.node_type() == gsk::RenderNodeType::TextureScaleNode)
+        .expect("the picture is drawn");
+    let rings: Vec<graphene::Rect> = nodes
+        .iter()
+        .skip(textured)
+        .filter(|node| node.node_type() == gsk::RenderNodeType::BorderNode)
+        .map(gsk::RenderNode::bounds)
+        .collect();
+    assert!(
+        rings.contains(&bg.inset_r(4.0, 4.0)),
+        "the keyboard's ring: {rings:?}"
+    );
+    assert!(rings.contains(&bg), "the selected frame: {rings:?}");
+}
+
+/// Unless placed, the tick keeps its hotspot 3 pixels in from the top start
+/// corner and 18 wide; placed top end at 26, its disc stays a quarter of its
+/// size in from that corner, which is the top start one in right-to-left.
+#[test]
+fn tick_sits_in_its_corner() {
+    let geometry = Geometry::grid(120, 48);
+    let size = (150.0, 110.0);
+    let bg = background(&geometry, size);
+    let spot = tick_box(&geometry, TICK, size, false);
+    assert_eq!(
+        (spot.x(), spot.y(), spot.width()),
+        (bg.x() + 3.0, bg.y() + 3.0, 18.0)
+    );
+    let rtl = tick_box(&geometry, TICK, size, true);
+    assert_eq!(rtl.x() + rtl.width(), bg.x() + bg.width() - 3.0);
+    let large = TickPlace {
+        corner: Corner::TopEnd,
+        size: 26.0,
+    };
+    let spot = tick_box(&geometry, large, size, false);
+    // The disc is the hotspot less a pixel on every side.
+    assert_eq!(spot.width(), 28.0);
+    assert_eq!(spot.x() + spot.width() - 1.0, bg.x() + bg.width() - 6.5);
+    assert_eq!(spot.y() + 1.0, bg.y() + 6.5);
+    let rtl = tick_box(&geometry, large, size, true);
+    assert_eq!(rtl.x() + 1.0, bg.x() + 6.5);
+}
+
+/// A placed tick draws its disc where its hotspot is, at its size.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn placed_tick_draws_there() {
+    let geometry = Geometry {
+        tick: TickMode::Check,
+        ..Geometry::grid(120, 48)
+    };
+    let content = ItemContent {
+        checked: Some(true),
+        ..ItemContent::default()
+    };
+    let large = TickPlace {
+        corner: Corner::TopEnd,
+        size: 26.0,
+    };
+    let node = node_of(&geometry, &content, Picture::None, State::default(), large);
+    let size = (160.0, cell_height(&geometry, 17.0, 15.0));
+    let disc = tick_box(&geometry, large, size, false).inset_r(1.0, 1.0);
+    let drawn = flattened(&node)
+        .iter()
+        .filter_map(|node| node.downcast_ref::<gsk::RoundedClipNode>())
+        .map(|node| *node.clip().bounds())
+        .collect::<Vec<_>>();
+    assert!(drawn.contains(&disc), "{disc:?} among {drawn:?}");
+}
+
+/// A selection tick shows on an item the pointer is not on only while a
+/// click toggles the selection.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggling_shows_every_tick() {
+    let geometry = Geometry {
+        tick: TickMode::Selection,
+        ..Geometry::grid(120, 48)
+    };
+    let content = ItemContent::default();
+    let size = (160.0, cell_height(&geometry, 17.0, 15.0));
+    let disc = tick_box(&geometry, TICK, size, false).inset_r(1.0, 1.0);
+    let has_disc = |state: State| {
+        flattened(&node_of(
+            &geometry,
+            &content,
+            Picture::Placeholder,
+            state,
+            TICK,
+        ))
+        .iter()
+        .filter_map(|node| node.downcast_ref::<gsk::RoundedClipNode>())
+        .any(|node| *node.clip().bounds() == disc)
+    };
+    assert!(!has_disc(State::default()));
+    assert!(has_disc(State {
+        toggling: true,
+        ..State::default()
+    }));
+}
+
+fn control(id: u32, corner: Corner, always: bool, on: Option<bool>) -> ItemControl {
+    ItemControl {
+        id,
+        corner,
+        icon: "starred-symbolic",
+        label: format!("control {id}"),
+        on,
+        always,
+    }
+}
+
+/// A control sits 6 in from its corner of the picture, 28 across; a second
+/// in the same corner steps 32 towards the middle; right-to-left swaps the
+/// start and the end.
+#[test]
+fn controls_line_up_in_their_corner() {
+    let picture = graphene::Rect::new(10.0, 20.0, 200.0, 150.0);
+    let controls = [
+        control(1, Corner::TopEnd, false, Some(false)),
+        control(2, Corner::TopStart, true, None),
+        control(3, Corner::TopEnd, true, None),
+    ];
+    let boxes: Vec<graphene::Rect> = control_boxes(picture, &controls, false).collect();
+    assert_eq!(boxes[0], graphene::Rect::new(176.0, 26.0, 28.0, 28.0));
+    assert_eq!(boxes[1], graphene::Rect::new(16.0, 26.0, 28.0, 28.0));
+    assert_eq!(boxes[2], graphene::Rect::new(144.0, 26.0, 28.0, 28.0));
+    let rtl: Vec<graphene::Rect> = control_boxes(picture, &controls, true).collect();
+    assert_eq!(rtl[0], graphene::Rect::new(16.0, 26.0, 28.0, 28.0));
+    assert_eq!(rtl[1], graphene::Rect::new(176.0, 26.0, 28.0, 28.0));
+    assert_eq!(rtl[2], graphene::Rect::new(48.0, 26.0, 28.0, 28.0));
+}
+
+/// A control that is not always shown is drawn on the hovered item, on the
+/// keyboard's item and while it is on; one always shown is drawn on every
+/// item; both sit on a filling picture's corners.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn controls_show_when_they_should() {
+    let geometry = Geometry {
+        title_lines: 0,
+        ..Geometry::grid(120, 48)
+    };
+    let size = (160.0, cell_height(&geometry, 17.0, 15.0));
+    let picture = fill_box(&geometry, size, false);
+    let drawn = |controls: Vec<ItemControl>, state: State| {
+        let content = ItemContent {
+            frame: IconFrame::Fill,
+            controls: controls.clone(),
+            ..ItemContent::default()
+        };
+        let clips: Vec<graphene::Rect> = flattened(&node_of(
+            &geometry,
+            &content,
+            Picture::Placeholder,
+            state,
+            TICK,
+        ))
+        .iter()
+        .filter_map(|node| node.downcast_ref::<gsk::RoundedClipNode>())
+        .map(|node| *node.clip().bounds())
+        .collect();
+        control_boxes(picture, &controls, false)
+            .map(|spot| clips.contains(&spot))
+            .collect::<Vec<bool>>()
+    };
+    let star = control(1, Corner::TopEnd, false, Some(false));
+    let actions = control(2, Corner::TopStart, true, None);
+    let both = vec![star.clone(), actions];
+    assert_eq!(drawn(both.clone(), State::default()), [false, true]);
+    let hovered = State {
+        hovered: true,
+        ..State::default()
+    };
+    assert_eq!(drawn(both.clone(), hovered), [true, true]);
+    let keyboard = State {
+        cursor: true,
+        focus_visible: true,
+        ..State::default()
+    };
+    assert_eq!(drawn(both, keyboard), [true, true]);
+    let starred = ItemControl {
+        on: Some(true),
+        ..star
+    };
+    assert_eq!(drawn(vec![starred], State::default()), [true]);
 }

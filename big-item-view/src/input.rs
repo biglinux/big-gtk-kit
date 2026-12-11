@@ -140,7 +140,7 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
     let geometry = imp.geometry.borrow();
     let shown = match geometry.tick {
         TickMode::None => false,
-        TickMode::Selection => imp.hover.get() == Some(position),
+        TickMode::Selection => imp.hover.get() == Some(position) || imp.toggle_selection.get(),
         TickMode::Check => true,
     };
     let Some(rect) = view.item_rect(position) else {
@@ -148,12 +148,30 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
     };
     let rtl = view.direction() == gtk::TextDirection::Rtl;
     let (offset, primary) = view.primary_of(position, &geometry, (rect.width(), rect.height()));
-    let tick = crate::draw::tick_box(&geometry, primary, rtl);
+    let tick = crate::draw::tick_box(&geometry, imp.tick.get(), primary, rtl);
     shown
         && tick.contains_point(&graphene::Point::new(
             x as f32 - rect.x() - offset,
             y as f32 - rect.y(),
         ))
+}
+
+/// The control of the item at `position` shown at `(x, y)` in view
+/// coordinates, and where it is drawn there; the one drawn last where two meet.
+fn item_control_at(
+    view: &ItemView,
+    position: u32,
+    x: f64,
+    y: f64,
+) -> Option<(crate::ItemControl, graphene::Rect)> {
+    let state = view.imp().state_of(position);
+    let point = graphene::Point::new(x as f32, y as f32);
+    view.item_controls(position)
+        .into_iter()
+        .rev()
+        .find(|(control, spot)| {
+            crate::draw::control_shown(control, state) && spot.contains_point(&point)
+        })
 }
 
 /// What a press at `(x, y)` in view coordinates lands on besides the item:
@@ -190,7 +208,11 @@ pub(crate) fn control_at(view: &ItemView, position: u32, x: f64, y: f64) -> Opti
         crate::ColumnShows::Stars(_) => {
             crate::draw::star_at(&geometry, column, span, size.1, point.x(), rtl)?
         }
-        crate::ColumnShows::Button(_) if imp.hides_button(&item) => return None,
+        crate::ColumnShows::Button(_)
+            if imp.drawn(&item, |content| content.hides_button) == Some(true) =>
+        {
+            return None;
+        }
         crate::ColumnShows::Button(_) => 0,
         crate::ColumnShows::Primary | crate::ColumnShows::Cell(_) => return None,
     };
@@ -248,6 +270,8 @@ fn primary_pressed(
     let imp = view.imp();
     view.grab_focus();
     let (ctrl, shift) = modifiers(gesture);
+    let toggling = imp.toggle_selection.get();
+    let ctrl = ctrl || toggling;
     imp.pending.set(None);
     let Some(position) = position else {
         if !ctrl
@@ -264,7 +288,7 @@ fn primary_pressed(
     }
     select_on_press(view, position, ctrl, shift);
     imp.set_cursor(Some(position));
-    if n_press == 2 && !imp.single_click.get() {
+    if n_press == 2 && !imp.single_click.get() && !toggling {
         imp.pending.set(None);
         view.emit_by_name::<()>("activate", &[&position]);
     }
@@ -287,16 +311,21 @@ fn press_control(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
         }
         None => {}
     }
-    if !on_tick(view, position, x, y) {
+    if on_tick(view, position, x, y) {
+        if imp.geometry.borrow().tick == TickMode::Check {
+            view.emit_by_name::<()>("check-toggled", &[&position]);
+        } else {
+            toggle(view, position);
+        }
+        imp.set_cursor(Some(position));
+        imp.anchor.set(Some(position));
+        return true;
+    }
+    let Some((control, _)) = item_control_at(view, position, x, y) else {
         return false;
-    }
-    if imp.geometry.borrow().tick == TickMode::Check {
-        view.emit_by_name::<()>("check-toggled", &[&position]);
-    } else {
-        toggle(view, position);
-    }
+    };
     imp.set_cursor(Some(position));
-    imp.anchor.set(Some(position));
+    view.emit_by_name::<()>("control-pressed", &[&position, &control.id]);
     true
 }
 
@@ -337,15 +366,29 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
     }
     let (ctrl, shift) = modifiers(gesture);
     if imp.single_click.get()
+        && !imp.toggle_selection.get()
         && n_press == 1
         && !ctrl
         && !shift
         && let Some(position) = view.position_at(x, y)
         && !on_tick(view, position, x, y)
         && control_at(view, position, x, y).is_none()
+        && item_control_at(view, position, x, y).is_none()
     {
         view.emit_by_name::<()>("activate", &[&position]);
     }
+}
+
+/// What a band starting now keeps of the selection, and whether it toggles
+/// what it meets rather than adding it: Ctrl keeps and toggles, a view that
+/// toggles on a click keeps and adds, and a plain band starts afresh.
+fn band_base(view: &ItemView, ctrl: bool) -> (gtk::Bitset, bool) {
+    let keeps = ctrl || view.imp().toggle_selection.get();
+    let initial = match view.model() {
+        Some(model) if keeps => model.selection(),
+        _ => gtk::Bitset::new_empty(),
+    };
+    (initial, ctrl)
 }
 
 /// Drag a rectangle from empty space to select what it meets.
@@ -425,18 +468,13 @@ fn install_band(view: &ItemView) {
         }
         let (ctrl, _) = modifiers(gesture);
         let scroll = view.imp().scroll();
-        let initial = if ctrl {
-            view.model()
-                .map_or_else(gtk::Bitset::new_empty, |model| model.selection())
-        } else {
-            gtk::Bitset::new_empty()
-        };
+        let (initial, toggle) = band_base(&view, ctrl);
         slot.replace(Some(Rc::new(Band {
             start: (x as f32 + scroll.0, y as f32 + scroll.1),
             pointer: Cell::new((x, y)),
             moved: Cell::new(false),
             initial,
-            toggle: ctrl,
+            toggle,
             scroller: RefCell::new(None),
         })));
     });
@@ -604,6 +642,7 @@ fn scroll_into_view(adjustment: &gtk::Adjustment, start: f64, end: f64) {
 
 fn move_cursor(view: &ItemView, step: Step, ctrl: bool, shift: bool) -> bool {
     let imp = view.imp();
+    let ctrl = ctrl || imp.toggle_selection.get();
     let n = imp.n_items();
     if n == 0 {
         return false;
@@ -670,10 +709,12 @@ pub(crate) fn tree_key(view: &ItemView, opens: bool) -> bool {
         return false;
     };
     let target = parent.position();
-    if let Some(model) = view.model() {
+    let imp = view.imp();
+    if !imp.toggle_selection.get()
+        && let Some(model) = view.model()
+    {
         model.select_item(target, true);
     }
-    let imp = view.imp();
     imp.anchor.set(Some(target));
     imp.set_cursor(Some(target));
     imp.keyboard_cursor.set(true);
@@ -760,7 +801,7 @@ fn install_keys(view: &ItemView) {
                     return glib::Propagation::Stop;
                 }
             }
-            gdk::Key::space if ctrl => {
+            gdk::Key::space if ctrl || view.imp().toggle_selection.get() => {
                 if let Some(position) = cursor {
                     toggle(&view, position);
                     return glib::Propagation::Stop;
@@ -838,10 +879,15 @@ fn install_tooltip(view: &ItemView) {
     big_gtk_kit::tooltip::set_area_tips(view, |view, x, y| {
         let view = view.downcast_ref::<ItemView>()?;
         let position = view.position_at(x, y)?;
-        let presenter = view.imp().presenter.borrow().clone()?;
-        let item = view.model()?.item(position)?;
-        let text = presenter.tooltip(position, &crate::view::presented(&item))?;
-        let rect = view.item_rect(position)?;
+        let (text, rect) = match item_control_at(view, position, x, y) {
+            Some((control, spot)) => (control.label, spot),
+            None => {
+                let presenter = view.imp().presenter.borrow().clone()?;
+                let item = view.model()?.item(position)?;
+                let text = presenter.tooltip(position, &crate::view::presented(&item))?;
+                (text, view.item_rect(position)?)
+            }
+        };
         Some((
             text,
             gdk::Rectangle::new(

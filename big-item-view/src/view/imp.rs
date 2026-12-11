@@ -62,8 +62,10 @@ pub struct ItemView {
     pub(crate) band: Cell<Option<layout::Rect>>,
     pub(crate) pending: Cell<Option<Pending>>,
     pub(crate) single_click: Cell<bool>,
+    pub(crate) toggle_selection: Cell<bool>,
     /// Every other row shaded, for a long list of rows read across.
     pub(crate) stripes: Cell<bool>,
+    pub(crate) tick: Cell<draw::TickPlace>,
     pub(crate) rubberband: Cell<bool>,
     pub(super) cache: RefCell<Cache>,
     pub(super) probes: RefCell<Option<Probes>>,
@@ -138,7 +140,9 @@ impl Default for ItemView {
             band: Cell::new(None),
             pending: Cell::new(None),
             single_click: Cell::new(false),
+            toggle_selection: Cell::new(false),
             stripes: Cell::new(false),
+            tick: Cell::new(draw::TICK),
             rubberband: Cell::new(true),
             cache: RefCell::new(Cache::default()),
             probes: RefCell::new(None),
@@ -230,6 +234,9 @@ impl ObjectImpl for ItemView {
                 Signal::builder("check-toggled").param_types([u]).build(),
                 Signal::builder("cell-pressed")
                     .param_types([u, u, u])
+                    .build(),
+                Signal::builder("control-pressed")
+                    .param_types([u, u])
                     .build(),
                 Signal::builder("geometry-changed").build(),
             ]
@@ -880,6 +887,7 @@ impl ItemView {
                     set_size: n,
                 },
             );
+            a11y::describe_controls(&proxy, &content.controls);
         }
     }
 
