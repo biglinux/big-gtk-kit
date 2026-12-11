@@ -108,15 +108,15 @@ fn tree_toggles_and_star_rates() {
         f64::from(cell.x() + spot.x() + 2.0),
         f64::from(cell.y() + spot.y() + 2.0),
     );
-    match control_at(&view, 0, x, y) {
-        Some(Control::Expander(row)) => row.set_expanded(true),
+    match row_control_at(&view, 0, x, y) {
+        Some(RowControl::Expander(row)) => row.set_expanded(true),
         _ => panic!("the expander of a is under the press"),
     }
     pump();
     assert_eq!(model.n_items(), 4);
     // "b" has no children: no expander to press.
     let cell_b = view.item_rect(3).expect("b is shown");
-    assert!(control_at(&view, 3, x, f64::from(cell_b.y() + spot.y() + 2.0)).is_none());
+    assert!(row_control_at(&view, 3, x, f64::from(cell_b.y() + spot.y() + 2.0)).is_none());
 
     // The keyboard: from "a1", closing goes to its parent, then closes it.
     view.imp().set_cursor(Some(1));
@@ -145,8 +145,8 @@ fn tree_toggles_and_star_rates() {
     let x = f64::from(cell.x() + first.x() + 2.0 * crate::draw::CELL_ICON + 2.0);
     let y = f64::from(cell.y() + first.y() + 2.0);
     assert!(matches!(
-        control_at(&view, 2, x, y),
-        Some(Control::Cell {
+        row_control_at(&view, 2, x, y),
+        Some(RowControl::Cell {
             column: 9,
             value: 3
         })
@@ -164,7 +164,7 @@ fn tree_toggles_and_star_rates() {
             1,
             false,
         );
-        control_at(
+        row_control_at(
             &view,
             position,
             f64::from(cell.x() + spot.x() + 2.0),
@@ -173,7 +173,7 @@ fn tree_toggles_and_star_rates() {
     };
     assert!(matches!(
         button(2),
-        Some(Control::Cell {
+        Some(RowControl::Cell {
             column: 8,
             value: 0
         })
@@ -410,5 +410,705 @@ fn background_refuses_drop() {
     let on_item: bool = target.emit_by_name("drop", &[&value, &x, &y]);
     let below: bool = target.emit_by_name("drop", &[&value, &x, &250.0f64]);
     assert_eq!((on_item, below, presenter.received.get()), (true, false, 1));
+    window.destroy();
+}
+
+/// Counts the view's activations.
+fn activations(view: &ItemView) -> Rc<std::cell::Cell<u32>> {
+    let count = Rc::new(std::cell::Cell::new(0));
+    view.connect_activate({
+        let count = Rc::clone(&count);
+        move |_, _| count.set(count.get() + 1)
+    });
+    count
+}
+
+/// The positions selected among the first three.
+fn selected(selection: &gtk::MultiSelection) -> Vec<u32> {
+    (0..3)
+        .filter(|position| selection.is_selected(*position))
+        .collect()
+}
+
+/// A plain click on the item at `position`, `n_press` deep.
+fn tap(view: &ItemView, position: u32, n_press: i32) {
+    let click: gtk::GestureClick = controller(view);
+    let (x, y) = middle(view, position);
+    primary_pressed(view, &click, n_press, Some(position), x, y);
+    primary_released(view, &click, n_press, x, y);
+}
+
+/// Press `key` with no modifier; whether the view took it.
+fn key(view: &ItemView, key: gdk::Key) -> bool {
+    let keys: gtk::EventControllerKey = controller(view);
+    keys.emit_by_name::<bool>("key-pressed", &[&key, &0_u32, &gdk::ModifierType::empty()])
+}
+
+/// A band dragged from empty space below the rows up to the middle of "b".
+fn band_over_b_and_c(view: &ItemView) {
+    let band = Band::start(view, 10.0, 250.0, false).expect("a band from empty space");
+    band.pointer.set((10.0, middle(view, 1).1));
+    band.update(view);
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn plain_click_selects_alone() {
+    let (view, selection, window) = shown_view();
+    tap(&view, 0, 1);
+    tap(&view, 1, 1);
+    assert_eq!(selected(&selection), [1]);
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_click_keeps_the_rest() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    tap(&view, 0, 1);
+    tap(&view, 1, 1);
+    assert_eq!(selected(&selection), [0, 1]);
+    tap(&view, 1, 1);
+    assert_eq!(selected(&selection), [0]);
+    window.destroy();
+}
+
+/// Two quick clicks are two toggles.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_double_click_opens_nothing() {
+    let (view, selection, window) = shown_view();
+    let opened = activations(&view);
+    view.set_toggle_selection(true);
+    tap(&view, 2, 1);
+    tap(&view, 2, 2);
+    assert_eq!((selected(&selection), opened.get()), (vec![], 0));
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_space_toggles_cursor_item() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_item(0, true);
+    view.imp().set_cursor(Some(1));
+    assert!(key(&view, gdk::Key::space));
+    assert_eq!(selected(&selection), [0, 1]);
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_arrows_only_move() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_item(0, true);
+    view.imp().set_cursor(Some(1));
+    assert!(key(&view, gdk::Key::Down));
+    assert_eq!((view.cursor(), selected(&selection)), (Some(2), vec![0]));
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_empty_press_keeps_selection() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_item(0, true);
+    let click: gtk::GestureClick = controller(&view);
+    primary_pressed(&view, &click, 1, None, 10.0, 250.0);
+    assert_eq!(selected(&selection), [0]);
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_enter_still_opens() {
+    let (view, _selection, window) = shown_view();
+    let opened = activations(&view);
+    view.set_toggle_selection(true);
+    view.imp().set_cursor(Some(1));
+    assert!(key(&view, gdk::Key::Return));
+    assert_eq!(opened.get(), 1);
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn plain_band_starts_afresh() {
+    let (view, selection, window) = shown_view();
+    selection.select_item(0, true);
+    band_over_b_and_c(&view);
+    assert_eq!(selected(&selection), [1, 2]);
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_band_adds() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_item(0, true);
+    band_over_b_and_c(&view);
+    assert_eq!(selected(&selection), [0, 1, 2]);
+    window.destroy();
+}
+
+/// A band that grows over "b" and "c" and shrinks back to "c" leaves "b"
+/// as it was: the band starts from a copy of the selection, not the live set
+/// its own changes rewrite.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_band_shrinks_back() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_item(0, true);
+    let band = Band::start(&view, 10.0, 250.0, false).expect("a band from empty space");
+    band.pointer.set((10.0, middle(&view, 1).1));
+    band.update(&view);
+    band.pointer.set((10.0, middle(&view, 2).1));
+    band.update(&view);
+    assert_eq!(selected(&selection), [0, 2]);
+    window.destroy();
+}
+
+const STAR: u32 = 1;
+const ACTIONS: u32 = 2;
+
+/// Photographs with a star at the top end, on for "b", and an actions
+/// button at the top start.
+struct Gallery;
+
+impl ItemPresenter for Gallery {
+    fn content(&self, _position: u32, item: &glib::Object, out: &mut ItemContent) {
+        let name = item
+            .downcast_ref::<gtk::StringObject>()
+            .map(|name| name.string().to_string())
+            .unwrap_or_default();
+        out.frame = crate::IconFrame::Fill;
+        out.controls = vec![
+            crate::ItemControl {
+                id: STAR,
+                corner: crate::Corner::TopEnd,
+                icon: "non-starred-symbolic".into(),
+                label: "Favorite".into(),
+                on: Some(name == "b"),
+                always: false,
+            },
+            crate::ItemControl {
+                id: ACTIONS,
+                corner: crate::Corner::TopStart,
+                icon: "view-more-symbolic".into(),
+                label: "Actions".into(),
+                on: None,
+                always: true,
+            },
+        ];
+        out.title = name;
+    }
+}
+
+fn gallery() -> (ItemView, gtk::MultiSelection, gtk::Window) {
+    let geometry = Geometry {
+        title_lines: 0,
+        picture_height: Some(90),
+        radius: 14.0,
+        ..Geometry::grid(130, 120)
+    };
+    let view = ItemView::new(Rc::new(Gallery), geometry);
+    let selection = gtk::MultiSelection::new(Some(gtk::StringList::new(&["a", "b", "c"])));
+    view.set_model(Some(&selection));
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .child(&view)
+        .build();
+    let window = gtk::Window::builder()
+        .default_width(500)
+        .default_height(300)
+        .child(&scroller)
+        .build();
+    window.present();
+    pump();
+    (view, selection, window)
+}
+
+/// The middle of the control `id` of the item at `position`.
+fn control_middle(view: &ItemView, position: u32, id: u32) -> (f64, f64) {
+    let spot = view
+        .find_control(position, |control, spot| (control.id == id).then_some(spot))
+        .expect("the item has the control");
+    (
+        f64::from(spot.x() + spot.width() / 2.0),
+        f64::from(spot.y() + spot.height() / 2.0),
+    )
+}
+
+/// A press on a shown control reports its item and id, and selects or opens
+/// nothing.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn control_press_reports_item() {
+    let (view, selection, window) = gallery();
+    view.set_single_click_activate(true);
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let activations = Rc::new(std::cell::Cell::new(0));
+    view.connect_activate({
+        let activations = Rc::clone(&activations);
+        move |_, _| activations.set(activations.get() + 1)
+    });
+    let click: gtk::GestureClick = controller(&view);
+    let tap = |position: u32, (x, y): (f64, f64)| {
+        primary_pressed(&view, &click, 1, Some(position), x, y);
+        primary_released(&view, &click, 1, x, y);
+    };
+
+    view.imp().hover.set(Some(0));
+    tap(0, control_middle(&view, 0, STAR));
+    tap(2, control_middle(&view, 2, ACTIONS));
+    assert_eq!(*pressed.borrow(), [(0, STAR), (2, ACTIONS)]);
+    assert_eq!(selection.selection().size(), 0, "nothing selected");
+    assert_eq!(activations.get(), 0, "nothing opened");
+
+    // Off the hovered item a star that is off is not drawn: its spot is the
+    // picture's. The star that is on shows, and answers.
+    tap(2, control_middle(&view, 2, STAR));
+    assert!(selection.is_selected(2));
+    assert_eq!(activations.get(), 1);
+    tap(1, control_middle(&view, 1, STAR));
+    assert_eq!(pressed.borrow().last(), Some(&(1, STAR)));
+    window.destroy();
+}
+
+/// The proxy assistive technology finds where the item at `position` is.
+fn proxy_of(view: &ItemView, position: u32) -> gtk::Accessible {
+    let cell = view.item_rect(position).expect("the item is shown");
+    let drawn = (
+        cell.x().round() as i32,
+        cell.y().round() as i32,
+        cell.width().round() as i32,
+        cell.height().round() as i32,
+    );
+    std::iter::successors(view.first_accessible_child(), |proxy| {
+        proxy.next_accessible_sibling()
+    })
+    .find(|proxy| proxy.bounds() == Some(drawn))
+    .expect("a proxy where the item is")
+}
+
+/// The controls inside an item's proxy, in order.
+fn controls_of(item: &gtk::Accessible) -> Vec<crate::a11y::ControlProxy> {
+    std::iter::successors(item.first_accessible_child(), |control| {
+        control.next_accessible_sibling()
+    })
+    .map(|control| control.downcast().expect("a control"))
+    .collect()
+}
+
+/// Assistive technology finds each control as a named button inside its item.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn controls_are_named_buttons() {
+    let (view, _selection, window) = gallery();
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let cell = view.item_rect(1).expect("b is shown");
+    let controls = controls_of(&proxy_of(&view, 1));
+    let described: Vec<(gtk::AccessibleRole, String, Option<bool>)> = controls
+        .iter()
+        .map(|control| {
+            (
+                control.accessible_role(),
+                control.imp().label.borrow().clone(),
+                control.imp().on.get(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        described,
+        [
+            (
+                gtk::AccessibleRole::ToggleButton,
+                "Favorite".into(),
+                Some(true)
+            ),
+            (gtk::AccessibleRole::Button, "Actions".into(), None),
+        ]
+    );
+    let star = view
+        .find_control(1, |control, spot| (control.id == STAR).then_some(spot))
+        .expect("b has a star");
+    assert_eq!(
+        controls[0].bounds(),
+        Some((
+            (star.x() - cell.x()).round() as i32,
+            (star.y() - cell.y()).round() as i32,
+            28,
+            28
+        ))
+    );
+    controls[1]
+        .activate_action("control.press", None)
+        .expect("the control has the action");
+    assert_eq!(*pressed.borrow(), [(1, ACTIONS)]);
+    window.destroy();
+}
+
+/// A press in a view that toggles on a click acts on release on the item it
+/// landed on, even when an item arrived before it meanwhile.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_press_follows_its_item() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = middle(&view, 1);
+    primary_pressed(&view, &click, 1, Some(1), x, y);
+    let list = selection
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("strings");
+    list.splice(0, 0, &["new"]);
+    primary_released(&view, &click, 1, x, y);
+    let chosen: Vec<u32> = (0..4)
+        .filter(|position| selection.is_selected(*position))
+        .collect();
+    assert_eq!(chosen, [2], "b, which moved to 2");
+    window.destroy();
+}
+
+/// Press the middle of "b" in a single-click view of "a", "b", "c" (after
+/// selecting it, with `selected_first`), let `change` act on the view and
+/// its list, and release over the item at `release_at`; the items opened.
+fn opened_after(
+    selected_first: bool,
+    change: impl FnOnce(&ItemView, &gtk::gio::ListStore),
+    release_at: u32,
+) -> Vec<u32> {
+    let list = gtk::gio::ListStore::new::<gtk::StringObject>();
+    for name in ["a", "b", "c"] {
+        list.append(&gtk::StringObject::new(name));
+    }
+    let selection = gtk::MultiSelection::new(Some(list.clone()));
+    let view = ItemView::new(Rc::new(Draggable), Geometry::rows(16));
+    view.set_model(Some(&selection));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(300)
+        .child(&view)
+        .build();
+    window.present();
+    pump();
+    view.set_single_click_activate(true);
+    if selected_first {
+        selection.select_item(1, true);
+    }
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    view.connect_activate({
+        let opened = Rc::clone(&opened);
+        move |_, position| opened.borrow_mut().push(position)
+    });
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = middle(&view, 1);
+    primary_pressed(&view, &click, 1, Some(1), x, y);
+    change(&view, &list);
+    let (x, y) = middle(&view, release_at);
+    primary_released(&view, &click, 1, x, y);
+    window.destroy();
+    opened.take()
+}
+
+/// With no change to the model, a release opens the item under it, as for
+/// a press that slid from one item to the next.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn slid_press_opens_item_under_release() {
+    assert_eq!(opened_after(false, |_, _| {}, 2), [2]);
+}
+
+/// After an insertion, a release over the pressed item opens it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn moved_item_opens_where_it_went() {
+    let insert = |_: &ItemView, list: &gtk::gio::ListStore| {
+        list.insert(0, &gtk::StringObject::new("new"));
+    };
+    assert_eq!(opened_after(false, insert, 2), [2]);
+}
+
+/// After an insertion, the item that came under the release is not opened,
+/// whether the pressed item was selected first or not.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn press_then_insert_opens_nothing() {
+    for selected_first in [false, true] {
+        let insert = |_: &ItemView, list: &gtk::gio::ListStore| {
+            list.insert(0, &gtk::StringObject::new("new"));
+        };
+        assert_eq!(
+            opened_after(selected_first, insert, 1),
+            [],
+            "{selected_first}"
+        );
+    }
+}
+
+/// A model swapped between press and release neither opens nor selects its
+/// item under the release.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn swapped_model_drops_the_click() {
+    let fresh = gtk::MultiSelection::new(Some(gtk::StringList::new(&["x", "y", "z"])));
+    let swap = |view: &ItemView, _: &gtk::gio::ListStore| view.set_model(Some(&fresh));
+    assert_eq!(opened_after(true, swap, 1), []);
+    assert_eq!(fresh.selection().size(), 0);
+}
+
+/// A model a selection handler swaps in while the release selects drops the
+/// click too.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn model_swapped_by_selection_drops_click() {
+    let fresh = gtk::MultiSelection::new(Some(gtk::StringList::new(&["x", "y", "z"])));
+    let swap_on_select = |view: &ItemView, _: &gtk::gio::ListStore| {
+        let old = view.model().expect("a model");
+        // With "a" selected too, the release's select-only changes the selection.
+        old.select_item(0, false);
+        let weak = view.downgrade();
+        let fresh = fresh.clone();
+        old.connect_selection_changed(move |_, _, _| {
+            if let Some(view) = weak.upgrade() {
+                view.set_model(Some(&fresh));
+            }
+        });
+    };
+    assert_eq!(opened_after(true, swap_on_select, 1), []);
+}
+
+/// A model a selection handler swaps in that holds the very same objects
+/// still drops the click: a new model forgets the item pressed.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn same_objects_swapped_by_selection_drop_click() {
+    let swap_on_select = |view: &ItemView, list: &gtk::gio::ListStore| {
+        let old = view.model().expect("a model");
+        old.select_item(0, false);
+        let weak = view.downgrade();
+        let same = gtk::MultiSelection::new(Some(list.clone()));
+        old.connect_selection_changed(move |_, _, _| {
+            if let Some(view) = weak.upgrade() {
+                view.set_model(Some(&same));
+            }
+        });
+    };
+    assert_eq!(opened_after(true, swap_on_select, 1), []);
+}
+
+/// An item removed between press and release is opened by neither.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn press_then_remove_opens_nothing() {
+    assert_eq!(opened_after(false, |_, list| list.remove(1), 1), []);
+}
+
+/// A re-sort keeps the pressed object, and the release over it opens it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn resorted_press_still_opens() {
+    let resort = |_: &ItemView, list: &gtk::gio::ListStore| {
+        let pressed = list.item(1).expect("b");
+        list.remove(1);
+        list.insert(0, &pressed);
+    };
+    assert_eq!(opened_after(false, resort, 0), [0]);
+}
+
+/// A reload that rebuilds the same names as new objects drops the click.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn rebuilt_model_drops_the_click() {
+    let rebuild = |_: &ItemView, list: &gtk::gio::ListStore| {
+        let again: Vec<gtk::StringObject> = ["a", "b", "c"]
+            .into_iter()
+            .map(gtk::StringObject::new)
+            .collect();
+        list.splice(0, 3, &again);
+    };
+    assert_eq!(opened_after(false, rebuild, 1), []);
+}
+
+/// Where only what an item draws counts for a press, a shown control on a
+/// picture that does not fill its item is on what the item draws.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn shown_controls_count_as_drawn() {
+    let (view, _selection, window) = gallery();
+    view.set_geometry(Geometry {
+        title_lines: 1,
+        hit_drawn_only: true,
+        ..Geometry::grid(130, 90)
+    });
+    pump();
+    let actions = view
+        .find_control(0, |control, spot| (control.id == ACTIONS).then_some(spot))
+        .expect("the actions button");
+    let (x, y) = (
+        f64::from(actions.x() + 1.0),
+        f64::from(actions.y() + actions.height() - 1.0),
+    );
+    assert_eq!(view.position_at(x, y), Some(0));
+    window.destroy();
+}
+
+/// A press a control took opens nothing on release, even when the handler
+/// took the control away.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn control_press_never_activates() {
+    let (view, _selection, window) = gallery();
+    view.set_single_click_activate(true);
+    let opened = activations(&view);
+    view.connect_control_pressed(|view, _, _| {
+        // The pointer has gone, and the star that is off with it.
+        view.imp().hover.set(None);
+        view.refresh_all();
+    });
+    let click: gtk::GestureClick = controller(&view);
+    view.imp().hover.set(Some(0));
+    let (x, y) = control_middle(&view, 0, STAR);
+    primary_pressed(&view, &click, 1, Some(0), x, y);
+    primary_released(&view, &click, 1, x, y);
+    assert_eq!(opened.get(), 0);
+    window.destroy();
+}
+
+/// Space selects in a view that toggles on a click, though its items carry
+/// checks of their own.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_space_selects_over_check() {
+    let (view, selection, window) = shown_view();
+    view.set_geometry(Geometry {
+        tick: crate::TickMode::Check,
+        ..view.geometry()
+    });
+    view.set_toggle_selection(true);
+    let checked = Rc::new(std::cell::Cell::new(0));
+    view.connect_check_toggled({
+        let checked = Rc::clone(&checked);
+        move |_, _| checked.set(checked.get() + 1)
+    });
+    let keys: gtk::EventControllerKey = controller(&view);
+    view.imp().set_cursor(Some(1));
+    let taken = keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[&gdk::Key::space, &0_u32, &gdk::ModifierType::empty()],
+    );
+    assert!(taken);
+    assert_eq!((selected(&selection), checked.get()), (vec![1], 0));
+    window.destroy();
+}
+
+/// A row whose photograph fills it, with no words, is the item across its
+/// whole width where only what an item draws is the item: the far end, and
+/// the star drawn there, take the press.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn filled_row_is_hit_across() {
+    let geometry = Geometry {
+        title_lines: 0,
+        hit_drawn_only: true,
+        ..Geometry::rows(48)
+    };
+    let view = ItemView::new(Rc::new(Gallery), geometry);
+    view.set_model(Some(&gtk::MultiSelection::new(Some(gtk::StringList::new(
+        &["a", "b", "c"],
+    )))));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(300)
+        .child(&view)
+        .build();
+    window.present();
+    pump();
+    let rect = view.item_rect(0).expect("a is shown");
+    let y = f64::from(rect.y() + rect.height() / 2.0);
+    let far = f64::from(rect.x() + rect.width() - 10.0);
+    assert_eq!(view.position_at(far, y), Some(0));
+    view.imp().hover.set(Some(0));
+    let (x, y) = control_middle(&view, 0, STAR);
+    assert_eq!(view.position_at(x, y), Some(0), "the star is on the item");
+    window.destroy();
+}
+
+/// A control in the corner a large tick takes is laid out clear of it, and
+/// a press on the control is the control's, not the tick's.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn control_clears_the_tick() {
+    let (view, selection, window) = gallery();
+    view.set_geometry(Geometry {
+        tick: crate::TickMode::Selection,
+        ..view.geometry()
+    });
+    view.set_tick_placement(crate::Corner::TopEnd, 26);
+    view.set_toggle_selection(true);
+    pump();
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = control_middle(&view, 1, STAR);
+    primary_pressed(&view, &click, 1, Some(1), x, y);
+    primary_released(&view, &click, 1, x, y);
+    assert_eq!(*pressed.borrow(), [(1, STAR)]);
+    assert_eq!(selection.selection().size(), 0, "the tick was not pressed");
+    window.destroy();
+}
+
+/// While an item's name is edited its controls are not drawn, and a press
+/// where one would be is not the control's.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn edited_item_hides_its_controls() {
+    let (view, _selection, window) = gallery();
+    view.set_geometry(Geometry {
+        title_lines: 1,
+        ..view.geometry()
+    });
+    pump();
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let (x, y) = control_middle(&view, 0, ACTIONS);
+    view.begin_editing(0, &gtk::Entry::new());
+    pump();
+    let click: gtk::GestureClick = controller(&view);
+    primary_pressed(&view, &click, 1, Some(0), x, y);
+    primary_released(&view, &click, 1, x, y);
+    assert!(pressed.borrow().is_empty());
+    window.destroy();
+}
+
+/// Where no name is drawn there is none to edit in place.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn hidden_names_are_not_edited() {
+    let (view, _selection, window) = gallery();
+    let editor = gtk::Entry::new();
+    view.begin_editing(0, &editor);
+    assert!(editor.parent().is_none());
     window.destroy();
 }

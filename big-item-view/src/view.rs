@@ -12,10 +12,13 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
 
 use crate::draw;
-use crate::{Composition, Geometry, ItemContent, ItemPresenter, TickMode};
+use crate::{Composition, Corner, Geometry, ItemContent, ItemControl, ItemPresenter, TickMode};
 
 /// Room around a section heading's words: above, and below them.
 const HEADING_AIR: f32 = 16.0;
+/// The sizes a tick's disc may take, in pixels: a smaller one would sit on
+/// the item's edge, a larger one cover much of its picture.
+const TICK_SIZES: std::ops::RangeInclusive<i32> = 8..=64;
 const HEADING_BELOW: f32 = 4.0;
 
 /// A press deferred to its release: what it does depends on whether the pointer
@@ -24,6 +27,22 @@ const HEADING_BELOW: f32 = 4.0;
 pub(crate) enum Pending {
     SelectOnly(u32),
     Toggle(u32),
+    /// Something on the item (its tick, an expander, a cell, an item control)
+    /// took the press: the release does nothing more, whatever that changed.
+    Taken,
+}
+
+impl Pending {
+    /// The same press after `removed` items at `position` were replaced by
+    /// `added`; `None` once its item is gone.
+    pub(crate) fn remap(self, position: u32, removed: u32, added: u32) -> Option<Self> {
+        let at = |old| crate::layout::remap(old, position, removed, added);
+        match self {
+            Self::SelectOnly(old) => at(old).map(Self::SelectOnly),
+            Self::Toggle(old) => at(old).map(Self::Toggle),
+            Self::Taken => Some(Self::Taken),
+        }
+    }
 }
 
 mod drawing;
@@ -106,9 +125,25 @@ impl ItemView {
         self.imp().geometry.borrow().clone()
     }
 
-    /// Activate on a single click instead of a double one.
+    /// Activate on a single click instead of a double one: the release opens
+    /// the item under the pointer. When the model changes between the press
+    /// and the release, it opens that item only if it is the one pressed, so
+    /// a re-sort keeps the click and a reload of new items drops it.
     pub fn set_single_click_activate(&self, single: bool) {
         self.imp().single_click.set(single);
+    }
+
+    /// Make a plain click, Space and the arrows act as they do with Ctrl held,
+    /// for a gallery's selection mode: a click or Space adds the item to the
+    /// selection or takes it out and keeps the rest, the arrows move without
+    /// selecting, and a band from empty space adds what it meets. A click does
+    /// not activate, Enter does, and every item shows its
+    /// [`TickMode::Selection`] tick. With [`TickMode::Check`] Space is the
+    /// selection's, so an item's own check answers to a press on it alone.
+    pub fn set_toggle_selection(&self, toggle: bool) {
+        if self.imp().toggle_selection.replace(toggle) != toggle {
+            self.queue_draw();
+        }
     }
 
     /// Shade every other row, which a long list of rows with columns needs for
@@ -116,6 +151,30 @@ impl ItemView {
     pub fn set_stripes(&self, stripes: bool) {
         self.imp().stripes.set(stripes);
         self.queue_draw();
+    }
+
+    /// Put each item's tick in `corner` of its background, its disc `size`
+    /// pixels across, from 8 to 64 (a size outside is held to that range);
+    /// a 16 pixel disc at the top start unless set. Its colors are the
+    /// `tick-*` probes'.
+    pub fn set_tick_placement(&self, corner: Corner, size: i32) {
+        let imp = self.imp();
+        let tick = draw::TickPlace {
+            corner,
+            size: size.clamp(*TICK_SIZES.start(), *TICK_SIZES.end()) as f32,
+        };
+        if imp.tick.replace(tick) != tick {
+            imp.geometry_rev.set(imp.geometry_rev.get().wrapping_add(1));
+            self.queue_draw();
+        }
+    }
+
+    /// The tick's corner and its disc's size, as [`Self::set_tick_placement`]
+    /// set them.
+    #[must_use]
+    pub fn tick_placement(&self) -> (Corner, i32) {
+        let tick = self.imp().tick.get();
+        (tick.corner, tick.size as i32)
     }
 
     /// Select by dragging a rectangle over the items from empty space.
@@ -273,7 +332,7 @@ impl ItemView {
         let rtl = self.direction() == gtk::TextDirection::Rtl;
         let mut areas = Vec::new();
         if geometry.tick != TickMode::None {
-            areas.push(draw::tick_box(&geometry, size, rtl));
+            areas.push(draw::tick_box(&geometry, imp.tick.get(), size, rtl));
         }
         // The card the item is drawn on (`draw::card`), from the layouts of the
         // last drawing; a new shape drops them until the next frame, and an
@@ -283,30 +342,37 @@ impl ItemView {
         let words = draw::text_box(&geometry, primary, rtl);
         let item = imp.model().and_then(|model| model.item(position))?;
         let key = item.as_ptr() as usize;
+        // The words are copied only where their layouts have to be made.
         let drawn = imp.cache.borrow().entries.get(&key).map(|entry| {
+            let words = entry
+                .title
+                .is_none()
+                .then(|| (entry.content.title.clone(), entry.content.subtitle.clone()));
             (
                 entry.title.clone(),
                 entry.subtitle.clone(),
-                entry.content.clone(),
+                entry.content.frame,
+                words,
             )
         });
-        let (title, subtitle, content) = drawn.unwrap_or_else(|| {
+        let (title, subtitle, frame, text) = drawn.unwrap_or_else(|| {
             let mut content = ItemContent::default();
             if let Some(presenter) = imp.presenter.borrow().clone() {
                 presenter.content(position, &crate::view::presented(&item), &mut content);
             }
-            (None, None, content)
-        });
-        let title = title.unwrap_or_else(|| {
-            draw::title_layout(
-                &self.pango_context(),
-                &geometry,
-                &content.title,
-                words.width(),
+            (
+                None,
+                None,
+                content.frame,
+                Some((content.title, content.subtitle)),
             )
         });
+        let (name, caption) = text.unwrap_or_default();
+        let title = title.unwrap_or_else(|| {
+            draw::title_layout(&self.pango_context(), &geometry, &name, words.width())
+        });
         let subtitle = subtitle.or_else(|| {
-            let text = content.subtitle.as_deref().filter(|_| geometry.subtitle)?;
+            let text = caption.as_deref().filter(|_| geometry.subtitle)?;
             Some(draw::subtitle_layout(
                 &self.pango_context(),
                 &geometry,
@@ -315,8 +381,12 @@ impl ItemView {
             ))
         });
         areas.push(
-            draw::card(&geometry, primary, rtl, &title, subtitle.as_ref()).offset_r(offset, 0.0),
+            draw::card(&geometry, primary, rtl, frame, &title, subtitle.as_ref())
+                .offset_r(offset, 0.0),
         );
+        // Item controls need no area of their own: they lie on the part of
+        // the picture inside the background (`draw::control_boxes`), which
+        // the card covers.
         Some(
             areas
                 .into_iter()
@@ -325,21 +395,63 @@ impl ItemView {
         )
     }
 
+    /// The first answer `pick` gives for a control of the item at `position`
+    /// and where it is drawn, in the view's coordinates. The controls are the
+    /// item's as last drawn, else as the presenter says now, since assistive
+    /// technology asks about items off screen.
+    pub(crate) fn find_control<R>(
+        &self,
+        position: u32,
+        mut pick: impl FnMut(&ItemControl, graphene::Rect) -> Option<R>,
+    ) -> Option<R> {
+        let imp = self.imp();
+        let item = imp.model()?.item(position)?;
+        let cell = self.item_rect(position)?;
+        let geometry = imp.geometry.borrow();
+        let rtl = self.direction() == gtk::TextDirection::Rtl;
+        let (offset, primary) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
+        let tick = draw::tick_area(&geometry, imp.tick.get(), primary, rtl);
+        let mut search = |content: &ItemContent| {
+            let picture = draw::picture_box(&geometry, content.frame, primary, rtl);
+            content
+                .controls
+                .iter()
+                .zip(draw::control_boxes(
+                    picture,
+                    draw::background(&geometry, primary),
+                    &content.controls,
+                    tick,
+                    rtl,
+                ))
+                .find_map(|(control, spot)| {
+                    pick(control, spot?.offset_r(cell.x() + offset, cell.y()))
+                })
+        };
+        if let Some(found) = imp.drawn(&item, &mut search) {
+            return found;
+        }
+        let presenter = imp.presenter.borrow().clone()?;
+        let mut content = ItemContent::default();
+        presenter.content(position, &presented(&item), &mut content);
+        search(&content)
+    }
+
     /// Where the name of the item at `position` is drawn, in the view's
     /// coordinates: the box its words are laid out in, as tall as the lines
-    /// a name may take.
+    /// a name may take. `None` where the geometry draws no name.
     #[must_use]
     pub fn name_rect(&self, position: u32) -> Option<graphene::Rect> {
         let imp = self.imp();
         let cell = self.item_rect(position)?;
         let geometry = imp.geometry.borrow();
+        if geometry.title_lines == 0 {
+            return None;
+        }
         let rtl = self.direction() == gtk::TextDirection::Rtl;
         let (offset, size) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
         let words = draw::text_box(&geometry, size, rtl);
         let height = match geometry.composition {
-            Composition::Stacked => {
-                imp.line_heights.get().0 * f32::from(geometry.title_lines.max(1))
-            }
+            Composition::Stacked => imp.line_heights.get().0 * f32::from(geometry.title_lines),
             Composition::Inline => words.height(),
         };
         Some(graphene::Rect::new(
@@ -352,9 +464,14 @@ impl ItemView {
 
     /// Lay `editor` over the name of the item at `position`, in place of the
     /// name, until [`Self::end_editing`]. It follows the item through
-    /// scrolling, and through a change to the model that moves it.
+    /// scrolling, and through a change to the model that moves it. Nothing
+    /// is laid where the geometry draws no name (`title_lines` zero), as
+    /// [`Self::name_rect`] says.
     pub fn begin_editing(&self, position: u32, editor: &impl IsA<gtk::Widget>) {
         self.end_editing();
+        if self.imp().geometry.borrow().title_lines == 0 {
+            return;
+        }
         let Some(item) = self.imp().model().and_then(|model| model.item(position)) else {
             return;
         };
@@ -547,6 +664,19 @@ impl ItemView {
             glib::closure_local!(move |view: &Self, position: u32, column: u32, value: u32| {
                 f(view, position, column, value);
             }),
+        )
+    }
+
+    /// Run `f` on a press on an [`ItemControl`], by pointer or by assistive
+    /// technology: the item's position and the control's id.
+    pub fn connect_control_pressed<F: Fn(&Self, u32, u32) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "control-pressed",
+            false,
+            glib::closure_local!(move |view: &Self, position: u32, id: u32| f(view, position, id)),
         )
     }
 

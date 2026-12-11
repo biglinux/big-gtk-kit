@@ -169,11 +169,17 @@ impl imp::ItemView {
         let (picture, _) = geometry.picture();
         // The words' box starts after the margin, the padding, the picture
         // and the gap, and ends a padding and a margin before the cell does
-        // (`draw::text_box`); a pixel more for the rounding of each.
+        // (`draw::text_box`); a pixel more for the rounding of each. A view
+        // that draws no words keeps no gap for them (`draw::fill_box`).
+        let words_gap = if geometry.draws_words() {
+            geometry.gap as f32
+        } else {
+            0.0
+        };
         let around = 2.0 * geometry.margin.1 as f32
             + 2.0 * geometry.padding as f32
             + picture
-            + geometry.gap as f32
+            + words_gap
             + 2.0;
         let title_layout = pango::Layout::new(&title_context);
         let caption_layout = pango::Layout::new(&caption_context);
@@ -185,7 +191,11 @@ impl imp::ItemView {
                     return 1.0;
                 };
                 let item = crate::view::presented(&item);
-                let title = title_chars.measure(&title_layout, &presenter.title(position, &item));
+                let title = if geometry.title_lines > 0 {
+                    title_chars.measure(&title_layout, &presenter.title(position, &item))
+                } else {
+                    0.0
+                };
                 let subtitle = if geometry.subtitle {
                     presenter
                         .subtitle(position, &item)

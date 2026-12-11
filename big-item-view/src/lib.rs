@@ -161,6 +161,58 @@ pub struct ItemContent {
     /// The words of the other columns, by [`ColumnShows::Cell`] index, in a
     /// list with columns.
     pub cells: Vec<String>,
+    /// Buttons on the corners of the picture, drawn after its badges; at most
+    /// eight are shown.
+    pub controls: Vec<ItemControl>,
+}
+
+/// A button drawn on a corner of an item's picture: a star that marks a
+/// favorite, a button that opens the item's actions.
+///
+/// A press on it emits `control-pressed` and does nothing else to the item.
+/// Assistive technology finds it inside the item, as a button with its own
+/// name and action. What it does must also be reachable from the keyboard (a
+/// key, the context menu), as with [`ColumnShows::Button`]. Its colors are
+/// the `control-*` probes'.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct ItemControl {
+    /// The consumer's own name for it, handed back by `control-pressed`.
+    pub id: u32,
+    /// Which corner: the control takes the first free spot from it towards
+    /// the middle, then row after row away from that corner's edge, clear of
+    /// the tick and of earlier controls. [`Corner::Trailing`] is the end of
+    /// the picture, halfway down. A control is 28 pixels across, 6 in from
+    /// the edges of the picture's part inside the item's margins, so a
+    /// picture under 40 pixels (a row's 16 pixel icon) shows none; one with
+    /// no room is reachable by assistive technology alone, which still finds
+    /// its button.
+    pub corner: Corner,
+    /// A symbolic icon name.
+    pub icon: String,
+    /// What assistive technology and the tooltip call it.
+    pub label: String,
+    /// A toggle's state, drawn in the `control-on-*` colors and read as
+    /// pressed when on; `None` for a plain button.
+    pub on: Option<bool>,
+    /// Shown on every item; otherwise only on the hovered item, the
+    /// keyboard's item, and while it is on.
+    pub always: bool,
+}
+
+impl ItemControl {
+    /// A plain button `id` in `corner`, drawing `icon` and called `label`,
+    /// shown on the hovered item and the keyboard's.
+    pub fn new(id: u32, corner: Corner, icon: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id,
+            corner,
+            icon: icon.into(),
+            label: label.into(),
+            on: None,
+            always: false,
+        }
+    }
 }
 
 /// Where an item's picture comes from.
@@ -177,6 +229,7 @@ pub enum IconSource {
 
 /// How a picture is framed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IconFrame {
     /// As it is.
     #[default]
@@ -191,6 +244,11 @@ pub enum IconFrame {
     /// Half the picture box, centered: a symbolic mark of a kind of item in
     /// rows whose other items show covers.
     Small,
+    /// Filling the item's background down to its words, or all of it with no
+    /// line kept for words, cropped to it and to [`Geometry::radius`]: a
+    /// photograph in a gallery. A soft placeholder holds its place while the
+    /// item has no picture yet, and a themed icon sits in its middle.
+    Fill,
 }
 
 /// A small mark on a corner of an item's picture.
@@ -267,7 +325,9 @@ pub struct Geometry {
     /// The picture's height when it is not square (a wallpaper is the shape
     /// of a screen).
     pub picture_height: Option<i32>,
-    /// Lines the name may take; the cell is as tall as that many lines.
+    /// Lines the name may take; the cell is as tall as that many lines. Zero
+    /// keeps no line and draws no name, which assistive technology still reads:
+    /// a gallery of pictures.
     pub title_lines: u8,
     /// Where a name too long for its lines loses characters. The middle keeps
     /// both ends, which is what tells apart names that share a long start
@@ -337,6 +397,12 @@ pub enum ColumnShows {
 }
 
 impl Geometry {
+    /// Whether items keep lines for words: a name, a subtitle or both. Without
+    /// them the picture keeps no gap for words either.
+    pub(crate) fn draws_words(&self) -> bool {
+        self.title_lines > 0 || self.subtitle
+    }
+
     /// The picture box: width and height.
     #[must_use]
     pub(crate) fn picture(&self) -> (f32, f32) {

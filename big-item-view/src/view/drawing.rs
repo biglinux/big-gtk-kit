@@ -124,6 +124,7 @@ impl imp::ItemView {
                 .borrow()
                 .as_ref()
                 .is_some_and(|(edited, _, _)| edited.get() == position),
+            toggling: self.toggle_selection.get(),
             tree: self
                 .model()
                 .and_then(|model| model.item(position))
@@ -262,7 +263,9 @@ impl imp::ItemView {
             (_, Some(IconState::Texture(texture))) => draw::Picture::Texture(texture),
             (_, Some(IconState::Paintable(paintable))) => draw::Picture::Paintable(paintable),
             (IconSource::Gicon(_), _) => draw::Picture::Placeholder,
-            (IconSource::None, _) if entry.content.frame == IconFrame::Cover => {
+            (IconSource::None, _)
+                if matches!(entry.content.frame, IconFrame::Cover | IconFrame::Fill) =>
+            {
                 draw::Picture::Placeholder
             }
             _ => draw::Picture::None,
@@ -281,6 +284,7 @@ impl imp::ItemView {
             picture,
             palette: &palette,
             state,
+            tick: self.tick.get(),
             rtl,
             display: &display,
             scale,
@@ -335,14 +339,18 @@ impl imp::ItemView {
         self.icons.borrow().get(&key)
     }
 
-    /// Whether `item`, as last drawn, has no button. Only drawn items
-    /// are pressed.
-    pub(crate) fn hides_button(&self, item: &glib::Object) -> bool {
+    /// Read what `item` showed when last drawn; `None` for an item not
+    /// drawn, which is never pressed.
+    pub(crate) fn drawn<R>(
+        &self,
+        item: &glib::Object,
+        read: impl FnOnce(&ItemContent) -> R,
+    ) -> Option<R> {
         self.cache
             .borrow()
             .entries
             .get(&(item.as_ptr() as usize))
-            .is_some_and(|entry| entry.content.hides_button)
+            .map(|entry| read(&entry.content))
     }
 
     fn icon_arrived(&self, key: IconKey, state: IconState) {

@@ -59,6 +59,18 @@ impl OnceTimer {
         pending
     }
 
+    /// When the pending action runs, in GLib's monotonic microseconds.
+    #[cfg(test)]
+    pub(crate) fn ready_time(&self) -> Option<i64> {
+        let id = self.0.take();
+        let ready = id
+            .as_ref()
+            .and_then(|id| glib::MainContext::default().find_source_by_id(id))
+            .map(|source| source.ready_time());
+        self.0.set(id);
+        ready
+    }
+
     /// Drop the pending action, if any.
     pub fn cancel(&self) {
         if let Some(id) = self.0.take() {

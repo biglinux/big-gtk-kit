@@ -23,12 +23,16 @@
 //! the model moves the proxies with their items ([`Window::shift`]) for the
 //! same reason: a file arriving must not take the focused item away.
 //!
+//! **An item's controls are its children.** Each [`crate::ItemControl`] of an
+//! item is a [`ControlProxy`] inside its proxy, a button with the control's
+//! name whose action presses it, whether or not the pointer has shown it.
+//!
 //! **Bounds are asked, not kept.** A proxy answers its bounds from where the
 //! view draws its item at the moment it is asked, so a scroll that leaves the
 //! window where it was, or a relayout, cannot leave a screen reader pointing
 //! at where the item used to be.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use gtk::glib;
 use gtk::prelude::*;
@@ -78,9 +82,22 @@ mod imp {
         }
     }
 
-    impl ObjectImpl for ItemProxy {}
+    impl ObjectImpl for ItemProxy {
+        fn dispose(&self) {
+            while let Some(control) = self.obj().first_child() {
+                control.unparent();
+            }
+        }
+    }
 
-    impl WidgetImpl for ItemProxy {}
+    impl WidgetImpl for ItemProxy {
+        fn size_allocate(&self, _width: i32, _height: i32, _baseline: i32) {
+            // The controls stay mapped as the proxy does: at zero size.
+            for control in big_gtk_kit::widget_tree::children(&*self.obj()) {
+                control.allocate(0, 0, -1, None);
+            }
+        }
+    }
 
     impl AccessibleImpl for ItemProxy {
         fn platform_state(&self, state: gtk::AccessiblePlatformState) -> bool {
@@ -106,6 +123,141 @@ mod imp {
         fn next_accessible_sibling(&self) -> Option<gtk::Accessible> {
             self.next.upgrade().and_downcast()
         }
+    }
+}
+
+mod control_imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct ControlProxy {
+        pub(crate) id: Cell<u32>,
+        pub(crate) label: RefCell<String>,
+        pub(crate) on: Cell<Option<bool>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for ControlProxy {
+        const NAME: &'static str = "BigItemViewControl";
+        // One per module copy of this crate (see `ItemView`).
+        const ALLOW_NAME_CONFLICT: bool = true;
+        type Type = super::ControlProxy;
+        type ParentType = gtk::Widget;
+        type Interfaces = (gtk::Accessible,);
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.set_css_name("control");
+            klass.set_accessible_role(gtk::AccessibleRole::Button);
+            klass.install_action("control.press", None, |control, _, _| {
+                let Some(item) = control.parent().and_downcast::<super::ItemProxy>() else {
+                    return;
+                };
+                let position = item.position();
+                if let Some(view) = item.parent().and_downcast::<crate::ItemView>()
+                    && position < view.imp().n_items()
+                {
+                    let id = control.imp().id.get();
+                    view.emit_by_name::<()>("control-pressed", &[&position, &id]);
+                }
+            });
+        }
+    }
+
+    impl ObjectImpl for ControlProxy {}
+
+    impl WidgetImpl for ControlProxy {}
+
+    impl AccessibleImpl for ControlProxy {
+        fn bounds(&self) -> Option<(i32, i32, i32, i32)> {
+            let item = self.obj().parent().and_downcast::<super::ItemProxy>()?;
+            let view = item.parent().and_downcast::<crate::ItemView>()?;
+            let position = item.position();
+            let cell = view.item_rect(position)?;
+            let id = self.id.get();
+            let rect =
+                view.find_control(position, |control, spot| (control.id == id).then_some(spot))?;
+            // Within the item, which is the control's accessible parent.
+            Some((
+                (rect.x() - cell.x()).round() as i32,
+                (rect.y() - cell.y()).round() as i32,
+                rect.width().round() as i32,
+                rect.height().round() as i32,
+            ))
+        }
+    }
+}
+
+glib::wrapper! {
+    /// One control of an item, for assistive technology.
+    pub struct ControlProxy(ObjectSubclass<control_imp::ControlProxy>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl ControlProxy {
+    /// A toggle reads as a toggle button, which its role says once and for
+    /// all: GTK fixes a role when the widget is made.
+    fn new(toggle: bool) -> Self {
+        let role = if toggle {
+            gtk::AccessibleRole::ToggleButton
+        } else {
+            gtk::AccessibleRole::Button
+        };
+        let control: Self = glib::Object::builder()
+            .property("accessible-role", role)
+            .build();
+        control.set_can_target(false);
+        control.set_can_focus(false);
+        control
+    }
+
+    fn describe(&self, control: &crate::ItemControl) {
+        let imp = self.imp();
+        imp.id.set(control.id);
+        if *imp.label.borrow() != control.label {
+            imp.label.replace(control.label.clone());
+            self.update_property(&[gtk::accessible::Property::Label(&control.label)]);
+        }
+        if imp.on.replace(control.on) != control.on
+            && let Some(on) = control.on
+        {
+            self.update_state(&[gtk::accessible::State::Pressed(if on {
+                gtk::AccessibleTristate::True
+            } else {
+                gtk::AccessibleTristate::False
+            })]);
+        }
+    }
+}
+
+/// Give `proxy` one [`ControlProxy`] per control of its item, in their
+/// order, keeping a button only for the control it stood for, of the same
+/// kind, wherever it was: one held by assistive technology never turns into
+/// another control.
+pub(crate) fn describe_controls(proxy: &ItemProxy, controls: &[crate::ItemControl]) {
+    let mut had: Vec<ControlProxy> = big_gtk_kit::widget_tree::children(proxy)
+        .filter_map(|child| child.downcast::<ControlProxy>().ok())
+        .collect();
+    let mut previous: Option<gtk::Widget> = None;
+    for control in controls {
+        debug_assert!(!control.label.is_empty(), "an item control needs a label");
+        let toggle = control.on.is_some();
+        let kept = had.iter().position(|button| {
+            button.imp().id.get() == control.id && button.imp().on.get().is_some() == toggle
+        });
+        let button = match kept {
+            Some(at) => had.swap_remove(at),
+            None => ControlProxy::new(toggle),
+        };
+        // Moved only when out of place: each move is news to assistive technology.
+        if button.parent().is_none() || button.prev_sibling() != previous {
+            button.insert_after(proxy, previous.as_ref());
+        }
+        button.describe(control);
+        previous = Some(button.upcast());
+    }
+    for gone in had {
+        gone.unparent();
     }
 }
 
@@ -356,3 +508,6 @@ impl Window {
         std::mem::take(&mut self.pool)
     }
 }
+
+#[cfg(test)]
+mod tests;
