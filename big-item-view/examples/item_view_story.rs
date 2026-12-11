@@ -63,9 +63,9 @@ impl ItemPresenter for Names {
 /// video.
 struct Photos {
     selecting: bool,
-    /// Each position's picture, made once: a presenter is asked for an
-    /// item's content again on every redraw of it and every accessibility
-    /// read.
+    /// Each hue's picture, made once and shared: a presenter is asked for an
+    /// item's content on every redraw of it and every accessibility read, and
+    /// a flat color needs no more than a few pixels, which the view grows.
     pictures: RefCell<HashMap<u32, gdk::Texture>>,
 }
 
@@ -81,11 +81,10 @@ impl ItemPresenter for Photos {
         let picture = self
             .pictures
             .borrow_mut()
-            .entry(position)
+            .entry(position * 47 % 360)
             .or_insert_with(|| {
-                let pixels = glib::Bytes::from_owned([r, g, b, 255].repeat(160 * 120));
-                gdk::MemoryTexture::new(160, 120, gdk::MemoryFormat::R8g8b8a8, &pixels, 160 * 4)
-                    .upcast()
+                let pixels = glib::Bytes::from_owned([r, g, b, 255].repeat(4 * 3));
+                gdk::MemoryTexture::new(4, 3, gdk::MemoryFormat::R8g8b8a8, &pixels, 4 * 4).upcast()
             })
             .clone();
         out.icon = IconSource::Texture(picture);
