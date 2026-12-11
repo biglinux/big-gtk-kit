@@ -518,6 +518,40 @@ fn controls_line_up_in_their_corner() {
     assert_eq!(rtl[2], graphene::Rect::new(48.0, 26.0, 28.0, 28.0));
 }
 
+/// Oracle: a 66 pixel tick hotspot at 15 in a 100 wide picture leaves no room
+/// beside it, so a TopEnd control pushed past it would start at -17; it goes
+/// under the tick instead, inside the picture.
+#[test]
+fn displaced_control_stays_on_picture() {
+    let picture = graphene::Rect::new(0.0, 0.0, 100.0, 150.0);
+    let tick = graphene::Rect::new(15.0, 15.0, 66.0, 66.0);
+    let controls = [control(1, Corner::TopEnd, true, None)];
+    let spot = control_boxes(picture, &controls, Some(tick), false)
+        .next()
+        .expect("a box");
+    assert_eq!(spot, graphene::Rect::new(66.0, 85.0, 28.0, 28.0));
+}
+
+/// A control pushed past the tick never lands on one already placed.
+#[test]
+fn controls_never_cover_each_other() {
+    let picture = graphene::Rect::new(0.0, 0.0, 130.0, 98.0);
+    let tick = graphene::Rect::new(49.0, 15.0, 66.0, 66.0);
+    let controls = [
+        control(1, Corner::TopEnd, true, None),
+        control(2, Corner::TopStart, true, None),
+    ];
+    let boxes: Vec<graphene::Rect> = control_boxes(picture, &controls, Some(tick), false).collect();
+    assert!(boxes[0].intersection(&boxes[1]).is_none(), "{boxes:?}");
+    for spot in &boxes {
+        assert!(spot.intersection(&tick).is_none(), "{spot:?}");
+        assert!(
+            spot.x() >= 0.0 && spot.x() + spot.width() <= 130.0,
+            "{spot:?}"
+        );
+    }
+}
+
 /// A control not always shown is drawn only on the hovered item, the
 /// keyboard's item, or while it is on.
 #[gtk::test]

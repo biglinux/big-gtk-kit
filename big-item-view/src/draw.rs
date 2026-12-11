@@ -439,9 +439,15 @@ const CONTROL_INSET: f32 = 6.0;
 /// The room between two controls in one corner.
 const CONTROL_GAP: f32 = 4.0;
 
+/// The controls [`control_boxes`] keeps clear of each other; past these, a
+/// control may cover another, which no gallery needs.
+const PLACED_CONTROLS: usize = 8;
+
 /// Where each of `controls` is drawn on `picture`, in their order: controls
-/// sharing a corner line up from it towards the middle, and past `tick`, the
-/// tick's hotspot where items carry one.
+/// sharing a corner line up from it towards the middle, past `tick`, the
+/// tick's hotspot where items carry one, and past the controls already
+/// placed; one that would leave the picture that way goes under the tick (or
+/// over it, in a bottom corner) instead.
 pub(crate) fn control_boxes(
     picture: graphene::Rect,
     controls: &[ItemControl],
@@ -450,6 +456,8 @@ pub(crate) fn control_boxes(
 ) -> impl Iterator<Item = graphene::Rect> + '_ {
     // How far each corner's line already reaches towards the middle.
     let mut reach = [0.0_f32; 5];
+    let mut placed = [graphene::Rect::zero(); PLACED_CONTROLS];
+    let mut count = 0;
     controls.iter().map(move |control| {
         let line = match control.corner {
             Corner::TopStart => 0,
@@ -472,7 +480,36 @@ pub(crate) fn control_boxes(
             };
             spot = graphene::Rect::new(x, spot.y(), CONTROL_SIDE, CONTROL_SIDE);
         }
+        let blocked = |spot: &graphene::Rect, placed: &[graphene::Rect]| {
+            tick.is_some_and(|tick| spot.intersection(&tick).is_some())
+                || placed
+                    .iter()
+                    .any(|other| spot.intersection(other).is_some())
+        };
+        for _ in 0..PLACED_CONTROLS {
+            if !blocked(&spot, &placed[..count]) {
+                break;
+            }
+            spot = spot.offset_r(inward * (CONTROL_SIDE + CONTROL_GAP), 0.0);
+        }
+        let inside =
+            spot.x() >= picture.x() && spot.x() + CONTROL_SIDE <= picture.x() + picture.width();
+        if (!inside || blocked(&spot, &placed[..count]))
+            && let Some(tick) = tick
+        {
+            let top = !matches!(control.corner, Corner::BottomStart | Corner::BottomEnd);
+            let y = if top {
+                tick.y() + tick.height() + CONTROL_GAP
+            } else {
+                tick.y() - CONTROL_GAP - CONTROL_SIDE
+            };
+            spot = graphene::Rect::new(corner.x(), y, CONTROL_SIDE, CONTROL_SIDE);
+        }
         reach[line] = (spot.x() - corner.x()).abs() + CONTROL_SIDE + CONTROL_GAP;
+        if count < PLACED_CONTROLS {
+            placed[count] = spot;
+            count += 1;
+        }
         spot
     })
 }
