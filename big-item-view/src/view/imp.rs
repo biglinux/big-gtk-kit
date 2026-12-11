@@ -83,6 +83,8 @@ pub struct ItemView {
     pub(super) last_range: Cell<(u32, u32)>,
     range_idle: RefCell<Option<glib::SourceId>>,
     pub(super) scratch: RefCell<ItemContent>,
+    /// What a drag of the items starts from; `install` wires it.
+    pub(crate) drag_source: gtk::DragSource,
     pub(crate) drop_controller: OnceCell<gtk::DropTarget>,
     /// Whether the dragged value is read while the drag hovers.
     pub(crate) drop_preload: Cell<bool>,
@@ -162,6 +164,7 @@ impl Default for ItemView {
             last_range: Cell::new((u32::MAX, 0)),
             range_idle: RefCell::new(None),
             scratch: RefCell::new(ItemContent::default()),
+            drag_source: gtk::DragSource::new(),
             drop_controller: OnceCell::new(),
             drop_preload: Cell::new(false),
             drop_value: RefCell::new(None),

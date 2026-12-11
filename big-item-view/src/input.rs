@@ -873,7 +873,7 @@ fn emit_menu_at_cursor(view: &ItemView) {
 }
 
 fn install_drag_source(view: &ItemView) {
-    let source = gtk::DragSource::new();
+    let source = view.imp().drag_source.clone();
     source.set_actions(gdk::DragAction::COPY | gdk::DragAction::MOVE);
     let weak = view.downgrade();
     source.connect_prepare(move |_, x, y| {
