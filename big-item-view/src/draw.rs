@@ -446,7 +446,7 @@ const SHOWN_CONTROLS: usize = 8;
 /// tested edge by edge, and a 64th of a pixel of rounding drops none.
 fn controls_along(span: f32) -> usize {
     let past_first = span + 1.0 / 64.0 - CONTROL_SIDE;
-    if past_first < 0.0 {
+    if !past_first.is_finite() || past_first < 0.0 {
         0
     } else {
         (past_first / (CONTROL_SIDE + CONTROL_GAP)).floor() as usize + 1

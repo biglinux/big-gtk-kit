@@ -360,8 +360,6 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
     let imp = view.imp();
     let pending = imp.pending.take();
     let mut disturbed = imp.press_disturbed.replace(false);
-    let pressed = imp.press_item.upgrade();
-    imp.press_item.set(None);
     match pending {
         Some(Pending::Toggle(position)) => toggle(view, position),
         Some(Pending::SelectOnly(position)) => {
@@ -369,12 +367,18 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
                 model.select_item(position, true);
             }
         }
-        Some(Pending::Taken) => return,
+        Some(Pending::Taken) => {
+            imp.press_item.set(None);
+            return;
+        }
         None => {}
     }
     // After a change to the model, only the pressed item itself opens; the
-    // selection above may have changed it too, through its handlers.
+    // selection above may have changed it too, through its handlers, and a
+    // new model forgets the pressed item.
     disturbed |= imp.press_disturbed.replace(false);
+    let pressed = imp.press_item.upgrade();
+    imp.press_item.set(None);
     let opens = |position: u32| {
         !disturbed
             || pressed.as_ref().is_some_and(|pressed| {

@@ -893,6 +893,25 @@ fn model_swapped_by_selection_drops_click() {
     assert_eq!(opened_after(true, swap_on_select, 1), []);
 }
 
+/// A model a selection handler swaps in that holds the very same objects
+/// still drops the click: a new model forgets the item pressed.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn same_objects_swapped_by_selection_drop_click() {
+    let swap_on_select = |view: &ItemView, list: &gtk::gio::ListStore| {
+        let old = view.model().expect("a model");
+        old.select_item(0, false);
+        let weak = view.downgrade();
+        let same = gtk::MultiSelection::new(Some(list.clone()));
+        old.connect_selection_changed(move |_, _, _| {
+            if let Some(view) = weak.upgrade() {
+                view.set_model(Some(&same));
+            }
+        });
+    };
+    assert_eq!(opened_after(true, swap_on_select, 1), []);
+}
+
 /// An item removed between press and release is opened by neither.
 #[gtk::test]
 #[ignore = "needs a display"]
