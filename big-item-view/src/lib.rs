@@ -161,7 +161,8 @@ pub struct ItemContent {
     /// The words of the other columns, by [`ColumnShows::Cell`] index, in a
     /// list with columns.
     pub cells: Vec<String>,
-    /// Buttons on the corners of the picture, drawn after its badges.
+    /// Buttons on the corners of the picture, drawn after its badges; at most
+    /// eight are shown.
     pub controls: Vec<ItemControl>,
 }
 
@@ -178,8 +179,13 @@ pub struct ItemContent {
 pub struct ItemControl {
     /// The consumer's own name for it, handed back by `control-pressed`.
     pub id: u32,
-    /// Which corner; controls sharing one line up from it towards the
-    /// middle. [`Corner::Trailing`] is the end of the picture, halfway down.
+    /// Which corner: the control takes the first free spot from it towards
+    /// the middle, then row after row away from that corner's edge, clear of
+    /// the tick and of earlier controls. [`Corner::Trailing`] is the end of
+    /// the picture, halfway down. A control is 28 pixels across, 6 in from
+    /// the picture's edges, so a picture under 40 pixels (a row's 16 pixel
+    /// icon) shows none; one with no room is reachable by assistive
+    /// technology alone, which still finds its button.
     pub corner: Corner,
     /// A symbolic icon name.
     pub icon: String,
@@ -390,6 +396,12 @@ pub enum ColumnShows {
 }
 
 impl Geometry {
+    /// Whether items keep lines for words: a name, a subtitle or both. Without
+    /// them the picture keeps no gap for words either.
+    pub(crate) fn draws_words(&self) -> bool {
+        self.title_lines > 0 || self.subtitle
+    }
+
     /// The picture box: width and height.
     #[must_use]
     pub(crate) fn picture(&self) -> (f32, f32) {

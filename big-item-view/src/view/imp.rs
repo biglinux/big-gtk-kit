@@ -61,6 +61,10 @@ pub struct ItemView {
     pub(crate) drop_target: Cell<Option<u32>>,
     pub(crate) band: Cell<Option<layout::Rect>>,
     pub(crate) pending: Cell<Option<Pending>>,
+    /// The item the last primary press landed on, and whether the model
+    /// changed since, after which a release opens only that same item.
+    pub(crate) press_item: glib::WeakRef<glib::Object>,
+    pub(crate) press_disturbed: Cell<bool>,
     pub(crate) single_click: Cell<bool>,
     pub(crate) toggle_selection: Cell<bool>,
     /// Every other row shaded, for a long list of rows read across.
@@ -139,6 +143,8 @@ impl Default for ItemView {
             drop_target: Cell::new(None),
             band: Cell::new(None),
             pending: Cell::new(None),
+            press_item: glib::WeakRef::new(),
+            press_disturbed: Cell::new(false),
             single_click: Cell::new(false),
             toggle_selection: Cell::new(false),
             stripes: Cell::new(false),
@@ -619,6 +625,10 @@ impl ItemView {
         self.cursor_item.set(None);
         self.anchor.set(None);
         self.hover.set(None);
+        // A press under way was on an item of the old model.
+        self.pending.set(None);
+        self.press_item.set(None);
+        self.press_disturbed.set(true);
         let gone = self.a11y.borrow_mut().clear();
         for proxy in gone {
             proxy.unparent();
@@ -692,6 +702,7 @@ impl ItemView {
             );
         };
         remap(&self.anchor);
+        self.press_disturbed.set(true);
         self.pending.set(
             self.pending
                 .get()

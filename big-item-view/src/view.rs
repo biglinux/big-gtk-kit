@@ -125,7 +125,10 @@ impl ItemView {
         self.imp().geometry.borrow().clone()
     }
 
-    /// Activate on a single click instead of a double one.
+    /// Activate on a single click instead of a double one: the release opens
+    /// the item under the pointer. When the model changes between the press
+    /// and the release, it opens that item only if it is the one pressed, so
+    /// a re-sort keeps the click and a reload of new items drops it.
     pub fn set_single_click_activate(&self, single: bool) {
         self.imp().single_click.set(single);
     }
@@ -156,10 +159,6 @@ impl ItemView {
     /// `tick-*` probes'.
     pub fn set_tick_placement(&self, corner: Corner, size: i32) {
         let imp = self.imp();
-        debug_assert!(
-            TICK_SIZES.contains(&size),
-            "a tick is {TICK_SIZES:?} pixels across"
-        );
         let tick = draw::TickPlace {
             corner,
             size: size.clamp(*TICK_SIZES.start(), *TICK_SIZES.end()) as f32,
@@ -385,6 +384,8 @@ impl ItemView {
             draw::card(&geometry, primary, rtl, frame, &title, subtitle.as_ref())
                 .offset_r(offset, 0.0),
         );
+        // Item controls need no area of their own: they lie inside the
+        // picture (`draw::control_boxes`), which lies inside the card.
         Some(
             areas
                 .into_iter()
@@ -416,7 +417,7 @@ impl ItemView {
                 .iter()
                 .zip(draw::control_boxes(picture, &content.controls, tick, rtl))
                 .find_map(|(control, spot)| {
-                    pick(control, spot.offset_r(cell.x() + offset, cell.y()))
+                    pick(control, spot?.offset_r(cell.x() + offset, cell.y()))
                 })
         };
         if let Some(found) = imp.drawn(&item, &mut search) {

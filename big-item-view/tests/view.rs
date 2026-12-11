@@ -337,6 +337,28 @@ fn hits_only_drawn_parts() {
     window.destroy();
 }
 
+/// Where only what an item draws is the item, finding whether a point is on
+/// an item not drawn since a refresh asks the presenter about it once.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn undrawn_hit_asks_once() {
+    let (window, view, presenter, _) = shown(100);
+    view.set_geometry(Geometry {
+        hit_drawn_only: true,
+        ..Geometry::grid(100, 48)
+    });
+    pump();
+    let rect = view.item_rect(0).expect("the first item");
+    view.refresh_all();
+    presenter.asked.set(0);
+    let hit = view.position_at(
+        f64::from(rect.x() + rect.width() / 2.0),
+        f64::from(rect.y() + 30.0),
+    );
+    assert_eq!((hit, presenter.asked.get()), (Some(0), 1));
+    window.destroy();
+}
+
 /// A name being edited has its editor laid over it, following the item when
 /// the list scrolls, and the editor goes when the edit ends.
 #[gtk::test]
@@ -645,20 +667,20 @@ fn pump_until(is_ready: impl Fn() -> bool) -> bool {
     true
 }
 
-/// Oracle: `Geometry::rows(16)` is 2 + 4 + 16 + 8 + 4 + 2 wide around its
-/// words, and a pixel more each side for rounding (`measure.rs`).
-#[gtk::test]
-#[ignore = "needs a display"]
-fn hidden_names_take_no_room() {
+/// A column flow of `Geometry::rows(16)` keeping `title_lines` lines,
+/// showing `names`, laid out in a window.
+fn column_flow(title_lines: u8, names: &[&str]) -> (gtk::Window, ItemView) {
     let presenter = Rc::new(Counting::default());
     let geometry = Geometry {
         flow: big_item_view::Flow::ColumnMajor,
-        title_lines: 0,
+        title_lines,
         cell_width: 1,
         ..Geometry::rows(16)
     };
     let view = ItemView::new(presenter.clone(), geometry);
-    view.set_model(Some(&gtk::MultiSelection::new(Some(strings(30)))));
+    view.set_model(Some(&gtk::MultiSelection::new(Some(gtk::StringList::new(
+        names,
+    )))));
     let scroller = gtk::ScrolledWindow::builder()
         .vscrollbar_policy(gtk::PolicyType::Never)
         .child(&view)
@@ -674,8 +696,41 @@ fn hidden_names_take_no_room() {
         "nothing was drawn"
     );
     pump();
+    (window, view)
+}
+
+/// Oracle: `Geometry::rows(16)` drawing no words is 2 + 4 + 16 + 4 + 2 wide,
+/// with no gap kept for words, and a pixel more each side for rounding
+/// (`measure.rs`).
+#[gtk::test]
+#[ignore = "needs a display"]
+fn hidden_names_take_no_room() {
+    let (window, view) = column_flow(0, &["a", "b"]);
     assert_eq!(view.name_rect(0), None);
+    let width = view.item_rect(0).expect("the first item").width();
+    assert_eq!(width, 30.0);
+    window.destroy();
+}
+
+/// A view that draws names keeps their gap for an empty one. Oracle:
+/// `Geometry::rows(16)` is 2 + 4 + 16 + 8 + 4 + 2 wide around its words,
+/// and a pixel more each side for rounding (`measure.rs`).
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_names_keep_their_gap() {
+    let (window, view) = column_flow(1, &["", ""]);
     let width = view.item_rect(0).expect("the first item").width();
     assert_eq!(width, 38.0);
     window.destroy();
+}
+
+/// A tick size outside 8 to 64 is held to that range, as documented.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn tick_size_held_to_range() {
+    let view = ItemView::new(Rc::new(Counting::default()), Geometry::grid(100, 48));
+    view.set_tick_placement(big_item_view::Corner::TopEnd, 7);
+    assert_eq!(view.tick_placement(), (big_item_view::Corner::TopEnd, 8));
+    view.set_tick_placement(big_item_view::Corner::TopEnd, 100);
+    assert_eq!(view.tick_placement(), (big_item_view::Corner::TopEnd, 64));
 }

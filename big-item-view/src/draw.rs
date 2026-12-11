@@ -158,7 +158,7 @@ pub(crate) fn icon_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> grap
 /// the gap before its words when the geometry keeps any.
 pub(crate) fn fill_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> graphene::Rect {
     let bg = background(geometry, size);
-    if geometry.title_lines == 0 && !geometry.subtitle {
+    if !geometry.draws_words() {
         return bg;
     }
     // Worked out left to right and mirrored once at the end.
@@ -439,40 +439,51 @@ const CONTROL_INSET: f32 = 6.0;
 /// The room between two controls in one corner.
 const CONTROL_GAP: f32 = 4.0;
 
-/// Where each of `controls` is drawn on `picture`, in their order: controls
-/// sharing a corner line up from it towards the middle, and past `tick`, the
-/// tick's hotspot where items carry one.
+/// The most controls an item shows; they are laid out with no allocation.
+const SHOWN_CONTROLS: usize = 8;
+
+/// Where each of `controls` is drawn on `picture`, in their order: the first
+/// spot from its corner, along rows away from that corner's edge, inside the
+/// picture and clear of `tick` and of earlier controls; `None` where none is.
 pub(crate) fn control_boxes(
     picture: graphene::Rect,
     controls: &[ItemControl],
     tick: Option<graphene::Rect>,
     rtl: bool,
-) -> impl Iterator<Item = graphene::Rect> + '_ {
-    // How far each corner's line already reaches towards the middle.
-    let mut reach = [0.0_f32; 5];
+) -> impl Iterator<Item = Option<graphene::Rect>> + '_ {
+    let mut placed = [graphene::Rect::zero(); SHOWN_CONTROLS];
+    let mut count = 0;
+    let step = CONTROL_SIDE + CONTROL_GAP;
     controls.iter().map(move |control| {
-        let line = match control.corner {
-            Corner::TopStart => 0,
-            Corner::TopEnd => 1,
-            Corner::BottomStart => 2,
-            Corner::BottomEnd => 3,
-            Corner::Trailing => 4,
-        };
-        let at_start = matches!(control.corner, Corner::TopStart | Corner::BottomStart);
-        let inward = if at_start != rtl { 1.0 } else { -1.0 };
-        let corner = corner_spot(&picture, control.corner, CONTROL_SIDE, CONTROL_INSET, rtl);
-        let mut spot = corner.offset_r(inward * reach[line], 0.0);
-        if let Some(tick) = tick
-            && spot.intersection(&tick).is_some()
-        {
-            let x = if inward > 0.0 {
-                tick.x() + tick.width() + CONTROL_GAP
-            } else {
-                tick.x() - CONTROL_GAP - CONTROL_SIDE
-            };
-            spot = graphene::Rect::new(x, spot.y(), CONTROL_SIDE, CONTROL_SIDE);
+        if count == SHOWN_CONTROLS {
+            return None;
         }
-        reach[line] = (spot.x() - corner.x()).abs() + CONTROL_SIDE + CONTROL_GAP;
+        let at_start = matches!(control.corner, Corner::TopStart | Corner::BottomStart);
+        let inward = if at_start != rtl { step } else { -step };
+        let away = match control.corner {
+            Corner::BottomStart | Corner::BottomEnd => -step,
+            Corner::TopStart | Corner::TopEnd | Corner::Trailing => step,
+        };
+        let corner = corner_spot(&picture, control.corner, CONTROL_SIDE, CONTROL_INSET, rtl);
+        let rows = (0..)
+            .map(|row| corner.offset_r(0.0, away * row as f32))
+            .take_while(|first| picture.contains_rect(first));
+        let spot = rows
+            .flat_map(|first| {
+                (0..)
+                    .map(move |slot| first.offset_r(inward * slot as f32, 0.0))
+                    .take_while(|spot| picture.contains_rect(spot))
+            })
+            .find(|spot| {
+                tick.is_none_or(|tick| spot.intersection(&tick).is_none())
+                    && placed[..count]
+                        .iter()
+                        .all(|other| spot.intersection(other).is_none())
+            });
+        if let Some(spot) = spot {
+            placed[count] = spot;
+            count += 1;
+        }
         spot
     })
 }
@@ -633,7 +644,9 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
             .iter()
             .zip(control_boxes(icon, controls, tick, item.rtl))
         {
-            if control_shown(control, state) {
+            if let Some(spot) = spot
+                && control_shown(control, state)
+            {
                 draw_control(&snapshot, item, &spot, control);
             }
         }
@@ -1200,7 +1213,9 @@ pub(crate) fn cell_height(geometry: &Geometry, title_line: f32, caption_line: f3
     let text = title_line * f32::from(geometry.title_lines)
         + if geometry.subtitle { caption_line } else { 0.0 };
     let body = match geometry.composition {
-        Composition::Stacked if text > 0.0 => geometry.picture().1 + geometry.gap as f32 + text,
+        Composition::Stacked if geometry.draws_words() => {
+            geometry.picture().1 + geometry.gap as f32 + text
+        }
         Composition::Stacked => geometry.picture().1,
         Composition::Inline => geometry.picture().1.max(text),
     };

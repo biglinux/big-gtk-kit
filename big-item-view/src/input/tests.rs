@@ -556,6 +556,24 @@ fn toggle_band_adds() {
     window.destroy();
 }
 
+/// A band that grows over "b" and "c" and shrinks back to "c" leaves "b"
+/// as it was: the band starts from a copy of the selection, not the live set
+/// its own changes rewrite.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_band_shrinks_back() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_item(0, true);
+    let band = Band::start(&view, 10.0, 250.0, false).expect("a band from empty space");
+    band.pointer.set((10.0, middle(&view, 1).1));
+    band.update(&view);
+    band.pointer.set((10.0, middle(&view, 2).1));
+    band.update(&view);
+    assert_eq!(selected(&selection), [0, 2]);
+    window.destroy();
+}
+
 const STAR: u32 = 1;
 const ACTIONS: u32 = 2;
 
@@ -764,6 +782,149 @@ fn toggle_press_follows_its_item() {
         .filter(|position| selection.is_selected(*position))
         .collect();
     assert_eq!(chosen, [2], "b, which moved to 2");
+    window.destroy();
+}
+
+/// Press the middle of "b" in a single-click view of "a", "b", "c" (after
+/// selecting it, with `selected_first`), let `change` act on the view and
+/// its list, and release over the item at `release_at`; the items opened.
+fn opened_after(
+    selected_first: bool,
+    change: impl FnOnce(&ItemView, &gtk::gio::ListStore),
+    release_at: u32,
+) -> Vec<u32> {
+    let list = gtk::gio::ListStore::new::<gtk::StringObject>();
+    for name in ["a", "b", "c"] {
+        list.append(&gtk::StringObject::new(name));
+    }
+    let selection = gtk::MultiSelection::new(Some(list.clone()));
+    let view = ItemView::new(Rc::new(Draggable), Geometry::rows(16));
+    view.set_model(Some(&selection));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(300)
+        .child(&view)
+        .build();
+    window.present();
+    pump();
+    view.set_single_click_activate(true);
+    if selected_first {
+        selection.select_item(1, true);
+    }
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    view.connect_activate({
+        let opened = Rc::clone(&opened);
+        move |_, position| opened.borrow_mut().push(position)
+    });
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = middle(&view, 1);
+    primary_pressed(&view, &click, 1, Some(1), x, y);
+    change(&view, &list);
+    let (x, y) = middle(&view, release_at);
+    primary_released(&view, &click, 1, x, y);
+    window.destroy();
+    opened.take()
+}
+
+/// With no change to the model, a release opens the item under it, as a
+/// press that slid from one item to the next always has.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn slid_press_opens_item_under_release() {
+    assert_eq!(opened_after(false, |_, _| {}, 2), [2]);
+}
+
+/// After an insertion, a release over the pressed item opens it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn moved_item_opens_where_it_went() {
+    let insert = |_: &ItemView, list: &gtk::gio::ListStore| {
+        list.insert(0, &gtk::StringObject::new("new"));
+    };
+    assert_eq!(opened_after(false, insert, 2), [2]);
+}
+
+/// After an insertion, the item that came under the release is not opened,
+/// whether the pressed item was selected first or not.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn press_then_insert_opens_nothing() {
+    for selected_first in [false, true] {
+        let insert = |_: &ItemView, list: &gtk::gio::ListStore| {
+            list.insert(0, &gtk::StringObject::new("new"));
+        };
+        assert_eq!(
+            opened_after(selected_first, insert, 1),
+            [],
+            "{selected_first}"
+        );
+    }
+}
+
+/// A model swapped between press and release neither opens nor selects its
+/// item under the release.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn swapped_model_drops_the_click() {
+    let fresh = gtk::MultiSelection::new(Some(gtk::StringList::new(&["x", "y", "z"])));
+    let swap = |view: &ItemView, _: &gtk::gio::ListStore| view.set_model(Some(&fresh));
+    assert_eq!(opened_after(true, swap, 1), []);
+    assert_eq!(fresh.selection().size(), 0);
+}
+
+/// An item removed between press and release is opened by neither.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn press_then_remove_opens_nothing() {
+    assert_eq!(opened_after(false, |_, list| list.remove(1), 1), []);
+}
+
+/// A re-sort keeps the pressed object, and the release over it opens it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn resorted_press_still_opens() {
+    let resort = |_: &ItemView, list: &gtk::gio::ListStore| {
+        let pressed = list.item(1).expect("b");
+        list.remove(1);
+        list.insert(0, &pressed);
+    };
+    assert_eq!(opened_after(false, resort, 0), [0]);
+}
+
+/// A reload that rebuilds the same names as new objects drops the click.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn rebuilt_model_drops_the_click() {
+    let rebuild = |_: &ItemView, list: &gtk::gio::ListStore| {
+        let again: Vec<gtk::StringObject> = ["a", "b", "c"]
+            .into_iter()
+            .map(gtk::StringObject::new)
+            .collect();
+        list.splice(0, 3, &again);
+    };
+    assert_eq!(opened_after(false, rebuild, 1), []);
+}
+
+/// Where only what an item draws counts for a press, a shown control on a
+/// picture that does not fill its item is on what the item draws.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn shown_controls_count_as_drawn() {
+    let (view, _selection, window) = gallery();
+    view.set_geometry(Geometry {
+        title_lines: 1,
+        hit_drawn_only: true,
+        ..Geometry::grid(130, 90)
+    });
+    pump();
+    let actions = view
+        .find_control(0, |control, spot| (control.id == ACTIONS).then_some(spot))
+        .expect("the actions button");
+    let (x, y) = (
+        f64::from(actions.x() + 1.0),
+        f64::from(actions.y() + actions.height() - 1.0),
+    );
+    assert_eq!(view.position_at(x, y), Some(0));
     window.destroy();
 }
 

@@ -63,9 +63,9 @@ impl ItemPresenter for Names {
 /// video.
 struct Photos {
     selecting: bool,
-    /// Each position's picture, made once: a presenter is asked for an
-    /// item's content again on every redraw of it and every accessibility
-    /// read.
+    /// Each hue's picture, made once and shared: a presenter is asked for an
+    /// item's content on every redraw of it and every accessibility read, and
+    /// a flat color needs no more than a few pixels, which the view grows.
     pictures: RefCell<HashMap<u32, gdk::Texture>>,
 }
 
@@ -74,18 +74,18 @@ const ACTIONS: u32 = 1;
 
 impl ItemPresenter for Photos {
     fn content(&self, position: u32, _item: &glib::Object, out: &mut ItemContent) {
-        let hue = (position * 47 % 360) as f32;
-        let [r, g, b] = [0.0_f32, 120.0, 240.0].map(|shift| {
-            ((((hue + shift) / 360.0 * std::f32::consts::TAU).cos() + 1.0) * 100.0 + 40.0) as u8
-        });
+        let hue = position * 47 % 360;
         let picture = self
             .pictures
             .borrow_mut()
-            .entry(position)
+            .entry(hue)
             .or_insert_with(|| {
-                let pixels = glib::Bytes::from_owned([r, g, b, 255].repeat(160 * 120));
-                gdk::MemoryTexture::new(160, 120, gdk::MemoryFormat::R8g8b8a8, &pixels, 160 * 4)
-                    .upcast()
+                let [r, g, b] = [0.0_f32, 120.0, 240.0].map(|shift| {
+                    let turn = (hue as f32 + shift) / 360.0 * std::f32::consts::TAU;
+                    ((turn.cos() + 1.0) * 100.0 + 40.0) as u8
+                });
+                let pixels = glib::Bytes::from_owned([r, g, b, 255].repeat(4 * 3));
+                gdk::MemoryTexture::new(4, 3, gdk::MemoryFormat::R8g8b8a8, &pixels, 4 * 4).upcast()
             })
             .clone();
         out.icon = IconSource::Texture(picture);

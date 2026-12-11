@@ -508,14 +508,139 @@ fn controls_line_up_in_their_corner() {
         control(2, Corner::TopStart, true, None),
         control(3, Corner::TopEnd, true, None),
     ];
-    let boxes: Vec<graphene::Rect> = control_boxes(picture, &controls, None, false).collect();
+    let boxes: Vec<graphene::Rect> = control_boxes(picture, &controls, None, false)
+        .map(|spot| spot.expect("room in a wide picture"))
+        .collect();
     assert_eq!(boxes[0], graphene::Rect::new(176.0, 26.0, 28.0, 28.0));
     assert_eq!(boxes[1], graphene::Rect::new(16.0, 26.0, 28.0, 28.0));
     assert_eq!(boxes[2], graphene::Rect::new(144.0, 26.0, 28.0, 28.0));
-    let rtl: Vec<graphene::Rect> = control_boxes(picture, &controls, None, true).collect();
+    let rtl: Vec<graphene::Rect> = control_boxes(picture, &controls, None, true)
+        .map(|spot| spot.expect("room in a wide picture"))
+        .collect();
     assert_eq!(rtl[0], graphene::Rect::new(16.0, 26.0, 28.0, 28.0));
     assert_eq!(rtl[1], graphene::Rect::new(176.0, 26.0, 28.0, 28.0));
     assert_eq!(rtl[2], graphene::Rect::new(48.0, 26.0, 28.0, 28.0));
+}
+
+/// Oracle: a 66 pixel tick hotspot at 15 in a 100 wide picture leaves no room
+/// beside it on the rows at 6, 38 and 70, so a TopEnd control takes the row
+/// at 102 under it, at its corner's 66.
+#[test]
+fn displaced_control_stays_on_picture() {
+    let picture = graphene::Rect::new(0.0, 0.0, 100.0, 150.0);
+    let tick = graphene::Rect::new(15.0, 15.0, 66.0, 66.0);
+    let controls = [control(1, Corner::TopEnd, true, None)];
+    let spot = control_boxes(picture, &controls, Some(tick), false)
+        .next()
+        .flatten()
+        .expect("a box");
+    assert_eq!(spot, graphene::Rect::new(66.0, 102.0, 28.0, 28.0));
+}
+
+/// A control pushed past the tick never lands on one already placed.
+#[test]
+fn controls_never_cover_each_other() {
+    let picture = graphene::Rect::new(0.0, 0.0, 130.0, 98.0);
+    let tick = graphene::Rect::new(49.0, 15.0, 66.0, 66.0);
+    let controls = [
+        control(1, Corner::TopEnd, true, None),
+        control(2, Corner::TopStart, true, None),
+    ];
+    let boxes: Vec<graphene::Rect> = control_boxes(picture, &controls, Some(tick), false)
+        .flatten()
+        .collect();
+    assert_eq!(boxes.len(), 2, "both find room");
+    assert!(boxes[0].intersection(&boxes[1]).is_none(), "{boxes:?}");
+    for spot in &boxes {
+        assert!(spot.intersection(&tick).is_none(), "{spot:?}");
+        assert!(
+            spot.x() >= 0.0 && spot.x() + spot.width() <= 130.0,
+            "{spot:?}"
+        );
+    }
+}
+
+/// Where `controls` go on `picture` beside `tick`; `None` for one with no
+/// room.
+fn placed(
+    picture: graphene::Rect,
+    controls: &[ItemControl],
+    tick: Option<graphene::Rect>,
+) -> Vec<Option<graphene::Rect>> {
+    control_boxes(picture, controls, tick, false).collect()
+}
+
+/// Every placed control lies inside `picture` on both axes, clear of `tick`
+/// and of every other.
+fn assert_clear(
+    picture: graphene::Rect,
+    tick: Option<graphene::Rect>,
+    boxes: &[Option<graphene::Rect>],
+) {
+    let shown: Vec<graphene::Rect> = boxes.iter().flatten().copied().collect();
+    for (index, spot) in shown.iter().enumerate() {
+        assert!(picture.contains_rect(spot), "{spot:?} outside {picture:?}");
+        assert!(
+            tick.is_none_or(|tick| spot.intersection(&tick).is_none()),
+            "{spot:?} on the tick"
+        );
+        for other in &shown[index + 1..] {
+            assert!(spot.intersection(other).is_none(), "{spot:?} on {other:?}");
+        }
+    }
+}
+
+/// Two controls in a corner a large tick takes both find room past it.
+#[test]
+fn two_controls_beside_a_large_tick() {
+    let picture = graphene::Rect::new(0.0, 0.0, 100.0, 150.0);
+    let tick = Some(graphene::Rect::new(15.0, 15.0, 66.0, 66.0));
+    let controls = [
+        control(1, Corner::TopEnd, true, None),
+        control(2, Corner::TopEnd, true, None),
+    ];
+    let boxes = placed(picture, &controls, tick);
+    assert!(boxes.iter().all(Option::is_some), "{boxes:?}");
+    assert_clear(picture, tick, &boxes);
+}
+
+/// In a picture too narrow for a line of two, the second control takes the
+/// next row of its corner.
+#[test]
+fn narrow_picture_wraps_its_controls() {
+    let picture = graphene::Rect::new(0.0, 0.0, 50.0, 150.0);
+    let controls = [
+        control(1, Corner::TopStart, true, None),
+        control(2, Corner::TopEnd, true, None),
+    ];
+    let boxes = placed(picture, &controls, None);
+    assert!(boxes.iter().all(Option::is_some), "{boxes:?}");
+    assert_clear(picture, None, &boxes);
+}
+
+/// Controls in the bottom corners stay in them, whatever corner the tick
+/// takes.
+#[test]
+fn bottom_controls_stay_at_the_bottom() {
+    let picture = graphene::Rect::new(0.0, 0.0, 60.0, 150.0);
+    let tick = Some(graphene::Rect::new(3.0, 3.0, 18.0, 18.0));
+    let controls = [
+        control(1, Corner::BottomStart, true, None),
+        control(2, Corner::BottomEnd, true, None),
+    ];
+    let boxes = placed(picture, &controls, tick);
+    assert!(boxes.iter().all(Option::is_some), "{boxes:?}");
+    assert_clear(picture, tick, &boxes);
+}
+
+/// A control with no room left in its picture is not shown, rather than
+/// drawn below it.
+#[test]
+fn crowded_control_is_left_out() {
+    let picture = graphene::Rect::new(0.0, 0.0, 100.0, 75.0);
+    let tick = Some(graphene::Rect::new(15.0, 15.0, 66.0, 66.0));
+    let boxes = placed(picture, &[control(1, Corner::TopEnd, true, None)], tick);
+    assert_eq!(boxes, [None]);
 }
 
 /// A control not always shown is drawn only on the hovered item, the
@@ -547,7 +672,7 @@ fn controls_show_on_hover_focus_or_on() {
         .map(|node| *node.clip().bounds())
         .collect();
         control_boxes(picture, &controls, None, false)
-            .map(|spot| clips.contains(&spot))
+            .map(|spot| spot.is_some_and(|spot| clips.contains(&spot)))
             .collect::<Vec<bool>>()
     };
     let star = control(1, Corner::TopEnd, false, Some(false));
@@ -604,4 +729,17 @@ fn fill_covers_at_double_scale() {
         .expect("the picture is drawn")
         .bounds();
     assert!(drawn.contains_rect(&bg), "{drawn:?} covers {bg:?}");
+}
+
+/// Past eight, an item's controls are not shown, so none ever covers another.
+#[test]
+fn ninth_control_is_left_out() {
+    let picture = graphene::Rect::new(0.0, 0.0, 400.0, 400.0);
+    let controls: Vec<ItemControl> = (0..9)
+        .map(|id| control(id, Corner::TopStart, true, None))
+        .collect();
+    let boxes = placed(picture, &controls, None);
+    assert!(boxes[..8].iter().all(Option::is_some), "{boxes:?}");
+    assert_eq!(boxes[8], None);
+    assert_clear(picture, None, &boxes);
 }
