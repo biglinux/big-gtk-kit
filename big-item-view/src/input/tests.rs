@@ -691,3 +691,26 @@ fn controls_are_named_buttons() {
     assert_eq!(*pressed.borrow(), [(1, ACTIONS)]);
     window.destroy();
 }
+
+/// A press in a view that toggles on a click acts on release on the item it
+/// landed on, even when an item arrived before it meanwhile.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_press_follows_its_item() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = middle(&view, 1);
+    primary_pressed(&view, &click, 1, Some(1), x, y);
+    let list = selection
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("strings");
+    list.splice(0, 0, &["new"]);
+    primary_released(&view, &click, 1, x, y);
+    let chosen: Vec<u32> = (0..4)
+        .filter(|position| selection.is_selected(*position))
+        .collect();
+    assert_eq!(chosen, [2], "b, which moved to 2");
+    window.destroy();
+}

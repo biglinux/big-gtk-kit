@@ -692,6 +692,11 @@ impl ItemView {
             );
         };
         remap(&self.anchor);
+        self.pending.set(
+            self.pending
+                .get()
+                .and_then(|pending| pending.remap(position, removed, added)),
+        );
         remap(&self.hover);
         remap(&self.drop_target);
         match self

@@ -26,6 +26,18 @@ pub(crate) enum Pending {
     Toggle(u32),
 }
 
+impl Pending {
+    /// The same press after `removed` items at `position` were replaced by
+    /// `added`; `None` once its item is gone.
+    pub(crate) fn remap(self, position: u32, removed: u32, added: u32) -> Option<Self> {
+        let at = |old| crate::layout::remap(old, position, removed, added);
+        match self {
+            Self::SelectOnly(old) => at(old).map(Self::SelectOnly),
+            Self::Toggle(old) => at(old).map(Self::Toggle),
+        }
+    }
+}
+
 mod drawing;
 mod imp;
 mod measure;
