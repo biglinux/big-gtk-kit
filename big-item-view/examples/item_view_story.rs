@@ -74,15 +74,16 @@ const ACTIONS: u32 = 1;
 
 impl ItemPresenter for Photos {
     fn content(&self, position: u32, _item: &glib::Object, out: &mut ItemContent) {
-        let hue = (position * 47 % 360) as f32;
-        let [r, g, b] = [0.0_f32, 120.0, 240.0].map(|shift| {
-            ((((hue + shift) / 360.0 * std::f32::consts::TAU).cos() + 1.0) * 100.0 + 40.0) as u8
-        });
+        let hue = position * 47 % 360;
         let picture = self
             .pictures
             .borrow_mut()
-            .entry(position * 47 % 360)
+            .entry(hue)
             .or_insert_with(|| {
+                let [r, g, b] = [0.0_f32, 120.0, 240.0].map(|shift| {
+                    let turn = (hue as f32 + shift) / 360.0 * std::f32::consts::TAU;
+                    ((turn.cos() + 1.0) * 100.0 + 40.0) as u8
+                });
                 let pixels = glib::Bytes::from_owned([r, g, b, 255].repeat(4 * 3));
                 gdk::MemoryTexture::new(4, 3, gdk::MemoryFormat::R8g8b8a8, &pixels, 4 * 4).upcast()
             })

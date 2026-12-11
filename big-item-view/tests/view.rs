@@ -723,3 +723,14 @@ fn empty_names_keep_their_gap() {
     assert_eq!(width, 38.0);
     window.destroy();
 }
+
+/// A tick size outside 8 to 64 is held to that range, as documented.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn tick_size_held_to_range() {
+    let view = ItemView::new(Rc::new(Counting::default()), Geometry::grid(100, 48));
+    view.set_tick_placement(big_item_view::Corner::TopEnd, 7);
+    assert_eq!(view.tick_placement(), (big_item_view::Corner::TopEnd, 8));
+    view.set_tick_placement(big_item_view::Corner::TopEnd, 100);
+    assert_eq!(view.tick_placement(), (big_item_view::Corner::TopEnd, 64));
+}

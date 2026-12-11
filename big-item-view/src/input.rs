@@ -157,8 +157,8 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
 }
 
 /// The id of the item control shown at `(x, y)` in view coordinates on the
-/// item at `position`, and where it is drawn: the one painted last, on top,
-/// where two meet.
+/// item at `position`, and where it is drawn. Controls never overlap
+/// (`draw::control_boxes`), so the first is the only one there.
 fn item_control_at(
     view: &ItemView,
     position: u32,
@@ -167,14 +167,10 @@ fn item_control_at(
 ) -> Option<(u32, graphene::Rect)> {
     let state = view.imp().state_of(position);
     let point = graphene::Point::new(x as f32, y as f32);
-    let mut top = None;
     view.find_control(position, |control, spot| {
-        if crate::draw::control_shown(control, state) && spot.contains_point(&point) {
-            top = Some((control.id, spot));
-        }
-        None::<()>
-    });
-    top
+        (crate::draw::control_shown(control, state) && spot.contains_point(&point))
+            .then_some((control.id, spot))
+    })
 }
 
 /// What a press at `(x, y)` in view coordinates lands on in a row besides the
