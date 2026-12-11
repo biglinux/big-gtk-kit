@@ -24,9 +24,9 @@ const HEADING_BELOW: f32 = 4.0;
 pub(crate) enum Pending {
     SelectOnly(u32),
     Toggle(u32),
-    /// A control under the press acted on it: the release does nothing more,
-    /// whatever the control's handler changed meanwhile.
-    Control,
+    /// Something on the item (its tick, an expander, a cell, an item control)
+    /// took the press: the release does nothing more, whatever that changed.
+    Taken,
 }
 
 impl Pending {
@@ -37,7 +37,7 @@ impl Pending {
         match self {
             Self::SelectOnly(old) => at(old).map(Self::SelectOnly),
             Self::Toggle(old) => at(old).map(Self::Toggle),
-            Self::Control => Some(Self::Control),
+            Self::Taken => Some(Self::Taken),
         }
     }
 }

@@ -240,6 +240,7 @@ pub(crate) fn describe_controls(proxy: &ItemProxy, controls: &[crate::ItemContro
         .collect();
     let mut previous: Option<gtk::Widget> = None;
     for control in controls {
+        debug_assert!(!control.label.is_empty(), "an item control needs a label");
         let toggle = control.on.is_some();
         let kept = had.iter().position(|button| {
             button.imp().id.get() == control.id && button.imp().on.get().is_some() == toggle

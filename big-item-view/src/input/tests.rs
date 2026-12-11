@@ -108,15 +108,15 @@ fn tree_toggles_and_star_rates() {
         f64::from(cell.x() + spot.x() + 2.0),
         f64::from(cell.y() + spot.y() + 2.0),
     );
-    match control_at(&view, 0, x, y) {
-        Some(Control::Expander(row)) => row.set_expanded(true),
+    match row_control_at(&view, 0, x, y) {
+        Some(RowControl::Expander(row)) => row.set_expanded(true),
         _ => panic!("the expander of a is under the press"),
     }
     pump();
     assert_eq!(model.n_items(), 4);
     // "b" has no children: no expander to press.
     let cell_b = view.item_rect(3).expect("b is shown");
-    assert!(control_at(&view, 3, x, f64::from(cell_b.y() + spot.y() + 2.0)).is_none());
+    assert!(row_control_at(&view, 3, x, f64::from(cell_b.y() + spot.y() + 2.0)).is_none());
 
     // The keyboard: from "a1", closing goes to its parent, then closes it.
     view.imp().set_cursor(Some(1));
@@ -145,8 +145,8 @@ fn tree_toggles_and_star_rates() {
     let x = f64::from(cell.x() + first.x() + 2.0 * crate::draw::CELL_ICON + 2.0);
     let y = f64::from(cell.y() + first.y() + 2.0);
     assert!(matches!(
-        control_at(&view, 2, x, y),
-        Some(Control::Cell {
+        row_control_at(&view, 2, x, y),
+        Some(RowControl::Cell {
             column: 9,
             value: 3
         })
@@ -164,7 +164,7 @@ fn tree_toggles_and_star_rates() {
             1,
             false,
         );
-        control_at(
+        row_control_at(
             &view,
             position,
             f64::from(cell.x() + spot.x() + 2.0),
@@ -173,7 +173,7 @@ fn tree_toggles_and_star_rates() {
     };
     assert!(matches!(
         button(2),
-        Some(Control::Cell {
+        Some(RowControl::Cell {
             column: 8,
             value: 0
         })
@@ -430,73 +430,129 @@ fn selected(selection: &gtk::MultiSelection) -> Vec<u32> {
         .collect()
 }
 
-/// A click and a double click on a view that toggles on a click add to the
-/// selection or take from it, keep the rest and activate nothing; without
-/// the mode a click selects that item alone, and a band starts afresh.
+/// A plain click on the item at `position`, `n_press` deep.
+fn tap(view: &ItemView, position: u32, n_press: i32) {
+    let click: gtk::GestureClick = controller(view);
+    let (x, y) = middle(view, position);
+    primary_pressed(view, &click, n_press, Some(position), x, y);
+    primary_released(view, &click, n_press, x, y);
+}
+
+/// Press `key` with no modifier; whether the view took it.
+fn key(view: &ItemView, key: gdk::Key) -> bool {
+    let keys: gtk::EventControllerKey = controller(view);
+    keys.emit_by_name::<bool>("key-pressed", &[&key, &0_u32, &gdk::ModifierType::empty()])
+}
+
+/// A band dragged from empty space below the rows up to the middle of "b".
+fn band_over_b_and_c(view: &ItemView) {
+    let band = Band::start(view, 10.0, 250.0, false).expect("a band from empty space");
+    band.pointer.set((10.0, middle(view, 1).1));
+    band.update(view);
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn plain_click_selects_alone() {
+    let (view, selection, window) = shown_view();
+    tap(&view, 0, 1);
+    tap(&view, 1, 1);
+    assert_eq!(selected(&selection), [1]);
+    window.destroy();
+}
+
 #[gtk::test]
 #[ignore = "needs a display"]
 fn toggle_click_keeps_the_rest() {
     let (view, selection, window) = shown_view();
-    let opened = activations(&view);
-    let click: gtk::GestureClick = controller(&view);
-    let tap = |position: u32, n_press: i32| {
-        let (x, y) = middle(&view, position);
-        primary_pressed(&view, &click, n_press, Some(position), x, y);
-        primary_released(&view, &click, n_press, x, y);
-    };
-    tap(0, 1);
-    tap(1, 1);
-    assert_eq!(selected(&selection), [1], "a plain click selects alone");
-    let (initial, toggles) = band_base(&view, false);
-    assert_eq!(
-        (initial.size(), toggles),
-        (0, false),
-        "a plain band starts afresh"
-    );
-
     view.set_toggle_selection(true);
-    tap(0, 1);
+    tap(&view, 0, 1);
+    tap(&view, 1, 1);
     assert_eq!(selected(&selection), [0, 1]);
-    tap(1, 1);
+    tap(&view, 1, 1);
     assert_eq!(selected(&selection), [0]);
-    tap(2, 1);
-    tap(2, 2);
-    assert_eq!(selected(&selection), [0], "a double click toggles twice");
-    assert_eq!(opened.get(), 0, "and opens nothing");
     window.destroy();
 }
 
-/// In a view that toggles on a click, Space toggles the keyboard's item, the
-/// arrows and a press on empty space leave the selection as it is, a band
-/// keeps it and adds, and Enter still opens.
+/// Two quick clicks are two toggles.
 #[gtk::test]
 #[ignore = "needs a display"]
-fn toggle_keys_keep_the_rest() {
+fn toggle_double_click_opens_nothing() {
     let (view, selection, window) = shown_view();
     let opened = activations(&view);
-    let click: gtk::GestureClick = controller(&view);
-    let keys: gtk::EventControllerKey = controller(&view);
-    let key = |key: gdk::Key| {
-        keys.emit_by_name::<bool>("key-pressed", &[&key, &0_u32, &gdk::ModifierType::empty()])
-    };
+    view.set_toggle_selection(true);
+    tap(&view, 2, 1);
+    tap(&view, 2, 2);
+    assert_eq!((selected(&selection), opened.get()), (vec![], 0));
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_space_toggles_cursor_item() {
+    let (view, selection, window) = shown_view();
     view.set_toggle_selection(true);
     selection.select_item(0, true);
     view.imp().set_cursor(Some(1));
-    assert!(key(gdk::Key::space));
+    assert!(key(&view, gdk::Key::space));
     assert_eq!(selected(&selection), [0, 1]);
-    assert!(key(gdk::Key::Down));
-    assert_eq!(view.cursor(), Some(2));
-    assert_eq!(selected(&selection), [0, 1], "the arrows only move");
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_arrows_only_move() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_item(0, true);
+    view.imp().set_cursor(Some(1));
+    assert!(key(&view, gdk::Key::Down));
+    assert_eq!((view.cursor(), selected(&selection)), (Some(2), vec![0]));
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_empty_press_keeps_selection() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_item(0, true);
+    let click: gtk::GestureClick = controller(&view);
     primary_pressed(&view, &click, 1, None, 10.0, 250.0);
-    assert_eq!(
-        selected(&selection),
-        [0, 1],
-        "empty space keeps the selection"
-    );
-    let (initial, toggles) = band_base(&view, false);
-    assert!(initial.contains(0) && initial.contains(1) && !toggles);
-    assert!(key(gdk::Key::Return));
-    assert_eq!(opened.get(), 1, "Enter still opens");
+    assert_eq!(selected(&selection), [0]);
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_enter_still_opens() {
+    let (view, _selection, window) = shown_view();
+    let opened = activations(&view);
+    view.set_toggle_selection(true);
+    view.imp().set_cursor(Some(1));
+    assert!(key(&view, gdk::Key::Return));
+    assert_eq!(opened.get(), 1);
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn plain_band_starts_afresh() {
+    let (view, selection, window) = shown_view();
+    selection.select_item(0, true);
+    band_over_b_and_c(&view);
+    assert_eq!(selected(&selection), [1, 2]);
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_band_adds() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_item(0, true);
+    band_over_b_and_c(&view);
+    assert_eq!(selected(&selection), [0, 1, 2]);
     window.destroy();
 }
 
