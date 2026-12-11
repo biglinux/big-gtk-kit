@@ -16,6 +16,9 @@ use crate::{Composition, Corner, Geometry, ItemContent, ItemControl, ItemPresent
 
 /// Room around a section heading's words: above, and below them.
 const HEADING_AIR: f32 = 16.0;
+/// The sizes a tick's disc may take, in pixels: a smaller one would sit on
+/// the item's edge, a larger one cover much of its picture.
+const TICK_SIZES: std::ops::RangeInclusive<i32> = 8..=64;
 const HEADING_BELOW: f32 = 4.0;
 
 /// A press deferred to its release: what it does depends on whether the pointer
@@ -148,18 +151,31 @@ impl ItemView {
     }
 
     /// Put each item's tick in `corner` of its background, its disc `size`
-    /// pixels across; a 16 pixel disc at the top start unless set. Its
-    /// colors are the `tick-*` probes'.
+    /// pixels across, from 8 to 64 (a size outside is held to that range);
+    /// a 16 pixel disc at the top start unless set. Its colors are the
+    /// `tick-*` probes'.
     pub fn set_tick_placement(&self, corner: Corner, size: i32) {
         let imp = self.imp();
+        debug_assert!(
+            TICK_SIZES.contains(&size),
+            "a tick is {TICK_SIZES:?} pixels across"
+        );
         let tick = draw::TickPlace {
             corner,
-            size: size.max(1) as f32,
+            size: size.clamp(*TICK_SIZES.start(), *TICK_SIZES.end()) as f32,
         };
         if imp.tick.replace(tick) != tick {
             imp.geometry_rev.set(imp.geometry_rev.get().wrapping_add(1));
             self.queue_draw();
         }
+    }
+
+    /// The tick's corner and its disc's size, as [`Self::set_tick_placement`]
+    /// set them.
+    #[must_use]
+    pub fn tick_placement(&self) -> (Corner, i32) {
+        let tick = self.imp().tick.get();
+        (tick.corner, tick.size as i32)
     }
 
     /// Select by dragging a rectangle over the items from empty space.
