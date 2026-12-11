@@ -231,7 +231,8 @@ impl ControlProxy {
 }
 
 /// Give `proxy` one [`ControlProxy`] per control of its item, in their
-/// order, keeping the ones it has where their kind still fits.
+/// order, keeping a button only for the control it stood for, of the same
+/// kind: one held by assistive technology never turns into another control.
 pub(crate) fn describe_controls(proxy: &ItemProxy, controls: &[crate::ItemControl]) {
     let mut had = big_gtk_kit::widget_tree::children(proxy).peekable();
     for control in controls {
@@ -239,7 +240,9 @@ pub(crate) fn describe_controls(proxy: &ItemProxy, controls: &[crate::ItemContro
         let fits = had
             .peek()
             .and_then(|widget| widget.downcast_ref::<ControlProxy>())
-            .filter(|kept| kept.imp().on.get().is_some() == toggle)
+            .filter(|kept| {
+                kept.imp().id.get() == control.id && kept.imp().on.get().is_some() == toggle
+            })
             .cloned();
         let button = if let Some(kept) = fits {
             had.next();
@@ -501,5 +504,45 @@ impl Window {
         self.start = 0;
         self.end = 0;
         std::mem::take(&mut self.pool)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plain(id: u32) -> crate::ItemControl {
+        crate::ItemControl {
+            id,
+            corner: crate::Corner::TopStart,
+            icon: "view-more-symbolic",
+            label: format!("control {id}"),
+            on: None,
+            always: true,
+        }
+    }
+
+    fn ids(proxy: &ItemProxy) -> Vec<u32> {
+        big_gtk_kit::widget_tree::children(proxy)
+            .filter_map(|child| child.downcast::<ControlProxy>().ok())
+            .map(|control| control.imp().id.get())
+            .collect()
+    }
+
+    /// A button assistive technology holds keeps standing for its control
+    /// when the item's controls change order: it never turns into another.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn reordered_controls_keep_their_buttons() {
+        let proxy = ItemProxy::new();
+        describe_controls(&proxy, &[plain(1), plain(2)]);
+        let held: Vec<ControlProxy> = big_gtk_kit::widget_tree::children(&proxy)
+            .filter_map(|child| child.downcast::<ControlProxy>().ok())
+            .collect();
+        describe_controls(&proxy, &[plain(2), plain(1)]);
+        assert_eq!(ids(&proxy), [2, 1]);
+        for (button, id) in held.iter().zip([1, 2]) {
+            assert_eq!(button.imp().id.get(), id, "a held button changed control");
+        }
     }
 }
