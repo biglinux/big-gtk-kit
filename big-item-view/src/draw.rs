@@ -475,12 +475,14 @@ pub(crate) fn tick_area(
     (geometry.tick != TickMode::None).then(|| tick_box(geometry, tick, size, rtl))
 }
 
-/// Whether an item in `state` shows `control`.
+/// Whether an item in `state` shows `control`, which is also whether a press
+/// there is the control's. None while the item's name is edited.
 pub(crate) fn control_shown(control: &ItemControl, state: State) -> bool {
-    control.always
-        || control.on == Some(true)
-        || state.hovered
-        || (state.cursor && state.focus_visible)
+    !state.editing
+        && (control.always
+            || control.on == Some(true)
+            || state.hovered
+            || (state.cursor && state.focus_visible))
 }
 
 /// How big a [`Corner::Trailing`] mark is; the name leaves room for it.
@@ -623,7 +625,7 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
         draw_badge(&snapshot, item, &icon, badge);
     }
     let controls = &item.content.controls;
-    if !state.editing && !controls.is_empty() {
+    if !controls.is_empty() {
         let tick = tick_area(geometry, item.tick, item.primary.1, item.rtl);
         for (control, spot) in controls
             .iter()

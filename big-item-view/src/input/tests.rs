@@ -822,3 +822,29 @@ fn control_clears_the_tick() {
     assert_eq!(selection.selection().size(), 0, "the tick was not pressed");
     window.destroy();
 }
+
+/// While an item's name is edited its controls are not drawn, and a press
+/// where one would be is not the control's.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn edited_item_hides_its_controls() {
+    let (view, _selection, window) = gallery();
+    view.set_geometry(Geometry {
+        title_lines: 1,
+        ..view.geometry()
+    });
+    pump();
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let (x, y) = control_middle(&view, 0, ACTIONS);
+    view.begin_editing(0, &gtk::Entry::new());
+    pump();
+    let click: gtk::GestureClick = controller(&view);
+    primary_pressed(&view, &click, 1, Some(0), x, y);
+    primary_released(&view, &click, 1, x, y);
+    assert!(pressed.borrow().is_empty());
+    window.destroy();
+}
