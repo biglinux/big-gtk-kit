@@ -232,30 +232,31 @@ impl ControlProxy {
 
 /// Give `proxy` one [`ControlProxy`] per control of its item, in their
 /// order, keeping a button only for the control it stood for, of the same
-/// kind: one held by assistive technology never turns into another control.
+/// kind, wherever it was: one held by assistive technology never turns into
+/// another control.
 pub(crate) fn describe_controls(proxy: &ItemProxy, controls: &[crate::ItemControl]) {
-    let mut had = big_gtk_kit::widget_tree::children(proxy).peekable();
+    let mut had: Vec<ControlProxy> = big_gtk_kit::widget_tree::children(proxy)
+        .filter_map(|child| child.downcast::<ControlProxy>().ok())
+        .collect();
+    let mut previous: Option<gtk::Widget> = None;
     for control in controls {
         let toggle = control.on.is_some();
-        let fits = had
-            .peek()
-            .and_then(|widget| widget.downcast_ref::<ControlProxy>())
-            .filter(|kept| {
-                kept.imp().id.get() == control.id && kept.imp().on.get().is_some() == toggle
-            })
-            .cloned();
-        let button = if let Some(kept) = fits {
-            had.next();
-            kept
-        } else {
-            let made = ControlProxy::new(toggle);
-            made.insert_before(proxy, had.peek());
-            made
+        let kept = had.iter().position(|button| {
+            button.imp().id.get() == control.id && button.imp().on.get().is_some() == toggle
+        });
+        let button = match kept {
+            Some(at) => had.swap_remove(at),
+            None => ControlProxy::new(toggle),
         };
+        // Moved only when out of place: each move is news to assistive technology.
+        if button.parent().is_none() || button.prev_sibling() != previous {
+            button.insert_after(proxy, previous.as_ref());
+        }
         button.describe(control);
+        previous = Some(button.upcast());
     }
-    for extra in had {
-        extra.unparent();
+    for gone in had {
+        gone.unparent();
     }
 }
 
@@ -544,5 +545,17 @@ mod tests {
         for (button, id) in held.iter().zip([1, 2]) {
             assert_eq!(button.imp().id.get(), id, "a held button changed control");
         }
+    }
+
+    /// A control left after another goes keeps its button.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn remaining_control_keeps_its_button() {
+        let proxy = ItemProxy::new();
+        describe_controls(&proxy, &[plain(1), plain(2)]);
+        let second = proxy.last_child().expect("two buttons");
+        describe_controls(&proxy, &[plain(2)]);
+        assert_eq!(ids(&proxy), [2]);
+        assert_eq!(proxy.first_child(), Some(second));
     }
 }
