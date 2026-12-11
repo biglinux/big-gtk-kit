@@ -171,7 +171,7 @@ impl imp::ItemView {
         // and the gap, and ends a padding and a margin before the cell does
         // (`draw::text_box`); a pixel more for the rounding of each. A view
         // that draws no words keeps no gap for them (`draw::fill_box`).
-        let words_gap = if geometry.title_lines > 0 || geometry.subtitle {
+        let words_gap = if geometry.draws_words() {
             geometry.gap as f32
         } else {
             0.0

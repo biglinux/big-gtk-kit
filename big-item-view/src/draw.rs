@@ -158,7 +158,7 @@ pub(crate) fn icon_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> grap
 /// the gap before its words when the geometry keeps any.
 pub(crate) fn fill_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> graphene::Rect {
     let bg = background(geometry, size);
-    if geometry.title_lines == 0 && !geometry.subtitle {
+    if !geometry.draws_words() {
         return bg;
     }
     // Worked out left to right and mirrored once at the end.
@@ -1205,7 +1205,9 @@ pub(crate) fn cell_height(geometry: &Geometry, title_line: f32, caption_line: f3
     let text = title_line * f32::from(geometry.title_lines)
         + if geometry.subtitle { caption_line } else { 0.0 };
     let body = match geometry.composition {
-        Composition::Stacked if text > 0.0 => geometry.picture().1 + geometry.gap as f32 + text,
+        Composition::Stacked if geometry.draws_words() => {
+            geometry.picture().1 + geometry.gap as f32 + text
+        }
         Composition::Stacked => geometry.picture().1,
         Composition::Inline => geometry.picture().1.max(text),
     };

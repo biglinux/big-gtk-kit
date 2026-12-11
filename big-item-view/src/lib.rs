@@ -390,6 +390,12 @@ pub enum ColumnShows {
 }
 
 impl Geometry {
+    /// Whether items keep lines for words: a name, a subtitle or both. Without
+    /// them the picture keeps no gap for words either.
+    pub(crate) fn draws_words(&self) -> bool {
+        self.title_lines > 0 || self.subtitle
+    }
+
     /// The picture box: width and height.
     #[must_use]
     pub(crate) fn picture(&self) -> (f32, f32) {
