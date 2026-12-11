@@ -130,9 +130,10 @@ impl ItemView {
     /// Make a plain click, Space and the arrows act as they do with Ctrl held,
     /// for a gallery's selection mode: a click or Space adds the item to the
     /// selection or takes it out and keeps the rest, the arrows move without
-    /// selecting, and a band from empty space adds what it meets. A click no
-    /// longer activates, Enter still does, and every item shows its
-    /// [`TickMode::Selection`] tick.
+    /// selecting, and a band from empty space adds what it meets. A click does
+    /// not activate, Enter does, and every item shows its
+    /// [`TickMode::Selection`] tick. With [`TickMode::Check`] Space is the
+    /// selection's, so an item's own check answers to a press on it alone.
     pub fn set_toggle_selection(&self, toggle: bool) {
         if self.imp().toggle_selection.replace(toggle) != toggle {
             self.queue_draw();
@@ -426,9 +427,7 @@ impl ItemView {
         let (offset, size) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
         let words = draw::text_box(&geometry, size, rtl);
         let height = match geometry.composition {
-            Composition::Stacked => {
-                imp.line_heights.get().0 * f32::from(geometry.title_lines.max(1))
-            }
+            Composition::Stacked => imp.line_heights.get().0 * f32::from(geometry.title_lines),
             Composition::Inline => words.height(),
         };
         Some(graphene::Rect::new(
