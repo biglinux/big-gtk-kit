@@ -178,8 +178,13 @@ pub struct ItemContent {
 pub struct ItemControl {
     /// The consumer's own name for it, handed back by `control-pressed`.
     pub id: u32,
-    /// Which corner; controls sharing one line up from it towards the
-    /// middle. [`Corner::Trailing`] is the end of the picture, halfway down.
+    /// Which corner: the control takes the first free spot from it towards
+    /// the middle, then row after row away from that corner's edge, clear of
+    /// the tick and of earlier controls. [`Corner::Trailing`] is the end of
+    /// the picture, halfway down. A control is 28 pixels across, 6 in from
+    /// the picture's edges, so a picture under 40 pixels (a row's 16 pixel
+    /// icon) shows none; one with no room is reachable by assistive
+    /// technology alone, which still finds its button.
     pub corner: Corner,
     /// A symbolic icon name.
     pub icon: String,
