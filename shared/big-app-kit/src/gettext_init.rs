@@ -123,7 +123,23 @@ impl GettextInit {
             .map_err(|error| format!("bindtextdomain({domain}, {locale_dir}): {error}"))?;
         gettextrs::bind_textdomain_codeset(domain, "UTF-8")
             .map_err(|error| format!("bind_textdomain_codeset({domain}, UTF-8): {error}"))?;
+        load_catalog_off_thread(domain);
         Ok(())
+    }
+}
+
+/// Have `domain`'s catalog read on a thread of its own: gettext reads it at
+/// the first message translated, and on a busy disk that held the main loop
+/// for a quarter of a second. Its own lock keeps the main loop's first
+/// message waiting only while the read is under way.
+fn load_catalog_off_thread(domain: &'static str) {
+    let started = std::thread::Builder::new()
+        .name("gettext-catalog".to_owned())
+        // The empty message is the catalog's header: asking for it reads the
+        // catalog.
+        .spawn(move || drop(gettextrs::dgettext(domain, "")));
+    if let Err(error) = started {
+        log::debug!("{domain}'s catalog is read at its first message: {error}");
     }
 }
 
@@ -137,5 +153,6 @@ fn bind_standard_gettext(init: &GettextInit) -> Result<(), String> {
     gettextrs::bind_textdomain_codeset(domain, "UTF-8")
         .map_err(|error| format!("bind_textdomain_codeset({domain}, UTF-8): {error}"))?;
     gettextrs::textdomain(domain).map_err(|error| format!("textdomain({domain}): {error}"))?;
+    load_catalog_off_thread(domain);
     Ok(())
 }
