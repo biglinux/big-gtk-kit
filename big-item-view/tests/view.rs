@@ -18,6 +18,8 @@ use gtk::{gdk, gio, glib};
 #[derive(Default)]
 struct Counting {
     asked: Cell<u32>,
+    /// How often a name was asked for.
+    titled: Cell<u32>,
 }
 
 impl ItemPresenter for Counting {
@@ -30,6 +32,7 @@ impl ItemPresenter for Counting {
     /// Answered alone, as a presenter with costly content does: rows fitted
     /// to their names ask it of every item.
     fn title(&self, _position: u32, item: &glib::Object) -> String {
+        self.titled.set(self.titled.get() + 1);
         item.downcast_ref::<gtk::StringObject>()
             .map(|name| name.string().to_string())
             .unwrap_or_default()
@@ -68,6 +71,54 @@ fn shown(n: u32) -> (gtk::Window, ItemView, Rc<Counting>, gtk::MultiSelection) {
     );
     pump();
     (window, view, presenter, model)
+}
+
+/// Names long enough to wrap in a 100-pixel cell, and short ones.
+fn mixed_names(range: std::ops::Range<u32>) -> Vec<String> {
+    range
+        .map(|i| {
+            if i % 3 == 0 {
+                format!("a rather long name that wraps {i}")
+            } else {
+                format!("e{i}")
+            }
+        })
+        .collect()
+}
+
+/// Items added in batches are measured once, and the rows fit their names
+/// as when every item came at once.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn added_items_measured_once() {
+    let natural_height = |view: &ItemView| view.measure(gtk::Orientation::Vertical, 800).1;
+    let (_window, view, presenter, model) = shown(1);
+    let list = model
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("a string list");
+    for batch in 0..4 {
+        let names = mixed_names(batch * 500..(batch + 1) * 500);
+        let before = presenter.titled.get();
+        list.splice(
+            list.n_items(),
+            0,
+            &names.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let _ = natural_height(&view);
+        pump();
+        let asked = presenter.titled.get() - before;
+        assert!(asked < 1_000, "batch {batch} asked {asked} names");
+    }
+    let (_whole_window, whole, _, whole_model) = shown(1);
+    let names = mixed_names(0..2_000);
+    whole_model
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("a string list")
+        .splice(1, 0, &names.iter().map(String::as_str).collect::<Vec<_>>());
+    pump();
+    assert_eq!(natural_height(&view), natural_height(&whole));
 }
 
 #[gtk::test]

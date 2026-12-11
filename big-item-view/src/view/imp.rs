@@ -823,7 +823,7 @@ impl ItemView {
     }
 
     fn items_changed(&self, position: u32, removed: u32, added: u32) {
-        self.forget_measures();
+        self.splice_measures(position, removed, added);
         // A reload replaces everything: the drawings of what left go with it.
         if removed > 0 && removed as usize >= self.cache.borrow().entries.len() {
             self.cache.borrow_mut().entries.clear();
