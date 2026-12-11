@@ -82,13 +82,15 @@ pub(crate) fn background(geometry: &Geometry, size: (f32, f32)) -> graphene::Rec
 /// ([`Geometry::hit_drawn_only`]): its picture and its words, the way Dolphin
 /// and Nautilus mark a selected file, and not the empty rest of its cell. In
 /// the icon grid a card as wide as the cell and as tall as the lines the name
-/// takes; in a row, from the picture to the end of the longest line.
+/// takes; in a row, from the picture to the end of the longest line, and
+/// all a filling picture covers.
 ///
 /// The same rectangle is what a press has to land in (`ItemView::drawn_areas`).
 pub(crate) fn card(
     geometry: &Geometry,
     size: (f32, f32),
     rtl: bool,
+    frame: IconFrame,
     title: &pango::Layout,
     subtitle: Option<&pango::Layout>,
 ) -> graphene::Rect {
@@ -96,7 +98,7 @@ pub(crate) fn card(
     let pad = geometry.padding as f32;
     // Worked out left to right and mirrored once at the end.
     let words = text_box(geometry, size, false);
-    match geometry.composition {
+    let card = match geometry.composition {
         Composition::Stacked => {
             // A caption sits right under the name (`draw_words`).
             let name = if geometry.title_lines > 0 {
@@ -132,6 +134,11 @@ pub(crate) fn card(
             );
             mirror(rect, size.0, rtl)
         }
+    };
+    if frame == IconFrame::Fill {
+        card.union(&fill_box(geometry, size, rtl))
+    } else {
+        card
     }
 }
 
@@ -421,28 +428,51 @@ const CONTROL_INSET: f32 = 6.0;
 const CONTROL_GAP: f32 = 4.0;
 
 /// Where each of `controls` is drawn on `picture`, in their order: controls
-/// sharing a corner line up from it towards the middle.
+/// sharing a corner line up from it towards the middle, and past `tick`, the
+/// tick's hotspot where items carry one.
 pub(crate) fn control_boxes(
     picture: graphene::Rect,
     controls: &[ItemControl],
+    tick: Option<graphene::Rect>,
     rtl: bool,
 ) -> impl Iterator<Item = graphene::Rect> + '_ {
-    controls.iter().enumerate().map(move |(index, control)| {
-        let before = controls
-            .iter()
-            .take(index)
-            .filter(|earlier| earlier.corner == control.corner)
-            .count();
-        let spot = corner_spot(&picture, control.corner, CONTROL, CONTROL_INSET, rtl);
-        let toward_middle = (CONTROL + CONTROL_GAP) * before as f32;
-        let at_start = matches!(control.corner, Corner::TopStart | Corner::BottomStart);
-        let step = if at_start != rtl {
-            toward_middle
-        } else {
-            -toward_middle
+    // How far each corner's line already reaches towards the middle.
+    let mut reach = [0.0_f32; 5];
+    controls.iter().map(move |control| {
+        let line = match control.corner {
+            Corner::TopStart => 0,
+            Corner::TopEnd => 1,
+            Corner::BottomStart => 2,
+            Corner::BottomEnd => 3,
+            Corner::Trailing => 4,
         };
-        spot.offset_r(step, 0.0)
+        let at_start = matches!(control.corner, Corner::TopStart | Corner::BottomStart);
+        let inward = if at_start != rtl { 1.0 } else { -1.0 };
+        let corner = corner_spot(&picture, control.corner, CONTROL, CONTROL_INSET, rtl);
+        let mut spot = corner.offset_r(inward * reach[line], 0.0);
+        if let Some(tick) = tick
+            && spot.intersection(&tick).is_some()
+        {
+            let x = if inward > 0.0 {
+                tick.x() + tick.width() + CONTROL_GAP
+            } else {
+                tick.x() - CONTROL_GAP - CONTROL
+            };
+            spot = graphene::Rect::new(x, spot.y(), CONTROL, CONTROL);
+        }
+        reach[line] = (spot.x() - corner.x()).abs() + CONTROL + CONTROL_GAP;
+        spot
     })
+}
+
+/// The tick's hotspot, where items carry a tick.
+pub(crate) fn tick_area(
+    geometry: &Geometry,
+    tick: TickPlace,
+    size: (f32, f32),
+    rtl: bool,
+) -> Option<graphene::Rect> {
+    (geometry.tick != TickMode::None).then(|| tick_box(geometry, tick, size, rtl))
 }
 
 /// Whether an item in `state` shows `control`.
@@ -467,6 +497,7 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
             geometry,
             item.primary.1,
             item.rtl,
+            item.content.frame,
             item.title,
             item.subtitle,
         )
@@ -591,9 +622,13 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     for badge in &item.content.badges {
         draw_badge(&snapshot, item, &icon, badge);
     }
-    if !state.editing {
-        let controls = &item.content.controls;
-        for (control, spot) in controls.iter().zip(control_boxes(icon, controls, item.rtl)) {
+    let controls = &item.content.controls;
+    if !state.editing && !controls.is_empty() {
+        let tick = tick_area(geometry, item.tick, item.primary.1, item.rtl);
+        for (control, spot) in controls
+            .iter()
+            .zip(control_boxes(icon, controls, tick, item.rtl))
+        {
             if control_shown(control, state) {
                 draw_control(&snapshot, item, &spot, control);
             }
@@ -830,7 +865,8 @@ fn draw_picture(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect
             // pixels is a blur: it keeps that size instead and sits in the
             // middle of the box, on the placeholder's fill.
             let grow = (icon.width() / natural.0).max(icon.height() / natural.1);
-            let small = grow * scale > COVER_MAX_GROWTH;
+            // A filling picture is the tile itself, and never kept small.
+            let small = item.content.frame == IconFrame::Cover && grow * scale > COVER_MAX_GROWTH;
             let grow = if small {
                 (COVER_MAX_GROWTH / scale)
                     .min(icon.width() / natural.0)

@@ -644,3 +644,40 @@ fn pump_until(is_ready: impl Fn() -> bool) -> bool {
     }
     true
 }
+
+/// A view whose names are not drawn has no name to place an editor on, and
+/// its column flow is not widened for them. Oracle: `Geometry::rows(16)` is
+/// 2 + 4 + 16 + 8 + 4 + 2 wide around its words, and a pixel more each side
+/// for rounding (`measure.rs`).
+#[gtk::test]
+#[ignore = "needs a display"]
+fn hidden_names_take_no_room() {
+    let presenter = Rc::new(Counting::default());
+    let geometry = Geometry {
+        flow: big_item_view::Flow::ColumnMajor,
+        title_lines: 0,
+        cell_width: 1,
+        ..Geometry::rows(16)
+    };
+    let view = ItemView::new(presenter.clone(), geometry);
+    view.set_model(Some(&gtk::MultiSelection::new(Some(strings(30)))));
+    let scroller = gtk::ScrolledWindow::builder()
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .child(&view)
+        .build();
+    let window = gtk::Window::builder()
+        .default_width(800)
+        .default_height(300)
+        .child(&scroller)
+        .build();
+    window.present();
+    assert!(
+        pump_until(|| presenter.asked.get() > 0),
+        "nothing was drawn"
+    );
+    pump();
+    assert_eq!(view.name_rect(0), None);
+    let width = view.item_rect(0).expect("the first item").width();
+    assert_eq!(width, 38.0);
+    window.destroy();
+}

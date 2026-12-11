@@ -185,7 +185,11 @@ impl imp::ItemView {
                     return 1.0;
                 };
                 let item = crate::view::presented(&item);
-                let title = title_chars.measure(&title_layout, &presenter.title(position, &item));
+                let title = if geometry.title_lines > 0 {
+                    title_chars.measure(&title_layout, &presenter.title(position, &item))
+                } else {
+                    0.0
+                };
                 let subtitle = if geometry.subtitle {
                     presenter
                         .subtitle(position, &item)
