@@ -667,21 +667,20 @@ fn pump_until(is_ready: impl Fn() -> bool) -> bool {
     true
 }
 
-/// Oracle: `Geometry::rows(16)` with no words is 2 + 4 + 16 + 4 + 2 wide, its
-/// gap kept for words dropped, and a pixel more each side for rounding
-/// (`measure.rs`).
-#[gtk::test]
-#[ignore = "needs a display"]
-fn hidden_names_take_no_room() {
+/// A column flow of `Geometry::rows(16)` keeping `title_lines` lines,
+/// showing `names`, laid out in a window.
+fn column_flow(title_lines: u8, names: &[&str]) -> (gtk::Window, ItemView) {
     let presenter = Rc::new(Counting::default());
     let geometry = Geometry {
         flow: big_item_view::Flow::ColumnMajor,
-        title_lines: 0,
+        title_lines,
         cell_width: 1,
         ..Geometry::rows(16)
     };
     let view = ItemView::new(presenter.clone(), geometry);
-    view.set_model(Some(&gtk::MultiSelection::new(Some(strings(30)))));
+    view.set_model(Some(&gtk::MultiSelection::new(Some(gtk::StringList::new(
+        names,
+    )))));
     let scroller = gtk::ScrolledWindow::builder()
         .vscrollbar_policy(gtk::PolicyType::Never)
         .child(&view)
@@ -697,8 +696,30 @@ fn hidden_names_take_no_room() {
         "nothing was drawn"
     );
     pump();
+    (window, view)
+}
+
+/// Oracle: `Geometry::rows(16)` drawing no words is 2 + 4 + 16 + 4 + 2 wide,
+/// with no gap kept for words, and a pixel more each side for rounding
+/// (`measure.rs`).
+#[gtk::test]
+#[ignore = "needs a display"]
+fn hidden_names_take_no_room() {
+    let (window, view) = column_flow(0, &["a", "b"]);
     assert_eq!(view.name_rect(0), None);
     let width = view.item_rect(0).expect("the first item").width();
     assert_eq!(width, 30.0);
+    window.destroy();
+}
+
+/// A view that draws names keeps their gap for an empty one. Oracle:
+/// `Geometry::rows(16)` is 2 + 4 + 16 + 8 + 4 + 2 wide around its words,
+/// and a pixel more each side for rounding (`measure.rs`).
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_names_keep_their_gap() {
+    let (window, view) = column_flow(1, &["", ""]);
+    let width = view.item_rect(0).expect("the first item").width();
+    assert_eq!(width, 38.0);
     window.destroy();
 }
