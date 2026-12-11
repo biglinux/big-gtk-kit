@@ -788,3 +788,20 @@ fn fill_overlay_keeps_the_corners() {
     let clip = texture_clip(&nodes).expect("the overlay is clipped");
     assert_eq!((*clip.bounds(), clip.corner()[0].width()), (bg, 14.0));
 }
+
+/// A control fits a picture of any fractional size and origin that has room
+/// for it: its far edge meeting the inset's is not taken for crossing it.
+#[test]
+fn fractional_pictures_keep_their_controls() {
+    let controls = [
+        control(1, Corner::TopEnd, true, None),
+        control(2, Corner::BottomEnd, true, None),
+    ];
+    for step in 0..800_u16 {
+        let width = 72.0 + f32::from(step) * 0.13;
+        let height = 40.0 + f32::from(step % 97) * 0.29;
+        let picture = graphene::Rect::new(f32::from(step % 13) * 0.7 + 0.1, 3.3, width, height);
+        let boxes = placed(picture, &controls, None);
+        assert!(boxes.iter().all(Option::is_some), "{picture:?}: {boxes:?}");
+    }
+}

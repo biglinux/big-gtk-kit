@@ -442,6 +442,17 @@ const CONTROL_GAP: f32 = 4.0;
 /// The most controls an item shows; they are laid out with no allocation.
 const SHOWN_CONTROLS: usize = 8;
 
+/// How many controls fit one after another along `span` pixels. Counted, not
+/// tested edge by edge, and a 64th of a pixel of rounding drops none.
+fn controls_along(span: f32) -> usize {
+    let past_first = span + 1.0 / 64.0 - CONTROL_SIDE;
+    if past_first < 0.0 {
+        0
+    } else {
+        (past_first / (CONTROL_SIDE + CONTROL_GAP)).floor() as usize + 1
+    }
+}
+
 /// Where each of `controls` is drawn on `picture`, in their order: the first
 /// spot from its corner, along rows away from that corner's edge, inside the
 /// picture's inset and clear of `tick` and of earlier controls; `None` where none is.
@@ -465,15 +476,19 @@ pub(crate) fn control_boxes(
             Corner::BottomStart | Corner::BottomEnd => -step,
             Corner::TopStart | Corner::TopEnd | Corner::Trailing => step,
         };
+        // The corner's spot sits on the room's edges, but a trailing one
+        // halfway down.
         let corner = corner_spot(&picture, control.corner, CONTROL_SIDE, CONTROL_INSET, rtl);
-        let rows = (0..)
-            .map(|row| corner.offset_r(0.0, away * row as f32))
-            .take_while(|first| room.contains_rect(first));
-        let spot = rows
-            .flat_map(|first| {
-                (0..)
-                    .map(move |slot| first.offset_r(inward * slot as f32, 0.0))
-                    .take_while(|spot| room.contains_rect(spot))
+        let slots = controls_along(room.width());
+        let rows = controls_along(match control.corner {
+            Corner::Trailing => room.y() + room.height() - corner.y(),
+            Corner::TopStart | Corner::TopEnd | Corner::BottomStart | Corner::BottomEnd => {
+                room.height()
+            }
+        });
+        let spot = (0..rows)
+            .flat_map(|row| {
+                (0..slots).map(move |slot| corner.offset_r(inward * slot as f32, away * row as f32))
             })
             .find(|spot| {
                 tick.is_none_or(|tick| spot.intersection(&tick).is_none())
