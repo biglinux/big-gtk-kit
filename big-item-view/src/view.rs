@@ -125,7 +125,10 @@ impl ItemView {
         self.imp().geometry.borrow().clone()
     }
 
-    /// Activate on a single click instead of a double one.
+    /// Activate on a single click instead of a double one: the release opens
+    /// the item under the pointer. When the model changes between the press
+    /// and the release, it opens that item only if it is the one pressed, so
+    /// a re-sort keeps the click and a reload of new items drops it.
     pub fn set_single_click_activate(&self, single: bool) {
         self.imp().single_click.set(single);
     }

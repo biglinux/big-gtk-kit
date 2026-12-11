@@ -272,7 +272,9 @@ fn primary_pressed(
     let toggling = imp.toggle_selection.get();
     let ctrl = ctrl || toggling;
     imp.pending.set(None);
-    imp.pressed.set(position.map(Some));
+    let pressed = position.and_then(|position| view.model()?.item(position));
+    imp.press_item.set(pressed.as_ref());
+    imp.press_disturbed.set(false);
     let Some(position) = position else {
         if !ctrl
             && !shift
@@ -357,7 +359,16 @@ fn select_on_press(view: &ItemView, position: u32, ctrl: bool, shift: bool) {
 fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, x: f64, y: f64) {
     let imp = view.imp();
     let pending = imp.pending.take();
-    let pressed = imp.pressed.take().flatten();
+    // After a change to the model, only the pressed item itself opens.
+    let disturbed = imp.press_disturbed.replace(false);
+    let pressed = imp.press_item.upgrade();
+    imp.press_item.set(None);
+    let opens = |position: u32| {
+        !disturbed
+            || pressed.as_ref().is_some_and(|pressed| {
+                view.model().and_then(|model| model.item(position)).as_ref() == Some(pressed)
+            })
+    };
     match pending {
         Some(Pending::Toggle(position)) => toggle(view, position),
         Some(Pending::SelectOnly(position)) => {
@@ -375,7 +386,7 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
         && !ctrl
         && !shift
         && let Some(position) = view.position_at(x, y)
-        && pressed == Some(position)
+        && opens(position)
         && !on_tick(view, position, x, y)
         && row_control_at(view, position, x, y).is_none()
         && item_control_at(view, position, x, y).is_none()
