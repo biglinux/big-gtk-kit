@@ -830,7 +830,8 @@ fn draw_picture(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect
             // pixels is a blur: it keeps that size instead and sits in the
             // middle of the box, on the placeholder's fill.
             let grow = (icon.width() / natural.0).max(icon.height() / natural.1);
-            let small = grow * scale > COVER_MAX_GROWTH;
+            // A filling picture is the tile itself, and never kept small.
+            let small = item.content.frame == IconFrame::Cover && grow * scale > COVER_MAX_GROWTH;
             let grow = if small {
                 (COVER_MAX_GROWTH / scale)
                     .min(icon.width() / natural.0)

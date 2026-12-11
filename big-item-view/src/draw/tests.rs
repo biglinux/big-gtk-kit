@@ -164,6 +164,18 @@ fn node_of(
     state: State,
     tick: TickPlace,
 ) -> gsk::RenderNode {
+    node_at_scale(geometry, content, picture, state, tick, 1)
+}
+
+/// [`node_of`] on a display `scale` device pixels to the logical one.
+fn node_at_scale(
+    geometry: &Geometry,
+    content: &ItemContent,
+    picture: Picture<'_>,
+    state: State,
+    tick: TickPlace,
+    scale: i32,
+) -> gsk::RenderNode {
     let display = gdk::Display::default().expect("a display");
     let context = gtk::Label::new(None).pango_context();
     let size = (160.0, cell_height(geometry, 17.0, 15.0));
@@ -185,7 +197,7 @@ fn node_of(
         tick,
         rtl: false,
         display: &display,
-        scale: 1,
+        scale,
     })
     .expect("a node")
 }
@@ -285,9 +297,16 @@ fn fill_reaches_the_words() {
     assert_eq!(rtl.x() + rtl.width(), bg.x() + bg.width());
 }
 
-fn texture() -> gdk::Texture {
-    let pixels = gtk::glib::Bytes::from_owned(vec![200_u8; 4 * 3 * 4]);
-    gdk::MemoryTexture::new(4, 3, gdk::MemoryFormat::R8g8b8a8, &pixels, 4 * 4).upcast()
+fn texture(width: usize, height: usize) -> gdk::Texture {
+    let pixels = gtk::glib::Bytes::from_owned(vec![200_u8; width * height * 4]);
+    gdk::MemoryTexture::new(
+        i32::try_from(width).expect("a width"),
+        i32::try_from(height).expect("a height"),
+        gdk::MemoryFormat::R8g8b8a8,
+        &pixels,
+        width * 4,
+    )
+    .upcast()
 }
 
 /// The rounded clip whose subtree draws a texture.
@@ -331,7 +350,7 @@ fn filled_nodes() -> (Vec<gsk::RenderNode>, graphene::Rect) {
         view_focused: true,
         ..State::default()
     };
-    let picture = texture();
+    let picture = texture(4, 3);
     let node = node_of(&geometry, &content, Picture::Texture(&picture), state, TICK);
     (flattened(&node), background(&geometry, size))
 }
@@ -552,4 +571,38 @@ fn controls_show_when_they_should() {
         ..star
     };
     assert_eq!(drawn(vec![starred], State::default()), [true]);
+}
+
+/// A filling picture covers its whole item at any display scale: a
+/// thumbnail of fewer device pixels than its tile is grown, never
+/// letterboxed, where a cover would keep it small.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn fill_covers_at_double_scale() {
+    let geometry = Geometry {
+        title_lines: 0,
+        picture_height: Some(150),
+        ..Geometry::grid(160, 150)
+    };
+    let size = (160.0, cell_height(&geometry, 17.0, 15.0));
+    let bg = background(&geometry, size);
+    let content = ItemContent {
+        frame: IconFrame::Fill,
+        ..ItemContent::default()
+    };
+    let picture = texture(160, 120);
+    let node = node_at_scale(
+        &geometry,
+        &content,
+        Picture::Texture(&picture),
+        State::default(),
+        TICK,
+        2,
+    );
+    let drawn = flattened(&node)
+        .into_iter()
+        .find(|node| node.node_type() == gsk::RenderNodeType::TextureScaleNode)
+        .expect("the picture is drawn")
+        .bounds();
+    assert!(drawn.contains_rect(&bg), "{drawn:?} covers {bg:?}");
 }
