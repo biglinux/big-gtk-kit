@@ -444,7 +444,7 @@ const SHOWN_CONTROLS: usize = 8;
 
 /// Where each of `controls` is drawn on `picture`, in their order: the first
 /// spot from its corner, along rows away from that corner's edge, inside the
-/// picture and clear of `tick` and of earlier controls; `None` where none is.
+/// picture's inset and clear of `tick` and of earlier controls; `None` where none is.
 pub(crate) fn control_boxes(
     picture: graphene::Rect,
     controls: &[ItemControl],
@@ -454,6 +454,7 @@ pub(crate) fn control_boxes(
     let mut placed = [graphene::Rect::zero(); SHOWN_CONTROLS];
     let mut count = 0;
     let step = CONTROL_SIDE + CONTROL_GAP;
+    let room = picture.inset_r(CONTROL_INSET, CONTROL_INSET);
     controls.iter().map(move |control| {
         if count == SHOWN_CONTROLS {
             return None;
@@ -467,12 +468,12 @@ pub(crate) fn control_boxes(
         let corner = corner_spot(&picture, control.corner, CONTROL_SIDE, CONTROL_INSET, rtl);
         let rows = (0..)
             .map(|row| corner.offset_r(0.0, away * row as f32))
-            .take_while(|first| picture.contains_rect(first));
+            .take_while(|first| room.contains_rect(first));
         let spot = rows
             .flat_map(|first| {
                 (0..)
                     .map(move |slot| first.offset_r(inward * slot as f32, 0.0))
-                    .take_while(|spot| picture.contains_rect(spot))
+                    .take_while(|spot| room.contains_rect(spot))
             })
             .find(|spot| {
                 tick.is_none_or(|tick| spot.intersection(&tick).is_none())

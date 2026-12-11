@@ -546,18 +546,7 @@ fn controls_never_cover_each_other() {
         control(1, Corner::TopEnd, true, None),
         control(2, Corner::TopStart, true, None),
     ];
-    let boxes: Vec<graphene::Rect> = control_boxes(picture, &controls, Some(tick), false)
-        .flatten()
-        .collect();
-    assert_eq!(boxes.len(), 2, "both find room");
-    assert!(boxes[0].intersection(&boxes[1]).is_none(), "{boxes:?}");
-    for spot in &boxes {
-        assert!(spot.intersection(&tick).is_none(), "{spot:?}");
-        assert!(
-            spot.x() >= 0.0 && spot.x() + spot.width() <= 130.0,
-            "{spot:?}"
-        );
-    }
+    assert_clear(picture, Some(tick), &placed(picture, &controls, Some(tick)));
 }
 
 /// Where `controls` go on `picture` beside `tick`; `None` for one with no
@@ -570,7 +559,7 @@ fn placed(
     control_boxes(picture, controls, tick, false).collect()
 }
 
-/// Every placed control lies inside `picture` on both axes, clear of `tick`
+/// Every placed control lies inside `picture`'s inset on both axes, clear of `tick`
 /// and of every other.
 fn assert_clear(
     picture: graphene::Rect,
@@ -579,7 +568,8 @@ fn assert_clear(
 ) {
     let shown: Vec<graphene::Rect> = boxes.iter().flatten().copied().collect();
     for (index, spot) in shown.iter().enumerate() {
-        assert!(picture.contains_rect(spot), "{spot:?} outside {picture:?}");
+        let room = picture.inset_r(6.0, 6.0);
+        assert!(room.contains_rect(spot), "{spot:?} outside {room:?}");
         assert!(
             tick.is_none_or(|tick| spot.intersection(&tick).is_none()),
             "{spot:?} on the tick"
@@ -742,4 +732,23 @@ fn ninth_control_is_left_out() {
     assert!(boxes[..8].iter().all(Option::is_some), "{boxes:?}");
     assert_eq!(boxes[8], None);
     assert_clear(picture, None, &boxes);
+}
+
+/// Controls keep the six pixel inset on every side: a 34 pixel picture
+/// shows none, and a 66 by 40 one has room for one in its top row alone.
+#[test]
+fn controls_keep_the_inset() {
+    let small = graphene::Rect::new(0.0, 0.0, 34.0, 34.0);
+    let one = [control(1, Corner::TopStart, true, None)];
+    assert_eq!(placed(small, &one, None), [None]);
+    let flat = graphene::Rect::new(0.0, 0.0, 66.0, 40.0);
+    let two = [
+        control(1, Corner::TopStart, true, None),
+        control(2, Corner::TopStart, true, None),
+    ];
+    let boxes = placed(flat, &two, None);
+    assert_eq!(
+        boxes,
+        [Some(graphene::Rect::new(6.0, 6.0, 28.0, 28.0)), None]
+    );
 }
