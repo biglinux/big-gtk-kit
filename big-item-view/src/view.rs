@@ -403,12 +403,15 @@ impl ItemView {
 
     /// Where the name of the item at `position` is drawn, in the view's
     /// coordinates: the box its words are laid out in, as tall as the lines
-    /// a name may take.
+    /// a name may take. `None` where the geometry draws no name.
     #[must_use]
     pub fn name_rect(&self, position: u32) -> Option<graphene::Rect> {
         let imp = self.imp();
         let cell = self.item_rect(position)?;
         let geometry = imp.geometry.borrow();
+        if geometry.title_lines == 0 {
+            return None;
+        }
         let rtl = self.direction() == gtk::TextDirection::Rtl;
         let (offset, size) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
         let words = draw::text_box(&geometry, size, rtl);
