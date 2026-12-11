@@ -174,6 +174,7 @@ pub struct ItemContent {
 /// key, the context menu), as with [`ColumnShows::Button`]. Its colors are
 /// the `control-*` probes'.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct ItemControl {
     /// The consumer's own name for it, handed back by `control-pressed`.
     pub id: u32,
@@ -181,7 +182,7 @@ pub struct ItemControl {
     /// middle. [`Corner::Trailing`] is the end of the picture, halfway down.
     pub corner: Corner,
     /// A symbolic icon name.
-    pub icon: &'static str,
+    pub icon: String,
     /// What assistive technology and the tooltip call it.
     pub label: String,
     /// A toggle's state, drawn in the `control-on-*` colors and read as
@@ -190,6 +191,21 @@ pub struct ItemControl {
     /// Shown on every item; otherwise only on the hovered item, the
     /// keyboard's item, and while it is on.
     pub always: bool,
+}
+
+impl ItemControl {
+    /// A plain button `id` in `corner`, drawing `icon` and called `label`,
+    /// shown on the hovered item and the keyboard's.
+    pub fn new(id: u32, corner: Corner, icon: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id,
+            corner,
+            icon: icon.into(),
+            label: label.into(),
+            on: None,
+            always: false,
+        }
+    }
 }
 
 /// Where an item's picture comes from.
@@ -206,6 +222,7 @@ pub enum IconSource {
 
 /// How a picture is framed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IconFrame {
     /// As it is.
     #[default]

@@ -574,7 +574,7 @@ impl ItemPresenter for Gallery {
             crate::ItemControl {
                 id: STAR,
                 corner: crate::Corner::TopEnd,
-                icon: "non-starred-symbolic",
+                icon: "non-starred-symbolic".into(),
                 label: "Favorite".into(),
                 on: Some(name == "b"),
                 always: false,
@@ -582,7 +582,7 @@ impl ItemPresenter for Gallery {
             crate::ItemControl {
                 id: ACTIONS,
                 corner: crate::Corner::TopStart,
-                icon: "view-more-symbolic",
+                icon: "view-more-symbolic".into(),
                 label: "Actions".into(),
                 on: None,
                 always: true,

@@ -1085,7 +1085,7 @@ fn draw_control(
     snapshot.append_color(&item.palette.get(bg), spot);
     snapshot.pop();
     let icon = fitted((CONTROL_ICON, CONTROL_ICON), spot);
-    symbolic_at(snapshot, item, control.icon, &icon, item.palette.get(fg));
+    symbolic_at(snapshot, item, &control.icon, &icon, item.palette.get(fg));
 }
 
 /// A symbolic icon filling `spot`, in `color`.

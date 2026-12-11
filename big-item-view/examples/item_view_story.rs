@@ -5,6 +5,8 @@
 //!
 //! `cargo run -p big-item-view --example item_view_story -- [grid|compact|rows|details|gallery|gallery-select] [N]`
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use big_item_view::{
@@ -61,6 +63,10 @@ impl ItemPresenter for Names {
 /// video.
 struct Photos {
     selecting: bool,
+    /// Each position's picture, made once: a presenter is asked for an
+    /// item's content again on every redraw of it and every accessibility
+    /// read.
+    pictures: RefCell<HashMap<u32, gdk::Texture>>,
 }
 
 const STAR: u32 = 0;
@@ -72,36 +78,34 @@ impl ItemPresenter for Photos {
         let [r, g, b] = [0.0_f32, 120.0, 240.0].map(|shift| {
             ((((hue + shift) / 360.0 * std::f32::consts::TAU).cos() + 1.0) * 100.0 + 40.0) as u8
         });
-        let pixels = glib::Bytes::from_owned([r, g, b, 255].repeat(160 * 120));
-        out.icon = IconSource::Texture(
-            gdk::MemoryTexture::new(160, 120, gdk::MemoryFormat::R8g8b8a8, &pixels, 160 * 4)
-                .upcast(),
-        );
+        let picture = self
+            .pictures
+            .borrow_mut()
+            .entry(position)
+            .or_insert_with(|| {
+                let pixels = glib::Bytes::from_owned([r, g, b, 255].repeat(160 * 120));
+                gdk::MemoryTexture::new(160, 120, gdk::MemoryFormat::R8g8b8a8, &pixels, 160 * 4)
+                    .upcast()
+            })
+            .clone();
+        out.icon = IconSource::Texture(picture);
         out.frame = IconFrame::Fill;
         out.title = format!("IMG_{position:04}.jpg");
         let starred = position % 4 == 1;
         if !self.selecting {
-            out.controls.push(ItemControl {
-                id: STAR,
-                corner: Corner::TopEnd,
-                icon: if starred {
-                    "starred-symbolic"
-                } else {
-                    "non-starred-symbolic"
-                },
-                label: "Favorite".into(),
-                on: Some(starred),
-                always: false,
-            });
+            let icon = if starred {
+                "starred-symbolic"
+            } else {
+                "non-starred-symbolic"
+            };
+            let mut star = ItemControl::new(STAR, Corner::TopEnd, icon, "Favorite");
+            star.on = Some(starred);
+            out.controls.push(star);
         }
-        out.controls.push(ItemControl {
-            id: ACTIONS,
-            corner: Corner::TopStart,
-            icon: "view-more-symbolic",
-            label: "Actions".into(),
-            on: None,
-            always: true,
-        });
+        let mut actions =
+            ItemControl::new(ACTIONS, Corner::TopStart, "view-more-symbolic", "Actions");
+        actions.always = true;
+        out.controls.push(actions);
         if position.is_multiple_of(5) {
             out.badges.push(Badge {
                 corner: Corner::BottomEnd,
@@ -182,6 +186,7 @@ fn main() -> glib::ExitCode {
         let presenter: Rc<dyn ItemPresenter> = if gallery {
             Rc::new(Photos {
                 selecting: mode == "gallery-select",
+                pictures: RefCell::default(),
             })
         } else {
             Rc::new(Names)

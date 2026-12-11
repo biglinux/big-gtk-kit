@@ -490,7 +490,7 @@ fn control(id: u32, corner: Corner, always: bool, on: Option<bool>) -> ItemContr
     ItemControl {
         id,
         corner,
-        icon: "starred-symbolic",
+        icon: "starred-symbolic".into(),
         label: format!("control {id}"),
         on,
         always,

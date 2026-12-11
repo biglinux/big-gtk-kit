@@ -517,7 +517,7 @@ mod tests {
         crate::ItemControl {
             id,
             corner: crate::Corner::TopStart,
-            icon: "view-more-symbolic",
+            icon: "view-more-symbolic".into(),
             label: format!("control {id}"),
             on: None,
             always: true,
