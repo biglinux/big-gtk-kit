@@ -161,7 +161,8 @@ pub struct ItemContent {
     /// The words of the other columns, by [`ColumnShows::Cell`] index, in a
     /// list with columns.
     pub cells: Vec<String>,
-    /// Buttons on the corners of the picture, drawn after its badges.
+    /// Buttons on the corners of the picture, drawn after its badges; at most
+    /// eight are shown.
     pub controls: Vec<ItemControl>,
 }
 

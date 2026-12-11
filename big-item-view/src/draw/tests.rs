@@ -730,3 +730,16 @@ fn fill_covers_at_double_scale() {
         .bounds();
     assert!(drawn.contains_rect(&bg), "{drawn:?} covers {bg:?}");
 }
+
+/// Past eight, an item's controls are not shown, so none ever covers another.
+#[test]
+fn ninth_control_is_left_out() {
+    let picture = graphene::Rect::new(0.0, 0.0, 400.0, 400.0);
+    let controls: Vec<ItemControl> = (0..9)
+        .map(|id| control(id, Corner::TopStart, true, None))
+        .collect();
+    let boxes = placed(picture, &controls, None);
+    assert!(boxes[..8].iter().all(Option::is_some), "{boxes:?}");
+    assert_eq!(boxes[8], None);
+    assert_clear(picture, None, &boxes);
+}

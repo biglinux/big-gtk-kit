@@ -439,6 +439,9 @@ const CONTROL_INSET: f32 = 6.0;
 /// The room between two controls in one corner.
 const CONTROL_GAP: f32 = 4.0;
 
+/// The most controls an item shows; they are laid out with no allocation.
+const SHOWN_CONTROLS: usize = 8;
+
 /// Where each of `controls` is drawn on `picture`, in their order: the first
 /// spot from its corner, along rows away from that corner's edge, inside the
 /// picture and clear of `tick` and of earlier controls; `None` where none is.
@@ -448,9 +451,13 @@ pub(crate) fn control_boxes(
     tick: Option<graphene::Rect>,
     rtl: bool,
 ) -> impl Iterator<Item = Option<graphene::Rect>> + '_ {
-    let mut placed: Vec<graphene::Rect> = Vec::with_capacity(controls.len());
+    let mut placed = [graphene::Rect::zero(); SHOWN_CONTROLS];
+    let mut count = 0;
     let step = CONTROL_SIDE + CONTROL_GAP;
     controls.iter().map(move |control| {
+        if count == SHOWN_CONTROLS {
+            return None;
+        }
         let at_start = matches!(control.corner, Corner::TopStart | Corner::BottomStart);
         let inward = if at_start != rtl { step } else { -step };
         let away = match control.corner {
@@ -469,12 +476,13 @@ pub(crate) fn control_boxes(
             })
             .find(|spot| {
                 tick.is_none_or(|tick| spot.intersection(&tick).is_none())
-                    && placed
+                    && placed[..count]
                         .iter()
                         .all(|other| spot.intersection(other).is_none())
             });
         if let Some(spot) = spot {
-            placed.push(spot);
+            placed[count] = spot;
+            count += 1;
         }
         spot
     })
