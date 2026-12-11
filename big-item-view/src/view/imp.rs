@@ -625,6 +625,10 @@ impl ItemView {
         self.cursor_item.set(None);
         self.anchor.set(None);
         self.hover.set(None);
+        // A press under way was on an item of the old model.
+        self.pending.set(None);
+        self.press_item.set(None);
+        self.press_disturbed.set(true);
         let gone = self.a11y.borrow_mut().clear();
         for proxy in gone {
             proxy.unparent();

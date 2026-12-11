@@ -861,6 +861,17 @@ fn press_then_insert_opens_nothing() {
     }
 }
 
+/// A model swapped between press and release neither opens nor selects its
+/// item under the release.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn swapped_model_drops_the_click() {
+    let fresh = gtk::MultiSelection::new(Some(gtk::StringList::new(&["x", "y", "z"])));
+    let swap = |view: &ItemView, _: &gtk::gio::ListStore| view.set_model(Some(&fresh));
+    assert_eq!(opened_after(true, swap, 1), []);
+    assert_eq!(fresh.selection().size(), 0);
+}
+
 /// An item removed between press and release is opened by neither.
 #[gtk::test]
 #[ignore = "needs a display"]
