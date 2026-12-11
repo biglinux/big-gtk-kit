@@ -763,3 +763,35 @@ fn toggle_space_selects_over_check() {
     assert_eq!((selected(&selection), checked.get()), (vec![1], 0));
     window.destroy();
 }
+
+/// A row whose photograph fills it, with no words, is the item across its
+/// whole width where only what an item draws is the item: the far end, and
+/// the star drawn there, take the press.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn filled_row_is_hit_across() {
+    let geometry = Geometry {
+        title_lines: 0,
+        hit_drawn_only: true,
+        ..Geometry::rows(48)
+    };
+    let view = ItemView::new(Rc::new(Gallery), geometry);
+    view.set_model(Some(&gtk::MultiSelection::new(Some(gtk::StringList::new(
+        &["a", "b", "c"],
+    )))));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(300)
+        .child(&view)
+        .build();
+    window.present();
+    pump();
+    let rect = view.item_rect(0).expect("a is shown");
+    let y = f64::from(rect.y() + rect.height() / 2.0);
+    let far = f64::from(rect.x() + rect.width() - 10.0);
+    assert_eq!(view.position_at(far, y), Some(0));
+    view.imp().hover.set(Some(0));
+    let (x, y) = control_middle(&view, 0, STAR);
+    assert_eq!(view.position_at(x, y), Some(0), "the star is on the item");
+    window.destroy();
+}

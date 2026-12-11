@@ -82,13 +82,15 @@ pub(crate) fn background(geometry: &Geometry, size: (f32, f32)) -> graphene::Rec
 /// ([`Geometry::hit_drawn_only`]): its picture and its words, the way Dolphin
 /// and Nautilus mark a selected file, and not the empty rest of its cell. In
 /// the icon grid a card as wide as the cell and as tall as the lines the name
-/// takes; in a row, from the picture to the end of the longest line.
+/// takes; in a row, from the picture to the end of the longest line, and
+/// all a filling picture covers.
 ///
 /// The same rectangle is what a press has to land in (`ItemView::drawn_areas`).
 pub(crate) fn card(
     geometry: &Geometry,
     size: (f32, f32),
     rtl: bool,
+    frame: IconFrame,
     title: &pango::Layout,
     subtitle: Option<&pango::Layout>,
 ) -> graphene::Rect {
@@ -96,7 +98,7 @@ pub(crate) fn card(
     let pad = geometry.padding as f32;
     // Worked out left to right and mirrored once at the end.
     let words = text_box(geometry, size, false);
-    match geometry.composition {
+    let card = match geometry.composition {
         Composition::Stacked => {
             // A caption sits right under the name (`draw_words`).
             let name = if geometry.title_lines > 0 {
@@ -132,6 +134,11 @@ pub(crate) fn card(
             );
             mirror(rect, size.0, rtl)
         }
+    };
+    if frame == IconFrame::Fill {
+        card.union(&fill_box(geometry, size, rtl))
+    } else {
+        card
     }
 }
 
@@ -467,6 +474,7 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
             geometry,
             item.primary.1,
             item.rtl,
+            item.content.frame,
             item.title,
             item.subtitle,
         )

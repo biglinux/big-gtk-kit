@@ -358,7 +358,15 @@ impl ItemView {
             ))
         });
         areas.push(
-            draw::card(&geometry, primary, rtl, &title, subtitle.as_ref()).offset_r(offset, 0.0),
+            draw::card(
+                &geometry,
+                primary,
+                rtl,
+                content.frame,
+                &title,
+                subtitle.as_ref(),
+            )
+            .offset_r(offset, 0.0),
         );
         Some(
             areas
