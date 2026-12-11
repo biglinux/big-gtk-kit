@@ -404,6 +404,20 @@ mod tests {
         revealer.has_css_class(BIG_MEDIA_CHROME_IDLE_CSS_CLASS)
     }
 
+    /// Whether the bars hide within a generous deadline: a fixed wait of
+    /// twice the delay was too short while the whole suite loads the host.
+    fn hides(revealer: &gtk::Revealer) -> bool {
+        let until = Instant::now() + 20 * MIN_IDLE_TIMEOUT;
+        while Instant::now() < until {
+            pump();
+            if hidden(revealer) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
     #[test]
     fn pinned_chrome_stays_shown() {
         require_gtk_test(|| {
@@ -412,8 +426,7 @@ mod tests {
             idle();
             assert!(!hidden(&revealer), "pinned bars do not hide");
             controller.set_pinned(false);
-            idle();
-            assert!(hidden(&revealer), "unpinned bars hide when idle");
+            assert!(hides(&revealer), "unpinned bars hide when idle");
             window.destroy();
         });
     }
@@ -444,8 +457,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
             assert!(!hidden(&revealer), "steady activity keeps the bars");
-            idle();
-            assert!(hidden(&revealer));
+            assert!(hides(&revealer));
             window.destroy();
         });
     }
@@ -474,8 +486,7 @@ mod tests {
             assert!(next.grab_focus());
             window.set_focus_visible(true);
             controller.show_and_schedule_hide();
-            idle();
-            assert!(hidden(&revealer));
+            assert!(hides(&revealer));
             assert!(
                 crate::focus::holds_focus(&next),
                 "the control keeps the focus"
@@ -489,8 +500,11 @@ mod tests {
         require_gtk_test(|| {
             let next = gtk::Button::with_label("Next");
             let (window, revealer, controller) = bar_with(&next);
+            // Without autohide: other tests' windows take the focus while the
+            // suite runs, which would close the popover under the test.
             let popover = gtk::Popover::builder()
                 .child(&gtk::Label::new(Some("Menu")))
+                .autohide(false)
                 .build();
             popover.set_parent(&next);
             controller.register_popover_hide_guard(&popover);
@@ -498,8 +512,7 @@ mod tests {
             idle();
             assert!(!hidden(&revealer), "an open popover pins the bars");
             popover.popdown();
-            idle();
-            assert!(hidden(&revealer), "closed, it lets them go");
+            assert!(hides(&revealer), "closed, it lets them go");
             popover.unparent();
             window.destroy();
         });
@@ -519,8 +532,7 @@ mod tests {
             assert!(!hidden(&revealer));
             held.set(false);
             controller.show_and_schedule_hide();
-            idle();
-            assert!(hidden(&revealer));
+            assert!(hides(&revealer));
             window.destroy();
         });
     }
