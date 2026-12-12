@@ -385,7 +385,9 @@ fn descendant_action_accelerator(widget: &gtk::Widget) -> Option<gtk::Label> {
 }
 
 /// The accelerator `item`'s model gives it, parsed.
-fn model_accel(item: &BigMenuActionItem) -> Option<(gtk::gdk::Key, gtk::gdk::ModifierType)> {
+pub(super) fn model_accel(
+    item: &BigMenuActionItem,
+) -> Option<(gtk::gdk::Key, gtk::gdk::ModifierType)> {
     item.accel.as_deref().and_then(gtk::accelerator_parse)
 }
 

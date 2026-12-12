@@ -847,6 +847,26 @@ fn rows_name_the_shortcut_shown() {
                 .expect("every item is a named row");
             assert_eq!(key_shortcuts_mismatch(&row, expected), None, "{label}");
         }
+        // A split row has no room for its keys: each is the tooltip.
+        for (label, accel) in [
+            ("Move to Trash", "Delete"),
+            ("Delete Permanently…", "<Shift>Delete"),
+        ] {
+            let row = find_button_with_label(popover.upcast_ref(), label).expect("a row");
+            let (key, modifiers) = gtk::accelerator_parse(accel).expect("parses");
+            let spoken = gtk::accelerator_get_label(key, modifiers);
+            assert_eq!(
+                row.tooltip_text().as_deref(),
+                Some(spoken.as_str()),
+                "{label}"
+            );
+            let shown = find_widget(row.upcast_ref(), &|widget| {
+                widget
+                    .downcast_ref::<gtk::Label>()
+                    .is_some_and(|text| text.is_visible() && text.label() == spoken)
+            });
+            assert!(shown.is_none(), "{label} shows no key on the row");
+        }
     });
 }
 

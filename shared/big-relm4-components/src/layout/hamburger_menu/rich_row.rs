@@ -16,8 +16,8 @@ use relm4::gtk::prelude::*;
 
 use super::action_row::{
     MENU_ROW_CSS_CLASS, activate_detailed_action, bind_hierarchy_action,
-    insert_inheritable_action_group, leading_icon, name_model_accel, parse_detailed_action,
-    text_column,
+    insert_inheritable_action_group, leading_icon, model_accel, name_model_accel,
+    parse_detailed_action, text_column,
 };
 use super::{
     BigMenuActionItem, BigMenuActionSelection, StructuredMenuBuild, action_row,
@@ -228,8 +228,18 @@ pub(super) fn build_split(build: &StructuredMenuBuild<'_>, section: &gio::MenuMo
             continue;
         };
         let action_group = resolve_action_presentation(&mut item, build.action_groups);
+        // No room on a split row for a key: it is the tooltip, and the screen
+        // reader still hears it.
+        let key = model_accel(&item)
+            .map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers).to_string());
         if row.first_child().is_none() {
-            let main = action_row(build, &item, action_group);
+            let shown = BigMenuActionItem {
+                accel: None,
+                ..item.clone()
+            };
+            let main = action_row(build, &shown, action_group);
+            name_model_accel(main.upcast_ref(), &item);
+            main.set_tooltip_text(key.as_deref());
             main.set_hexpand(true);
             row.append(&main);
             continue;
@@ -245,7 +255,12 @@ pub(super) fn build_split(build: &StructuredMenuBuild<'_>, section: &gio::MenuMo
         variant.add_css_class("body");
         variant.add_css_class(MENU_ROW_CSS_CLASS);
         variant.set_valign(gtk::Align::Fill);
-        variant.set_tooltip_text(item.subtitle.as_deref());
+        let tooltip: Vec<&str> = [item.subtitle.as_deref(), key.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        variant.set_tooltip_text((!tooltip.is_empty()).then(|| tooltip.join("\n")).as_deref());
+        name_model_accel(variant.upcast_ref(), &item);
         // The menu's separators keep their distance from the edges, which
         // makes this one a short rule inside the row.
         let rule = gtk::Separator::new(gtk::Orientation::Vertical);
