@@ -493,6 +493,25 @@ impl ItemView {
         self.queue_allocate();
     }
 
+    /// Lay `footer` after the last item, scrolling with the items: under the
+    /// rows, or past the last column of a flow that runs sideways. `None`
+    /// takes it away. A widget has one parent, so a footer moving between
+    /// views is taken from the first one before it is given to the next.
+    pub fn set_footer(&self, footer: Option<&gtk::Widget>) {
+        let imp = self.imp();
+        if imp.footer.borrow().as_ref() == footer {
+            return;
+        }
+        if let Some(old) = imp.footer.take() {
+            old.unparent();
+        }
+        if let Some(footer) = footer {
+            footer.set_parent(self);
+            imp.footer.replace(Some(footer.clone()));
+        }
+        self.queue_resize();
+    }
+
     /// Take the editor away and draw the name again.
     pub fn end_editing(&self) {
         if let Some((position, _, editor)) = self.imp().editing.take() {

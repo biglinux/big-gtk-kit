@@ -104,6 +104,8 @@ pub struct ItemView {
     /// the item itself, which a change to the model may move) and the
     /// editor laid over it.
     pub(super) editing: RefCell<Option<(Cell<u32>, glib::Object, gtk::Widget)>>,
+    /// Laid after the last item and scrolled with the items.
+    pub(super) footer: RefCell<Option<gtk::Widget>>,
     /// How wide each item would like to be, by position, in a column flow:
     /// what its columns are fitted to. Made when first needed after the
     /// model, the fonts or the geometry change, not at every allocation.
@@ -177,6 +179,7 @@ impl Default for ItemView {
             sections: RefCell::new(layout::Sections::default()),
             sections_handler: RefCell::new(None),
             editing: RefCell::new(None),
+            footer: RefCell::new(None),
             natural_widths: RefCell::new(None),
             titles: RefCell::new(None),
             title_chars: RefCell::default(),
@@ -260,6 +263,7 @@ impl ObjectImpl for ItemView {
         if let Some(probes) = self.probes.take() {
             probes.unparent();
         }
+        self.footer.take();
         while let Some(child) = self.obj().first_child() {
             child.unparent();
         }
@@ -350,7 +354,8 @@ impl WidgetImpl for ItemView {
                     (width, 0.0),
                     false,
                 ));
-                let full = self.sections.borrow().over(&metrics).content_size().1;
+                let full = self.sections.borrow().over(&metrics).content_size().1
+                    + self.footer_extent(flow, width);
                 (if scrolls_here { cell_h.min(full) } else { full }, full)
             }
             (Flow::ColumnMajor, gtk::Orientation::Vertical) => {
@@ -369,7 +374,7 @@ impl WidgetImpl for ItemView {
                     (0.0, height),
                     false,
                 ));
-                let full = metrics.content_size().0;
+                let full = metrics.content_size().0 + self.footer_extent(flow, height);
                 (if scrolls_here { cell_w.min(full) } else { full }, full)
             }
         };
@@ -401,7 +406,13 @@ impl WidgetImpl for ItemView {
             rtl,
         ));
         self.metrics.replace(metrics.clone());
-        let (content_w, content_h) = self.sections.borrow().over(&metrics).content_size();
+        let (mut content_w, mut content_h) = self.sections.borrow().over(&metrics).content_size();
+        let flow = self.geometry.borrow().flow;
+        let footer_at = (content_w, content_h);
+        match flow {
+            Flow::RowMajor { .. } => content_h += self.footer_extent(flow, width as f32),
+            Flow::ColumnMajor => content_w += self.footer_extent(flow, height as f32),
+        }
         let (pitch_x, pitch_y) = metrics.cell_size();
         // Headings over the columns move when a line changes width.
         if self.line_width.replace(pitch_x) != pitch_x && !self.geometry.borrow().columns.is_empty()
@@ -419,6 +430,7 @@ impl WidgetImpl for ItemView {
         }
         self.schedule_range_update();
         obj.place_editor();
+        self.place_footer(flow, footer_at, width);
     }
 
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
@@ -466,6 +478,9 @@ impl WidgetImpl for ItemView {
         }
         if let Some((_, _, editor)) = self.editing.borrow().as_ref() {
             obj.snapshot_child(editor, snapshot);
+        }
+        if let Some(footer) = self.footer.borrow().as_ref() {
+            obj.snapshot_child(footer, snapshot);
         }
         snapshot.pop();
         if let Some(probes) = self.probes.borrow().as_ref() {
@@ -572,8 +587,10 @@ impl ItemView {
             let handler = adjustment.connect_value_changed(move |_| {
                 if let Some(view) = view.upgrade() {
                     view.queue_draw();
-                    // An editor laid over a name moves with it.
-                    if view.imp().editing.borrow().is_some() {
+                    // An editor laid over a name, and the footer, move with
+                    // the items.
+                    if view.imp().editing.borrow().is_some() || view.imp().footer.borrow().is_some()
+                    {
                         view.queue_allocate();
                     }
                 }
@@ -581,6 +598,56 @@ impl ItemView {
             slot.replace(Some((adjustment, handler)));
         }
         self.obj().queue_allocate();
+    }
+
+    /// How far the footer reaches along the flow, for the view `across`
+    /// wide (rows) or tall (columns); zero without one.
+    fn footer_extent(&self, flow: Flow, across: f32) -> f32 {
+        let Some(footer) = self
+            .footer
+            .borrow()
+            .clone()
+            .filter(gtk::Widget::should_layout)
+        else {
+            return 0.0;
+        };
+        match flow {
+            Flow::RowMajor { .. } => {
+                let width = (across as i32).max(footer.measure(gtk::Orientation::Horizontal, -1).0);
+                footer.measure(gtk::Orientation::Vertical, width).1 as f32
+            }
+            Flow::ColumnMajor => footer.measure(gtk::Orientation::Horizontal, -1).1 as f32,
+        }
+    }
+
+    /// Lay the footer where the items end, `items_end` being their content
+    /// size, shifted by the scroll. A footer wider than a narrow view keeps
+    /// its minimum and is clipped.
+    fn place_footer(&self, flow: Flow, items_end: (f32, f32), width: i32) {
+        let Some(footer) = self
+            .footer
+            .borrow()
+            .clone()
+            .filter(gtk::Widget::should_layout)
+        else {
+            return;
+        };
+        let scroll = self.scroll();
+        let allocation = match flow {
+            Flow::RowMajor { .. } => {
+                let width = width.max(footer.measure(gtk::Orientation::Horizontal, -1).0);
+                let height = footer.measure(gtk::Orientation::Vertical, width).1;
+                let y = (items_end.1 - scroll.1).round() as i32;
+                gtk::Allocation::new(0, y, width, height)
+            }
+            Flow::ColumnMajor => {
+                let width = footer.measure(gtk::Orientation::Horizontal, -1).1;
+                let height = footer.measure(gtk::Orientation::Vertical, width).1;
+                let x = (items_end.0 - scroll.0).round() as i32;
+                gtk::Allocation::new(x, 0, width, height)
+            }
+        };
+        footer.size_allocate(&allocation, -1);
     }
 
     pub(crate) fn scroll(&self) -> (f32, f32) {

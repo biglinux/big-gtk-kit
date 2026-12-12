@@ -450,6 +450,38 @@ fn editor_covers_edited_name() {
     window.destroy();
 }
 
+/// The footer sits under the last row, and the scroll reaches past it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn footer_follows_last_row() {
+    let (window, view, _, _) = shown(300);
+    let footer = gtk::Button::with_label("More");
+    view.set_footer(Some(footer.upcast_ref()));
+    let last = view.model().map_or(0, |model| model.n_items()) - 1;
+    view.scroll_to(last, gtk::ListScrollFlags::NONE);
+    assert!(
+        pump_until(|| footer.width() > 0 && view.item_rect(last).is_some()),
+        "the footer was never laid out"
+    );
+    pump();
+    let row = view.item_rect(last).expect("last row on screen");
+    let placed = footer.compute_bounds(&view).expect("footer bounds");
+    assert!(
+        (placed.y() - (row.y() + row.height())).abs() < 1.0,
+        "footer at {placed:?}, last row at {row:?}"
+    );
+    let adjustment = view.vadjustment().expect("scrolled");
+    assert!(
+        adjustment.upper()
+            >= f64::from(row.y() + row.height() + placed.height()) + adjustment.value() - 1.0,
+        "the scroll stops before the footer"
+    );
+    view.set_footer(None);
+    pump();
+    assert!(footer.parent().is_none(), "the footer stayed in the view");
+    window.destroy();
+}
+
 #[gtk::test]
 #[ignore = "needs a display"]
 fn a_view_that_goes_keeps_nothing_alive() {
