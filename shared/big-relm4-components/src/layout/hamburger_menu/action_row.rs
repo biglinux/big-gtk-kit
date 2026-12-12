@@ -43,6 +43,10 @@ popover.menu.big-structured-menu > contents > stack > box { padding: 0; }
 /* White on the disc, small and bold, whatever color the row's text is. */
 .big-menu-mark image, .big-menu-mark label { color: white; }
 .big-menu-mark label { font-size: 8px; font-weight: bold; }
+/* An inline row's choices: a 16-pixel icon on a 32-pixel target, like a row's
+   own icon; the one the row runs carries the hover fill at rest. */
+.big-menu-inline-row > button.big-menu-choice { min-width: 32px; min-height: 32px; padding: 0; border-radius: 6px; }
+.big-menu-inline-row > button.big-menu-choice.chosen { background-color: alpha(currentColor, 0.1); }
 ";
 
 pub(super) fn build_action_menu_row(
@@ -504,6 +508,12 @@ fn build_action_row(item: &BigMenuActionItem) -> gtk::Button {
         row.update_property(&[gtk::accessible::Property::Description(subtitle)]);
     }
     name_model_accel(row.upcast_ref(), item);
+    // The hint took the shortcut's place; the key is still one pointer away.
+    if item.hint.is_some()
+        && let Some((key, modifiers)) = model_accel(item)
+    {
+        row.set_tooltip_text(Some(&gtk::accelerator_get_label(key, modifiers)));
+    }
     say_why_off(row.upcast_ref(), item);
     big_gtk_kit::accessible::relate(
         &row,
@@ -647,9 +657,15 @@ fn build_action_row_content(action_item: &BigMenuActionItem) -> ActionRowContent
     shortcut.add_css_class("dimmed");
     shortcut.set_xalign(1.0);
     shortcut.set_accessible_role(gtk::AccessibleRole::Presentation);
-    match model_accel(action_item) {
-        Some((key, modifiers)) => shortcut.set_label(&gtk::accelerator_get_label(key, modifiers)),
-        None => {
+    match (&action_item.hint, model_accel(action_item)) {
+        (Some(hint), _) => {
+            shortcut.set_label(hint);
+            shortcut.add_css_class("caption");
+        }
+        (None, Some((key, modifiers))) => {
+            shortcut.set_label(&gtk::accelerator_get_label(key, modifiers));
+        }
+        (None, None) => {
             shortcut.add_css_class(ACTION_ACCELERATOR_CSS_CLASS);
             shortcut.set_visible(false);
         }

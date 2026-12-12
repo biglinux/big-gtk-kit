@@ -1827,3 +1827,94 @@ fn file_icon_loads_sandboxed() {
         assert!(decoded, "the icon is held as {:?}", icon.storage_type());
     });
 }
+
+/// An inline row says what the choice under the pointer or the keyboard does,
+/// and goes back to its own words when the choice is left.
+#[test]
+fn inline_choice_renames_its_row() {
+    big_testkit::harness::require_gtk_test(|| {
+        let menu = gio::Menu::new();
+        let open = described_item("Open with Viewer", None, None, "win.open");
+        mark_primary(&open);
+        let choice = |label: &str, said: &str| {
+            let item = described_item(label, None, Some("image-x-generic"), "win.open-with");
+            item.set_attribute_value(BIG_ROW_LABEL_ATTRIBUTE, Some(&said.to_variant()));
+            item
+        };
+        let viewer = choice("Loupe", "Open with Viewer");
+        viewer.set_attribute_value(BIG_CHOSEN_ATTRIBUTE, Some(&true.to_variant()));
+        let editor = choice("GIMP", "Open with Editor");
+        let others = gio::Menu::new();
+        others.append(Some("Another Application…"), Some("win.choose"));
+        let door = gio::MenuItem::new_submenu(Some("Open With"), &others);
+        door.set_attribute_value(
+            BIG_ROW_LABEL_ATTRIBUTE,
+            Some(&"Open with another program".to_variant()),
+        );
+        append_inline_section(&menu, "Open", None, &[open, viewer, editor, door]);
+        let popover = build_menu_model_action_popover_menu(&menu, &popover_labels(), &[], &[]);
+        let root: &gtk::Widget = popover.upcast_ref();
+        let said = || {
+            subtree(root)
+                .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+                .find(|label| label.label().starts_with("Open with"))
+                .map(|label| label.label().to_string())
+        };
+        let choices: Vec<gtk::Widget> = subtree(root)
+            .filter(|widget| widget.has_css_class("big-menu-choice"))
+            .collect();
+        assert_eq!(choices.len(), 2, "both applications are choices");
+        assert!(choices[0].has_css_class("chosen"));
+        assert!(!choices[1].has_css_class("chosen"));
+        let focus = |widget: &gtk::Widget, signal: &str| {
+            let controller = widget
+                .observe_controllers()
+                .into_iter()
+                .filter_map(|controller| {
+                    controller
+                        .ok()?
+                        .downcast::<gtk::EventControllerFocus>()
+                        .ok()
+                })
+                .next()
+                .expect("the choice hears the keyboard");
+            controller.emit_by_name::<()>(signal, &[]);
+        };
+        assert_eq!(said().as_deref(), Some("Open with Viewer"));
+        focus(&choices[1], "enter");
+        assert_eq!(said().as_deref(), Some("Open with Editor"));
+        focus(&choices[1], "leave");
+        assert_eq!(said().as_deref(), Some("Open with Viewer"));
+        let door = subtree(root)
+            .find(|widget| {
+                widget.is::<gtk::Button>() && widget.tooltip_text().as_deref() == Some("Open With")
+            })
+            .expect("the door is a button");
+        focus(&door, "enter");
+        assert_eq!(said().as_deref(), Some("Open with another program"));
+    });
+}
+
+/// A hint takes the shortcut's place on the row, and the key moves to the
+/// row's tooltip.
+#[test]
+fn hint_replaces_the_shortcut() {
+    big_testkit::harness::require_gtk_test(|| {
+        let menu = gio::Menu::new();
+        let properties = described_item("Properties", None, None, "win.properties");
+        properties.set_attribute_value("accel", Some(&"<Control>i".to_variant()));
+        properties.set_attribute_value(BIG_HINT_ATTRIBUTE, Some(&"Type to search".to_variant()));
+        menu.append_item(&properties);
+        let popover = build_menu_model_action_popover_menu(&menu, &popover_labels(), &[], &[]);
+        let row = find_button_with_label(popover.upcast_ref(), "Properties").expect("a row");
+        let texts: Vec<String> = subtree(row.upcast_ref::<gtk::Widget>())
+            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .map(|label| label.label().to_string())
+            .collect();
+        assert!(
+            texts.iter().any(|text| text == "Type to search"),
+            "{texts:?}"
+        );
+        assert_eq!(row.tooltip_text().as_deref(), Some("Ctrl+I"));
+    });
+}

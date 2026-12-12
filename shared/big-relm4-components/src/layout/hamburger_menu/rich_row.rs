@@ -88,11 +88,21 @@ pub(super) fn build_strip(
             section.item_link(index, "submenu"),
             menu_model_door_item(section, index),
         ) {
-            let content = if verbs {
-                verb_content(&door)
-            } else {
-                strip_content(&door, placement)
-            };
+            // Beside verbs the door is the arrow alone at the row's end, as
+            // on every other row whose variants open beside it.
+            if verbs {
+                strip.set_homogeneous(false);
+                let arrow = gtk::Button::builder()
+                    .child(&gtk::Image::from_icon_name("go-next-symbolic"))
+                    .css_classes(["flat", MENU_ROW_CSS_CLASS])
+                    .build();
+                arrow.set_accessible_role(gtk::AccessibleRole::MenuItem);
+                big_gtk_kit::tooltip::name_control(&arrow, &door.label);
+                super::cascade::attach(build, &arrow, &door, &submenu);
+                strip.append(&arrow);
+                continue;
+            }
+            let content = strip_content(&door, placement);
             let arrow = gtk::Image::from_icon_name("go-next-symbolic");
             arrow.set_pixel_size(12);
             arrow.set_accessible_role(gtk::AccessibleRole::Presentation);
@@ -275,6 +285,9 @@ pub(super) fn build_inline(
             .and_then(|value| value.get::<bool>())
             .unwrap_or(false)
     });
+    // The primary row's text and what it says at rest, for choices that
+    // rename it while pointed at.
+    let mut said: Option<(gtk::Label, String)> = None;
     match primary.and_then(|index| menu_model_action_item(section, index)) {
         // The row runs its own verb: "Open" fills it, the applications that
         // can open instead sit at its end.
@@ -283,6 +296,7 @@ pub(super) fn build_inline(
             let action_group = resolve_action_presentation(&mut item, build.action_groups);
             let main = action_row(build, &item, action_group);
             main.set_hexpand(true);
+            said = label_saying(main.upcast_ref(), &item.label).map(|label| (label, item.label));
             row.append(&main);
         }
         None => {
@@ -317,6 +331,9 @@ pub(super) fn build_inline(
             button.set_accessible_role(gtk::AccessibleRole::MenuItem);
             button.update_property(&[gtk::accessible::Property::Label(&door.label)]);
             super::cascade::attach(build, &button, &door, &submenu);
+            if let (Some((label, rest)), Some(pointed)) = (&said, &door.row_label) {
+                rename_while_pointed(button.upcast_ref(), label, rest, pointed, None);
+            }
             row.append(&button);
             continue;
         }
@@ -326,21 +343,109 @@ pub(super) fn build_inline(
         let action_group = resolve_action_presentation(&mut item, build.action_groups);
         let content: gtk::Widget = match (&item.color, &item.leading_icon_name) {
             (Some(color), _) => swatch(color).upcast(),
-            (None, Some(icon)) => {
-                let image = leading_icon(icon, item.destructive);
-                image.set_pixel_size(20);
-                image.upcast()
-            }
+            (None, Some(icon)) => leading_icon(icon, item.destructive).upcast(),
             (None, None) => gtk::Label::new(Some(&item.label)).upcast(),
         };
         let button = action_button(build, &item, action_group, &content);
         button.add_css_class("flat");
-        button.add_css_class("circular");
-        button.set_tooltip_text(Some(&item.label));
         button.set_valign(gtk::Align::Center);
+        match (&said, &item.row_label) {
+            // The row says what this choice does; its name floats above it.
+            (Some((label, rest)), Some(pointed)) => {
+                button.add_css_class("big-menu-choice");
+                if item.chosen {
+                    button.add_css_class("chosen");
+                }
+                rename_while_pointed(&button, label, rest, pointed, Some(&item.label));
+            }
+            _ => {
+                button.add_css_class("circular");
+                button.set_tooltip_text(Some(&item.label));
+            }
+        }
         row.append(&button);
     }
     row
+}
+
+/// The label inside `row` that shows `text`.
+fn label_saying(row: &gtk::Widget, text: &str) -> Option<gtk::Label> {
+    let mut stack = vec![row.clone()];
+    while let Some(widget) = stack.pop() {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>()
+            && label.label() == text
+        {
+            return Some(label.clone());
+        }
+        stack.extend(crate::layout::widget_container::children(&widget));
+    }
+    None
+}
+
+/// Make `label` say `pointed` while the pointer or the keyboard is on
+/// `choice`, and `rest` again once neither is. With a `name`, it floats above
+/// the choice meanwhile: a tooltip would open below, over the next rows.
+fn rename_while_pointed(
+    choice: &gtk::Widget,
+    label: &gtk::Label,
+    rest: &str,
+    pointed: &str,
+    name: Option<&str>,
+) {
+    let bubble = name.map(|name| {
+        let text = gtk::Label::new(Some(name));
+        let bubble = gtk::Popover::builder()
+            .child(&text)
+            .position(gtk::PositionType::Top)
+            .autohide(false)
+            .has_arrow(false)
+            .can_focus(false)
+            .css_classes(["big-menu-choice-name"])
+            .build();
+        bubble.set_parent(choice);
+        crate::feedback::popover_lifecycle::unparent_popover_on_parent_teardown(choice, &bubble);
+        bubble
+    });
+    let show = {
+        let (label, pointed, bubble) = (label.downgrade(), pointed.to_owned(), bubble.clone());
+        move || {
+            if let Some(label) = label.upgrade() {
+                label.set_label(&pointed);
+            }
+            // A popover with no window under it cannot be shown, and trying
+            // aborts the process.
+            if let Some(bubble) = &bubble
+                && bubble.parent().is_some_and(|choice| choice.is_mapped())
+            {
+                bubble.popup();
+            }
+        }
+    };
+    let hide = {
+        let (label, rest, bubble) = (label.downgrade(), rest.to_owned(), bubble);
+        move || {
+            if let Some(label) = label.upgrade() {
+                label.set_label(&rest);
+            }
+            if let Some(bubble) = &bubble {
+                bubble.popdown();
+            }
+        }
+    };
+    let motion = gtk::EventControllerMotion::new();
+    motion.connect_enter({
+        let show = show.clone();
+        move |_, _, _| show()
+    });
+    motion.connect_leave({
+        let hide = hide.clone();
+        move |_| hide()
+    });
+    choice.add_controller(motion);
+    let focus = gtk::EventControllerFocus::new();
+    focus.connect_enter(move |_| show());
+    focus.connect_leave(move |_| hide());
+    choice.add_controller(focus);
 }
 
 /// A round swatch of `#rrggbb`, 16 pixels across.
