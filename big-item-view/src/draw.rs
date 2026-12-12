@@ -768,6 +768,52 @@ pub(crate) fn cell_layout(
     layout
 }
 
+/// How far a cell button's words sit from its edge, across and down.
+const CELL_BUTTON_PAD: (f32, f32) = (12.0, 6.0);
+
+/// A [`ColumnShows::CellButton`]: its words on the toolkit's button fill,
+/// the text color at a tenth, placed in the column by its `xalign`.
+fn draw_cell_button(
+    snapshot: &gtk::Snapshot,
+    item: &Item<'_>,
+    column: &crate::Column,
+    (x, width): (f32, f32),
+    layout: &pango::Layout,
+    color: &gdk::RGBA,
+) {
+    if layout.text().is_empty() {
+        return;
+    }
+    let (_, logical) = layout.pixel_extents();
+    let pad = item.geometry.padding as f32;
+    let (across, down) = CELL_BUTTON_PAD;
+    let button = (
+        (logical.width() as f32 + 2.0 * across).min((width - 2.0 * pad).max(0.0)),
+        logical.height() as f32 + 2.0 * down,
+    );
+    let slack = (width - 2.0 * pad - button.0).max(0.0);
+    let align = if item.rtl {
+        1.0 - column.xalign
+    } else {
+        column.xalign
+    };
+    let rect = graphene::Rect::new(
+        x + pad + slack * align,
+        (item.size.1 - button.1) / 2.0,
+        button.0,
+        button.1,
+    );
+    snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(rect, 6.0));
+    snapshot.append_color(&color.with_alpha(color.alpha() * 0.1), &rect);
+    snapshot.pop();
+    snapshot.save();
+    snapshot.push_clip(&rect);
+    snapshot.translate(&graphene::Point::new(rect.x() + across, rect.y() + down));
+    snapshot.append_layout(layout, color);
+    snapshot.pop();
+    snapshot.restore();
+}
+
 fn draw_cells(snapshot: &gtk::Snapshot, item: &Item<'_>) {
     let geometry = item.geometry;
     if geometry.columns.is_empty() {
@@ -801,6 +847,12 @@ fn draw_cells(snapshot: &gtk::Snapshot, item: &Item<'_>) {
                 {
                     let spot = cell_icons(geometry, column, (x, width), item.size.1, 1, item.rtl);
                     symbolic_at(snapshot, item, name, &spot, item.palette.get(Role::TextDim));
+                }
+                continue;
+            }
+            ColumnShows::CellButton(_) => {
+                if let Some(layout) = layout {
+                    draw_cell_button(snapshot, item, column, (x, width), layout, &color);
                 }
                 continue;
             }

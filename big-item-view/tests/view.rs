@@ -450,6 +450,32 @@ fn editor_covers_edited_name() {
     window.destroy();
 }
 
+/// A cover lies over the whole of its item, follows it when the list
+/// scrolls, and goes when it is taken away.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn cover_lies_over_its_item() {
+    let (window, view, _, _) = shown(1000);
+    let notice = gtk::Button::with_label("Undo");
+    view.cover(40, &notice);
+    view.scroll_to(40, gtk::ListScrollFlags::NONE);
+    assert!(
+        pump_until(|| notice.width() > 0 && view.item_rect(40).is_some()),
+        "the cover was never laid out"
+    );
+    pump();
+    let item = view.item_rect(40).expect("covered item on screen");
+    let placed = notice.compute_bounds(&view).expect("cover bounds");
+    assert!(
+        (placed.x() - item.x()).abs() < 1.0 && (placed.y() - item.y()).abs() < 1.0,
+        "cover at {placed:?}, item at {item:?}"
+    );
+    view.uncover();
+    pump();
+    assert!(notice.parent().is_none(), "the cover stayed in the view");
+    window.destroy();
+}
+
 /// The footer sits under the last row, and the scroll reaches past it.
 #[gtk::test]
 #[ignore = "needs a display"]

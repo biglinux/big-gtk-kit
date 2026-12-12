@@ -3,7 +3,7 @@
 
 //! The widget.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -394,6 +394,16 @@ impl ItemView {
             draw::card(&geometry, primary, rtl, frame, &title, subtitle.as_ref())
                 .offset_r(offset, 0.0),
         );
+        // A word button is drawn in its column, outside the card.
+        for (column, (x, width)) in geometry
+            .columns
+            .iter()
+            .zip(draw::column_spans(&geometry, size.0, rtl))
+        {
+            if matches!(column.shows, crate::ColumnShows::CellButton(_)) {
+                areas.push(graphene::Rect::new(x, 0.0, width, size.1));
+            }
+        }
         // Item controls need no area of their own: they lie on the part of
         // the picture inside the background (`draw::control_boxes`), which
         // the card covers.
@@ -521,18 +531,42 @@ impl ItemView {
         }
     }
 
-    /// Put the editor over its item's name, or out of sight while the item is.
-    fn place_editor(&self) {
-        let Some((cached, item, editor)) = self
-            .imp()
-            .editing
-            .borrow()
-            .as_ref()
-            .map(|(at, item, editor)| (at.get(), item.clone(), editor.clone()))
-        else {
+    /// Lay `widget` over the whole of the item at `position`, which is not
+    /// drawn under it, until [`Self::uncover`]: a notice standing where the
+    /// item was. It follows the item through scrolling and through a change
+    /// to the model that moves it.
+    pub fn cover(&self, position: u32, widget: &impl IsA<gtk::Widget>) {
+        self.uncover();
+        let Some(item) = self.imp().model().and_then(|model| model.item(position)) else {
             return;
         };
-        // The item may have moved since: find it again.
+        widget.set_parent(self);
+        self.imp()
+            .cover
+            .replace(Some((Cell::new(position), item, widget.clone().upcast())));
+        self.refresh(position..position + 1);
+        self.queue_allocate();
+    }
+
+    /// Take the cover away and draw its item again.
+    pub fn uncover(&self) {
+        if let Some((position, _, widget)) = self.imp().cover.take() {
+            widget.unparent();
+            let position = position.get();
+            self.refresh(position..position + 1);
+        }
+    }
+
+    /// The position the item in `slot` is at now, found again when the model
+    /// moved it, with the widget laid over it.
+    fn follow(
+        &self,
+        slot: &RefCell<Option<(Cell<u32>, glib::Object, gtk::Widget)>>,
+    ) -> Option<(Option<u32>, gtk::Widget)> {
+        let (cached, item, widget) = slot
+            .borrow()
+            .as_ref()
+            .map(|(at, item, widget)| (at.get(), item.clone(), widget.clone()))?;
         let model = self.imp().model();
         let position = match &model {
             Some(model) if model.item(cached).as_ref() == Some(&item) => Some(cached),
@@ -541,11 +575,53 @@ impl ItemView {
         };
         if let Some(position) = position
             && position != cached
-            && let Some((at, _, _)) = self.imp().editing.borrow().as_ref()
+            && let Some((at, _, _)) = slot.borrow().as_ref()
         {
             at.set(position);
             self.refresh(position..position + 1);
         }
+        Some((position, widget))
+    }
+
+    /// Put the cover over its item, or out of sight while the item is.
+    pub(crate) fn place_cover(&self) {
+        let Some((position, widget)) = self.follow(&self.imp().cover) else {
+            return;
+        };
+        let Some(rect) = position.and_then(|position| self.item_rect(position)) else {
+            widget.set_child_visible(false);
+            return;
+        };
+        widget.set_child_visible(true);
+        let width =
+            (rect.width().round() as i32).max(widget.measure(gtk::Orientation::Horizontal, -1).0);
+        let height =
+            (rect.height().round() as i32).max(widget.measure(gtk::Orientation::Vertical, width).0);
+        widget.size_allocate(
+            &gtk::Allocation::new(
+                rect.x().round() as i32,
+                rect.y().round() as i32,
+                width,
+                height,
+            ),
+            -1,
+        );
+    }
+
+    /// The position the cover stands on, which is drawn empty.
+    pub(crate) fn covered(&self) -> Option<u32> {
+        self.imp()
+            .cover
+            .borrow()
+            .as_ref()
+            .map(|(at, _, _)| at.get())
+    }
+
+    /// Put the editor over its item's name, or out of sight while the item is.
+    fn place_editor(&self) {
+        let Some((position, editor)) = self.follow(&self.imp().editing) else {
+            return;
+        };
         let Some(rect) = position.and_then(|position| self.name_rect(position)) else {
             editor.set_child_visible(false);
             return;

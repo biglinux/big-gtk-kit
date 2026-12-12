@@ -23,6 +23,11 @@ impl ItemPresenter for Named {
         self.seen.borrow_mut().push(name.clone());
         out.ratings = vec![u8::try_from(name.len()).unwrap_or(5).min(5)];
         out.hides_button = name == "b";
+        out.cells = vec![if name == "a" {
+            "Restore".into()
+        } else {
+            String::new()
+        }];
         out.title = name;
     }
 }
@@ -1126,5 +1131,71 @@ fn hidden_names_are_not_edited() {
     let editor = gtk::Entry::new();
     view.begin_editing(0, &editor);
     assert!(editor.parent().is_none());
+    window.destroy();
+}
+
+/// A word button answers a press on the items that carry its words, and
+/// nowhere on the ones that do not.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn cell_button_needs_its_words() {
+    let mut geometry = Geometry::rows(16);
+    // Rows that answer only where they draw, as a file list's do.
+    geometry.hit_drawn_only = true;
+    geometry.columns = vec![
+        Column {
+            id: 0,
+            title: "Name".into(),
+            shows: ColumnShows::Primary,
+            width: 200,
+            expand: true,
+            xalign: 0.0,
+            sort: None,
+        },
+        Column {
+            id: 7,
+            title: String::new(),
+            shows: ColumnShows::CellButton(0),
+            width: 120,
+            expand: false,
+            xalign: 1.0,
+            sort: None,
+        },
+    ];
+    let view = ItemView::new(Rc::new(Named::default()), geometry.clone());
+    let model = gtk::StringList::new(&["a", "b"]);
+    view.set_model(Some(&gtk::SingleSelection::new(Some(model))));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(300)
+        .child(&view)
+        .build();
+    window.present();
+    pump();
+    let press = |position: u32| {
+        let cell = view.item_rect(position).expect("shown");
+        let (x, width) = crate::draw::column_spans(&geometry, cell.width(), false)[1];
+        let (x, y) = (
+            f64::from(cell.x() + x + width / 2.0),
+            f64::from(cell.y() + cell.height() / 2.0),
+        );
+        assert_eq!(
+            view.position_at(x, y),
+            Some(position),
+            "the press reaches the row"
+        );
+        row_control_at(&view, position, x, y)
+    };
+    assert!(matches!(
+        press(0),
+        Some(RowControl::Cell {
+            column: 7,
+            value: 0
+        })
+    ));
+    assert!(
+        press(1).is_none(),
+        "an item without the words has no button"
+    );
     window.destroy();
 }

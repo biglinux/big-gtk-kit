@@ -104,6 +104,9 @@ pub struct ItemView {
     /// the item itself, which a change to the model may move) and the
     /// editor laid over it.
     pub(super) editing: RefCell<Option<(Cell<u32>, glib::Object, gtk::Widget)>>,
+    /// A widget over the whole of one item, where it was, as for
+    /// `editing`.
+    pub(super) cover: RefCell<Option<(Cell<u32>, glib::Object, gtk::Widget)>>,
     /// Laid after the last item and scrolled with the items.
     pub(super) footer: RefCell<Option<gtk::Widget>>,
     /// How wide each item would like to be, by position, in a column flow:
@@ -180,6 +183,7 @@ impl Default for ItemView {
             sections_handler: RefCell::new(None),
             editing: RefCell::new(None),
             footer: RefCell::new(None),
+            cover: RefCell::new(None),
             natural_widths: RefCell::new(None),
             titles: RefCell::new(None),
             title_chars: RefCell::default(),
@@ -264,6 +268,7 @@ impl ObjectImpl for ItemView {
             probes.unparent();
         }
         self.footer.take();
+        self.cover.take();
         while let Some(child) = self.obj().first_child() {
             child.unparent();
         }
@@ -430,6 +435,7 @@ impl WidgetImpl for ItemView {
         }
         self.schedule_range_update();
         obj.place_editor();
+        obj.place_cover();
         self.place_footer(flow, footer_at, width);
     }
 
@@ -448,7 +454,11 @@ impl WidgetImpl for ItemView {
                 self.draw_heading(snapshot, rect, sections.starts[index], scroll);
             }
         }
+        let covered = obj.covered();
         for position in range.clone() {
+            if covered == Some(position) {
+                continue;
+            }
             let Some(rect) = runs.rect(position) else {
                 continue;
             };
@@ -478,6 +488,9 @@ impl WidgetImpl for ItemView {
         }
         if let Some((_, _, editor)) = self.editing.borrow().as_ref() {
             obj.snapshot_child(editor, snapshot);
+        }
+        if let Some((_, _, cover)) = self.cover.borrow().as_ref() {
+            obj.snapshot_child(cover, snapshot);
         }
         if let Some(footer) = self.footer.borrow().as_ref() {
             obj.snapshot_child(footer, snapshot);
@@ -589,7 +602,9 @@ impl ItemView {
                     view.queue_draw();
                     // An editor laid over a name, and the footer, move with
                     // the items.
-                    if view.imp().editing.borrow().is_some() || view.imp().footer.borrow().is_some()
+                    if view.imp().editing.borrow().is_some()
+                        || view.imp().cover.borrow().is_some()
+                        || view.imp().footer.borrow().is_some()
                     {
                         view.queue_allocate();
                     }

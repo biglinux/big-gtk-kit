@@ -238,12 +238,14 @@ impl imp::ItemView {
                     crate::ColumnShows::Primary
                     | crate::ColumnShows::Stars(_)
                     | crate::ColumnShows::Button(_) => None,
-                    crate::ColumnShows::Cell(index) => Some(draw::cell_layout(
-                        &probes.title_context(),
-                        &geometry,
-                        entry.content.cells.get(index).map_or("", String::as_str),
-                        width,
-                    )),
+                    crate::ColumnShows::Cell(index) | crate::ColumnShows::CellButton(index) => {
+                        Some(draw::cell_layout(
+                            &probes.title_context(),
+                            &geometry,
+                            entry.content.cells.get(index).map_or("", String::as_str),
+                            width,
+                        ))
+                    }
                 })
                 .collect();
             // Only where the shape keeps a line for it: a caption drawn in

@@ -397,6 +397,10 @@ pub enum ColumnShows {
     /// press on it emits `cell-pressed` with 0. What it does must also be
     /// reachable without a pointer (a key, the context menu).
     Button(&'static str),
+    /// [`ItemContent::cells`]`[index]` written on a button, on every item
+    /// whose words there are not empty. A press on it emits `cell-pressed`
+    /// with 0. What it does must also be reachable without a pointer.
+    CellButton(usize),
 }
 
 impl Geometry {
