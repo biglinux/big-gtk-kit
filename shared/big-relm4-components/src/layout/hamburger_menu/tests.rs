@@ -1849,7 +1849,8 @@ fn file_icon_loads_sandboxed() {
 }
 
 /// An inline row says what the choice under the pointer or the keyboard does,
-/// and goes back to its own words when the choice is left.
+/// goes back to its own words when the choice is left, and keeps its width
+/// meanwhile.
 #[test]
 fn inline_choice_renames_its_row() {
     big_testkit::harness::require_gtk_test(|| {
@@ -1863,7 +1864,7 @@ fn inline_choice_renames_its_row() {
         };
         let viewer = choice("Loupe", "Open with Viewer");
         viewer.set_attribute_value(BIG_CHOSEN_ATTRIBUTE, Some(&true.to_variant()));
-        let editor = choice("GIMP", "Open with Editor");
+        let editor = choice("GIMP", "Open with a Much Longer Editor Name");
         let others = gio::Menu::new();
         others.append(Some("Another Application…"), Some("win.choose"));
         let door = gio::MenuItem::new_submenu(Some("Open With"), &others);
@@ -1877,7 +1878,7 @@ fn inline_choice_renames_its_row() {
         let said = || {
             subtree(root)
                 .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
-                .find(|label| label.label().starts_with("Open with"))
+                .find(|label| label.is_child_visible() && label.label().starts_with("Open with"))
                 .map(|label| label.label().to_string())
         };
         let choices: Vec<gtk::Widget> = subtree(root)
@@ -1900,9 +1901,18 @@ fn inline_choice_renames_its_row() {
                 .expect("the choice hears the keyboard");
             controller.emit_by_name::<()>(signal, &[]);
         };
+        let row = subtree(root)
+            .find(|widget| widget.has_css_class("big-menu-inline-row"))
+            .expect("the inline row");
+        let width = || row.measure(gtk::Orientation::Horizontal, -1).1;
+        let at_rest = width();
         assert_eq!(said().as_deref(), Some("Open with Viewer"));
         focus(&choices[1], "enter");
-        assert_eq!(said().as_deref(), Some("Open with Editor"));
+        assert_eq!(
+            said().as_deref(),
+            Some("Open with a Much Longer Editor Name")
+        );
+        assert_eq!(width(), at_rest, "the row keeps its width");
         focus(&choices[1], "leave");
         assert_eq!(said().as_deref(), Some("Open with Viewer"));
         let door = subtree(root)

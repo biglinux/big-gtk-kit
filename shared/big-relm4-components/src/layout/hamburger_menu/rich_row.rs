@@ -303,6 +303,8 @@ pub(super) fn build_inline(
     // The primary row's text and what it says at rest, for choices that
     // rename it while pointed at.
     let mut said: Option<(gtk::Label, String)> = None;
+    // Everything the row comes to say, so it can be as wide as the widest.
+    let mut sayings: Vec<String> = Vec::new();
     match primary.and_then(|index| menu_model_action_item(section, index)) {
         // The row runs its own verb: "Open" fills it, the applications that
         // can open instead sit at its end.
@@ -348,6 +350,7 @@ pub(super) fn build_inline(
             super::cascade::attach(build, &button, &door, &submenu);
             if let (Some((label, rest)), Some(pointed)) = (&said, &door.row_label) {
                 rename_while_pointed(button.upcast_ref(), label, rest, pointed, None);
+                sayings.push(pointed.clone());
             }
             row.append(&button);
             continue;
@@ -372,6 +375,7 @@ pub(super) fn build_inline(
                     button.add_css_class("chosen");
                 }
                 rename_while_pointed(&button, label, rest, pointed, Some(&item.label));
+                sayings.push(pointed.clone());
             }
             _ => {
                 button.add_css_class("circular");
@@ -380,7 +384,41 @@ pub(super) fn build_inline(
         }
         row.append(&button);
     }
+    if let Some((label, _)) = &said {
+        hold_widest(label, &sayings);
+    }
     row
+}
+
+/// Keep `label` as wide as the widest of what it says and `sayings`: a row
+/// that renames itself under the pointer must not resize its menu. Unseen
+/// copies of each saying share a homogeneous stack with it, so the width
+/// follows whatever font and style the menu gives them.
+fn hold_widest(label: &gtk::Label, sayings: &[String]) {
+    let Some(column) = label.parent().and_downcast::<gtk::Box>() else {
+        return;
+    };
+    let stack = gtk::Stack::builder()
+        .hhomogeneous(true)
+        .vhomogeneous(false)
+        .build();
+    column.insert_child_after(&stack, label.prev_sibling().as_ref());
+    column.remove(label);
+    stack.add_child(label);
+    for saying in sayings {
+        let copy = gtk::Label::new(Some(saying));
+        copy.set_xalign(label.xalign());
+        copy.set_css_classes(
+            &label
+                .css_classes()
+                .iter()
+                .map(glib::GString::as_str)
+                .collect::<Vec<_>>(),
+        );
+        copy.set_accessible_role(gtk::AccessibleRole::Presentation);
+        stack.add_child(&copy);
+    }
+    stack.set_visible_child(label);
 }
 
 /// The label inside `row` that shows `text`.
