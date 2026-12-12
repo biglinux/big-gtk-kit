@@ -20,8 +20,9 @@ mod stream;
 pub use journal::{load_durable_job_journal, persist_durable_job_journal, persist_job_journal};
 pub use lifecycle::{MicrodaemonClientLease, MicrodaemonIdleExit, MicrodaemonJobLease};
 pub use socket::{
-    bind_owner_socket, connect_socket, current_effective_user_id, is_current_user_peer,
-    peer_process_id, prepare_owner_directory, runs_under_user_manager, user_runtime_directory,
+    PeerCredentials, bind_owner_socket, connect_socket, current_effective_user_id,
+    is_current_user_peer, peer_credentials, peer_process_id, prepare_owner_directory,
+    runs_under_user_manager, user_runtime_directory,
 };
 pub use stream::{MicrodaemonStreamFrame, MicrodaemonStreamRetention, payload_bytes};
 
