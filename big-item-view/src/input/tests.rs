@@ -374,6 +374,29 @@ fn hover_answers_presenter_action() {
     );
 }
 
+/// The pointer on a cover is not on its item: covering the hovered item
+/// ends its hover, and moving over the cover starts none.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn cover_ends_hover() {
+    let (view, _selection, window) = shown_view();
+    let told = Rc::new(RefCell::new(Vec::new()));
+    view.connect_hover({
+        let told = Rc::clone(&told);
+        move |_, hovered| {
+            told.borrow_mut()
+                .push(hovered.map(|(position, _)| position))
+        }
+    });
+    let motion: gtk::EventControllerMotion = controller(&view);
+    let (x, y) = middle(&view, 1);
+    motion.emit_by_name::<()>("motion", &[&x, &y]);
+    view.cover(1, &gtk::Button::with_label("Undo"));
+    motion.emit_by_name::<()>("motion", &[&(x + 1.0), &y]);
+    assert_eq!(*told.borrow(), [Some(1), None]);
+    window.destroy();
+}
+
 /// Without preload the dragged value waits for the drop, whichever of the two
 /// calls comes first.
 #[gtk::test]

@@ -596,26 +596,11 @@ fn install_motion(view: &ItemView) {
         let Some(view) = weak.upgrade() else {
             return;
         };
-        let position = x.and_then(|(x, y)| view.position_at(x, y));
-        let imp = view.imp();
-        if imp.hover.replace(position) == position {
-            return;
-        }
-        view.queue_draw();
-        let (position, rect) = match position.and_then(|p| Some((p, view.item_rect(p)?))) {
-            Some((p, rect)) => (p, rect),
-            None => (gtk::INVALID_LIST_POSITION, graphene::Rect::zero()),
-        };
-        view.emit_by_name::<()>(
-            "hover",
-            &[
-                &position,
-                &f64::from(rect.x()),
-                &f64::from(rect.y()),
-                &f64::from(rect.width()),
-                &f64::from(rect.height()),
-            ],
-        );
+        // The pointer on a cover is on the widget laid there, not its item.
+        let position = x
+            .and_then(|(x, y)| view.position_at(x, y))
+            .filter(|position| view.covered() != Some(*position));
+        view.set_hover(position);
     };
     let hovered = Rc::new(hovered);
     let on_motion = Rc::clone(&hovered);

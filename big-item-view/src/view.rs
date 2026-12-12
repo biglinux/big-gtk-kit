@@ -544,8 +544,34 @@ impl ItemView {
         self.imp()
             .cover
             .replace(Some((Cell::new(position), item, widget.clone().upcast())));
+        if self.imp().hover.get() == Some(position) {
+            self.set_hover(None);
+        }
         self.refresh(position..position + 1);
         self.queue_allocate();
+    }
+
+    /// The item under the pointer is `position` now; `hover` tells of a
+    /// change.
+    pub(crate) fn set_hover(&self, position: Option<u32>) {
+        if self.imp().hover.replace(position) == position {
+            return;
+        }
+        self.queue_draw();
+        let (position, rect) = match position.and_then(|p| Some((p, self.item_rect(p)?))) {
+            Some((p, rect)) => (p, rect),
+            None => (gtk::INVALID_LIST_POSITION, graphene::Rect::zero()),
+        };
+        self.emit_by_name::<()>(
+            "hover",
+            &[
+                &position,
+                &f64::from(rect.x()),
+                &f64::from(rect.y()),
+                &f64::from(rect.width()),
+                &f64::from(rect.height()),
+            ],
+        );
     }
 
     /// Take the cover away and draw its item again.
