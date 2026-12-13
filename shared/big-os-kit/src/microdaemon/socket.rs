@@ -79,6 +79,41 @@ pub fn connect_socket(socket_path: &Path) -> io::Result<UnixStream> {
     through_short_path(socket_path, |path| UnixStream::connect(path))
 }
 
+/// Connect to the daemon socket at `socket_path` once it is what
+/// [`bind_owner_socket`] makes: a socket, this user's, open to nobody else,
+/// with a process of this user's at the other end. A file another user put
+/// there, or one that grew group or other rights, is refused before anything
+/// is sent to it; the path's metadata alone does not say who answers.
+///
+/// # Errors
+///
+/// `InvalidData` for anything but a socket, `PermissionDenied` for a socket
+/// not private to this user or a peer of another user's, else the error of
+/// reading it or connecting.
+pub fn connect_owner_socket(socket_path: &Path) -> io::Result<UnixStream> {
+    let metadata = fs::symlink_metadata(socket_path)?;
+    if !metadata.file_type().is_socket() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the daemon's path is not a socket",
+        ));
+    }
+    if metadata.uid() != current_effective_user_id() || metadata.mode() & 0o077 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the daemon's socket is not private to this user",
+        ));
+    }
+    let stream = connect_socket(socket_path)?;
+    if !is_current_user_peer(&stream)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the daemon at the socket belongs to another user",
+        ));
+    }
+    Ok(stream)
+}
+
 /// `sun_path` holds 107 path bytes. A longer path is passed as
 /// `/proc/self/fd/N/NAME`, through a descriptor of its directory, which names
 /// the same file.
@@ -448,6 +483,34 @@ mod tests {
 
         drop(client);
         drop(server);
+        drop(listener);
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    /// Guards: security refusal: a client talks only to a socket of its own
+    /// user's that nobody else may open.
+    #[test]
+    fn owner_socket_connect_refuses_others() {
+        let path = socket_path("owner-connect");
+        let listener = bind_owner_socket(&path).expect("bind owner socket");
+        let client = connect_owner_socket(&path).expect("a private socket connects");
+        let (server, _) = listener.accept().expect("accept");
+        drop((client, server));
+        fs::set_permissions(&path, Permissions::from_mode(0o660)).expect("widen the socket");
+        assert_eq!(
+            connect_owner_socket(&path)
+                .map(drop)
+                .map_err(|error| error.kind()),
+            Err(io::ErrorKind::PermissionDenied)
+        );
+        let plain = path.with_file_name("plain");
+        fs::write(&plain, b"").expect("a plain file");
+        assert_eq!(
+            connect_owner_socket(&plain)
+                .map(drop)
+                .map_err(|error| error.kind()),
+            Err(io::ErrorKind::InvalidData)
+        );
         drop(listener);
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
