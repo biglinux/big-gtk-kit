@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 BigLinux contributors
 // SPDX-License-Identifier: MIT
 
-//! Flat icon-button constructors with accessibility set by construction.
+//! Button constructors with accessibility set by construction.
 //!
-//! Callers receive a plain [`gtk::Button`], [`gtk::ToggleButton`], or
+//! The icon-only ones return a plain [`gtk::Button`], [`gtk::ToggleButton`], or
 //! [`gtk::MenuButton`] carrying the `flat` CSS class, a tooltip, and an
 //! accessible label set via [`gtk::accessible::Property::Label`], so screen
-//! readers announce the icon-only control.
+//! readers announce the icon-only control. [`labeled_button`] shows its word
+//! beside the icon, which names it.
 //!
 //! Callers own i18n: pass an already-translated `label`.
 
@@ -56,6 +57,20 @@ pub fn flat_icon_menu_button(icon: &str, label: &str) -> gtk::MenuButton {
     button
 }
 
+/// A button showing `icon` with the word `label` beside it, as libadwaita's
+/// [`adw::ButtonContent`] lays them out; the word is its accessible name. Style
+/// classes and a tooltip are the caller's.
+pub fn labeled_button(icon: &str, label: &str) -> gtk::Button {
+    gtk::Button::builder()
+        .child(
+            &adw::ButtonContent::builder()
+                .icon_name(icon)
+                .label(label)
+                .build(),
+        )
+        .build()
+}
+
 /// Send `input()` to `sender` each time `button` is clicked. A component that
 /// is gone takes no message, so a closed receiver drops it.
 pub fn send_on_click<T: 'static>(
@@ -72,6 +87,19 @@ pub fn send_on_click<T: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labeled_button_shows_icon_and_word() {
+        big_testkit::harness::require_gtk_test(|| {
+            let button = labeled_button("edit-undo-symbolic", "Undo");
+            let content = button
+                .child()
+                .and_downcast::<adw::ButtonContent>()
+                .expect("an icon and a word");
+            assert_eq!(content.icon_name(), "edit-undo-symbolic");
+            assert_eq!(content.label(), "Undo");
+        });
+    }
 
     #[test]
     fn click_sends_input() {
