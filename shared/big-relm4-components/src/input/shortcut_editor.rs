@@ -335,6 +335,7 @@ impl Component for BigShortcutEditor {
                     continue;
                 }
                 let row = adw::ActionRow::builder()
+                    .use_markup(false)
                     .title(fixed.title.as_str())
                     .build();
                 let label = gtk::Label::new(Some(&accels.join("  ")));
@@ -397,6 +398,7 @@ fn shortcut_row(
     sender: &ComponentSender<BigShortcutEditor>,
 ) -> BigShortcutRow {
     let row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(entry.title.as_str())
         .build();
     let current_label = gtk::Label::builder()
@@ -1251,6 +1253,17 @@ mod tests {
             ),
             Some(String::new())
         );
+    }
+
+    /// A product's action title ("Save & Close") is shown as written.
+    #[test]
+    fn titles_are_plain_text() {
+        big_testkit::harness::require_gtk_test(|| {
+            use relm4::ComponentController;
+            let (editor, window, _) = shown_editor();
+            assert!(editor.model().rows.iter().all(|row| !row.row.uses_markup()));
+            window.destroy();
+        });
     }
 
     #[test]
