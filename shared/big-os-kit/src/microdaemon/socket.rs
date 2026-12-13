@@ -131,10 +131,7 @@ pub fn prepare_owner_directory(directory: &Path) -> io::Result<()> {
 /// Returns the [`prepare_owner_directory`] error when the fallback directory
 /// cannot be created or is not the current user's.
 pub fn user_runtime_directory() -> io::Result<PathBuf> {
-    if let Some(directory) = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-    {
+    if let Some(directory) = crate::settings::runtime_dir_checked() {
         return Ok(directory);
     }
     let fallback = crate::settings::cache_home().join("biglinux-runtime");
@@ -150,9 +147,9 @@ pub fn user_runtime_directory() -> io::Result<PathBuf> {
 /// journal and Trash.
 #[must_use]
 pub fn runs_under_user_manager() -> bool {
-    std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|runtime| {
+    crate::settings::runtime_dir_checked().is_some_and(|runtime| {
         belongs_to_user_manager(
-            Path::new(&runtime),
+            &runtime,
             std::env::var_os("DBUS_SESSION_BUS_ADDRESS").as_deref(),
             current_effective_user_id(),
         )

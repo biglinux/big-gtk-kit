@@ -110,6 +110,14 @@ pub fn state_home_checked() -> Option<PathBuf> {
     )
 }
 
+/// This session's runtime folder, `XDG_RUNTIME_DIR`, or nothing when it is
+/// unset, empty or relative. Nothing stands in for it: a socket, a marker or
+/// a private file put anywhere else outlives the session or is shared.
+#[must_use]
+pub fn runtime_dir_checked() -> Option<PathBuf> {
+    xdg_dir(std::env::var_os("XDG_RUNTIME_DIR"), None, "")
+}
+
 /// The home folder: `$HOME` when set, else the one the user database names,
 /// as GLib finds it. `None` when that is not an absolute path.
 #[must_use]
@@ -709,6 +717,12 @@ mod tests {
             Some(PathBuf::from("/home/test/.config"))
         );
         assert_eq!(xdg_dir(None, Some("relative".into()), ".cache"), None);
+        // The runtime folder has no home fallback.
+        assert_eq!(xdg_dir(Some("run/user/1000".into()), None, ""), None);
+        assert_eq!(
+            xdg_dir(Some("/run/user/1000".into()), None, ""),
+            Some(PathBuf::from("/run/user/1000"))
+        );
     }
 
     #[test]

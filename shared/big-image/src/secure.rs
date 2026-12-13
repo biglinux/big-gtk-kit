@@ -454,7 +454,7 @@ fn link_private_decode_path(source_path: &Path, file: File) -> std::io::Result<S
 }
 
 fn create_private_directory() -> std::io::Result<std::path::PathBuf> {
-    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
+    let runtime_dir = big_os_kit::settings::runtime_dir_checked();
     let mut last_error = None;
     for base in runtime_dir.into_iter().chain([std::env::temp_dir()]) {
         if !base.is_absolute() {
