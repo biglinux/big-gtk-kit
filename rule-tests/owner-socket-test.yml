@@ -1,0 +1,10 @@
+id: owner-socket
+valid:
+  - |
+    fn listed(path: &std::path::Path) -> bool { path.is_file() }
+  - |
+    #[cfg(test)]
+    mod tests { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }
+invalid:
+  - |
+    fn private(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() }
