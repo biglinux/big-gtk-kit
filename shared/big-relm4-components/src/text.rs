@@ -79,6 +79,22 @@ fn decimal_with_mark(value: f64, mark: char) -> String {
     format!("{value:.1}").replacen('.', mark.encode_utf8(&mut [0; 4]), 1)
 }
 
+/// `folder` with the home folder `home` written as `~`, as a person reads a
+/// place: `~` for the home folder itself, `~/Documents` inside it, the whole
+/// path elsewhere. A home of `/` abbreviates nothing, or every path would
+/// read as inside it.
+#[must_use]
+pub fn home_relative(folder: &std::path::Path, home: &std::path::Path) -> String {
+    let inside = (home != std::path::Path::new("/"))
+        .then(|| folder.strip_prefix(home).ok())
+        .flatten();
+    match inside {
+        Some(inside) if inside.as_os_str().is_empty() => "~".to_owned(),
+        Some(inside) => format!("~/{}", inside.display()),
+        None => folder.display().to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +133,17 @@ mod tests {
         assert_eq!(decimal_with_mark(628.04, ','), "628,0");
         assert_eq!(decimal_with_mark(1.56, '.'), "1.6");
         assert_eq!(decimal_with_mark(12.0, ','), "12,0");
+    }
+
+    #[test]
+    fn home_written_as_tilde() {
+        use std::path::Path;
+        let home = Path::new("/home/ana");
+        let shown = |folder: &str| home_relative(Path::new(folder), home);
+        assert_eq!(shown("/home/ana"), "~");
+        assert_eq!(shown("/home/ana/Documentos/notas"), "~/Documentos/notas");
+        assert_eq!(shown("/home/anabela"), "/home/anabela");
+        assert_eq!(shown("/etc"), "/etc");
+        assert_eq!(home_relative(Path::new("/etc"), Path::new("/")), "/etc");
     }
 }
