@@ -724,6 +724,16 @@ pub fn find_program_in(program: &str, path: &std::ffi::OsStr) -> Option<std::pat
         .find(|candidate| crate::file_io::is_executable_file(candidate))
 }
 
+/// The program `name` beside this process's executable, when a file of that
+/// name is there: a package installs a program's helpers beside it, and a
+/// build tree holds them side by side. `None` otherwise; the caller names
+/// where else to look.
+#[must_use]
+pub fn beside_this_program(name: &str) -> Option<std::path::PathBuf> {
+    let beside = std::env::current_exe().ok()?.parent()?.join(name);
+    beside.is_file().then_some(beside)
+}
+
 /// Set by big-host beside `GSK_RENDERER` when it chose GTK's renderer for the
 /// desktop alone: GL, after a hang out of video memory on Vulkan.
 pub const DESKTOP_RENDERER: &str = "BIG_HOST_GSK_RENDERER";
