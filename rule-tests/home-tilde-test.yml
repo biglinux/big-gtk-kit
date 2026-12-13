@@ -1,0 +1,12 @@
+id: home-tilde
+valid:
+  - |
+    fn other(count: usize) -> String { format!("{count} ~/") }
+  - |
+    #[cfg(test)]
+    mod tests { fn shown(rest: &str) -> String { format!("~/{rest}") } }
+invalid:
+  - |
+    fn named(rest: &str) -> String { format!("~/{rest}") }
+  - |
+    fn shown(inside: &std::path::Path) -> String { format!("~/{}", inside.display()) }

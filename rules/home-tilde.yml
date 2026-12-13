@@ -1,0 +1,28 @@
+id: home-tilde
+language: Rust
+severity: error
+message: Write the home folder as ~ with big_relm4_components::text::home_relative
+note: One rule writes the home folder itself as ~, a place inside it as ~/…, and leaves every path alone when the home is /.
+# The owners live in the shared crates; the kit's own crates sit below them.
+files:
+  - shared/**
+rule:
+  kind: macro_invocation
+  regex: '^format!\s*\(\s*"~/'
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(test\)'
+        stopBy:
+          not:
+            any:
+              - kind: attribute_item
+              - kind: line_comment
+              - kind: block_comment
+ignores:
+  - "**/tests/**"
+  - "**/*tests.rs"
+  - shared/big-relm4-components/src/text.rs
