@@ -88,7 +88,18 @@ pub fn installed_path(running: &Path) -> Option<&str> {
 /// or 3 a route of its own.
 #[cfg(feature = "bus-caller")]
 pub fn runs_installed(pid: u32, path: &str) -> bool {
-    let exe = format!("/proc/{pid}/exe");
+    runs_installed_file(Path::new("/proc"), pid, path) && loads_no_foreign_code(pid)
+}
+
+/// The file half of [`runs_installed`], for a service with no session to ask
+/// about the environment (a root service): `pid`, under the proc tree `proc`,
+/// runs the file at the installed `path` or one an upgrade unlinked, owned by
+/// root and writable by nobody else. A root-owned program mounted over `path`
+/// in the caller's own namespace is another file here, and refused.
+#[cfg(feature = "bus-caller")]
+#[must_use]
+pub fn runs_installed_file(proc: &Path, pid: u32, path: &str) -> bool {
+    let exe = proc.join(pid.to_string()).join("exe");
     std::fs::read_link(&exe).is_ok_and(|running| installed_path(&running) == Some(path))
         && std::fs::metadata(&exe).is_ok_and(|running| {
             std::fs::metadata(path).is_ok_and(|installed| {
@@ -96,7 +107,6 @@ pub fn runs_installed(pid: u32, path: &str) -> bool {
                 installed_file(running.uid(), running.mode(), same, running.nlink())
             })
         })
-        && loads_no_foreign_code(pid)
 }
 
 /// Whether the running file is root's, writable by nobody else, and the file
