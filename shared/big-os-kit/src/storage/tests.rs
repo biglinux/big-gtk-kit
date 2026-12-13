@@ -1231,3 +1231,28 @@ fn try_lock_refuses_while_held() {
     assert!(BigStorageFileLock::try_acquire(&target).is_ok());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A file's `user.` attributes read back byte for byte, other namespaces left
+/// out, and a missing attribute reads as none.
+#[test]
+fn user_attributes_read_back() {
+    let dir = storage_test_dir("user-attributes");
+    let file = dir.join("nota.txt");
+    fs::write(&file, b"x").unwrap();
+    let tags = b"trabalho,caf\xe9";
+    if let Err(error) = rustix::fs::setxattr(&file, c"user.xdg.tags", tags, XattrFlags::empty()) {
+        let _ = fs::remove_dir_all(&dir);
+        panic!(
+            "the test folder keeps no user attributes ({}); set TMPDIR to one that does",
+            std::io::Error::from(error)
+        );
+    }
+    let found = user_attributes(&file).unwrap();
+    assert_eq!(found, [(c"user.xdg.tags".to_owned(), tags.to_vec())]);
+    assert_eq!(
+        attribute_of(&file, c"user.xdg.tags").unwrap().as_deref(),
+        Some(&tags[..])
+    );
+    assert_eq!(attribute_of(&file, c"user.xdg.origin.url").unwrap(), None);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -604,6 +604,58 @@ fn attribute_value(
     }
 }
 
+/// The `user.` extended attributes of `path` itself, a link's own and never
+/// its target's: name and value. Empty where the filesystem keeps none. The
+/// attributes of other namespaces are left out: they need privileges to set.
+///
+/// # Errors
+///
+/// Returns the error of listing or reading them, other than the filesystem
+/// keeping none.
+#[cfg(target_os = "linux")]
+pub fn user_attributes(path: &Path) -> std::io::Result<Vec<(std::ffi::CString, Vec<u8>)>> {
+    use std::ffi::CStr;
+    let names = xattr_buffer(
+        || rustix::fs::llistxattr_query(path),
+        |buffer| rustix::fs::llistxattr(path, buffer),
+    )?;
+    let mut found = Vec::new();
+    for name in names
+        .split(|byte| *byte == 0)
+        .filter(|name| name.starts_with(b"user."))
+    {
+        let name = CStr::from_bytes_with_nul(&[name, &[0]].concat())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?
+            .to_owned();
+        if let Some(value) = attribute_of(path, &name)? {
+            found.push((name, value));
+        }
+    }
+    Ok(found)
+}
+
+/// The value of the extended attribute `name` of `path` itself, a link's own;
+/// `None` when it has none, holds an empty value, or the filesystem keeps none.
+///
+/// # Errors
+///
+/// Returns the error of reading it, other than its absence.
+#[cfg(target_os = "linux")]
+pub fn attribute_of(path: &Path, name: &std::ffi::CStr) -> std::io::Result<Option<Vec<u8>>> {
+    let value = xattr_buffer(
+        || rustix::fs::lgetxattr_query(path, name),
+        |buffer| rustix::fs::lgetxattr(path, name, buffer),
+    );
+    match value {
+        Ok(value) if value.is_empty() => Ok(None),
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.raw_os_error() == Some(rustix::io::Errno::NODATA.raw_os_error()) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Ask an xattr call its size with `query`, then `fill` a buffer that large,
 /// again while the attributes grow between the two.
 #[cfg(target_os = "linux")]
