@@ -1,0 +1,20 @@
+id: percent-decode
+language: Rust
+severity: error
+message: Decode %XX escapes with big_os_kit::uri_path::percent_decoded
+note: One decoder refuses a short escape or a sign ("%+1") the same way for every URI, .trashinfo and file list.
+# The owners live in the shared crates; the kit's own crates sit below them.
+files:
+  - shared/**
+rule:
+  kind: if_expression
+  all:
+    - has:
+        field: condition
+        regex: "(b'%'|'%')$"
+    - has:
+        field: consequence
+        stopBy: end
+        regex: '^(to_digit|from_str_radix|hex|hex_value)$'
+ignores:
+  - shared/big-os-kit/src/uri_path.rs
