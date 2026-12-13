@@ -1178,6 +1178,19 @@ fn leading_strip_becomes_page_header() {
             "the band reaches the popover edge"
         );
         assert_eq!(header.margin_end(), 0, "the band reaches the popover edge");
+        // Verbs in the band read as a row: icon beside word, as below it.
+        let verb = subtree(header.upcast_ref::<gtk::Widget>())
+            .find_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .expect("a verb button");
+        assert!(
+            verb.has_css_class(action_row::MENU_ROW_CSS_CLASS),
+            "a row's height and weight"
+        );
+        let content = verb
+            .child()
+            .and_downcast::<gtk::Box>()
+            .expect("icon and word");
+        assert_eq!(content.orientation(), gtk::Orientation::Horizontal);
         assert_eq!(
             vertical_separator_count(&header),
             1,
@@ -1641,7 +1654,12 @@ fn strip_door_is_closed_popup() {
             ],
         );
         let popover = build_menu_model_action_popover_menu(&menu, &popover_labels(), &[], &[]);
-        let door = find_button_with_label(popover.upcast_ref(), "More").expect("the strip's door");
+        // Beside verbs the door is the arrow alone, named for what it opens.
+        let door = subtree(popover.upcast_ref::<gtk::Widget>())
+            .find(|widget| {
+                widget.is::<gtk::Button>() && widget.tooltip_text().as_deref() == Some("More")
+            })
+            .expect("the strip's door");
         assert!(gtk::test_accessible_has_property(
             &door,
             gtk::AccessibleProperty::HasPopup

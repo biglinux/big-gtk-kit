@@ -70,7 +70,9 @@ pub(super) fn build_strip(
             matches!(item.selection, BigMenuActionSelection::Radio { .. })
         })
     });
-    let verbs = placement == StripPlacement::Row && !is_choice;
+    // Verbs read as a menu row wherever they stand, the page's header band
+    // included: icon beside word, a row's height and weight.
+    let verbs = !is_choice;
     match placement {
         StripPlacement::Row if verbs => strip.add_css_class("big-menu-verb-row"),
         StripPlacement::Row => {
