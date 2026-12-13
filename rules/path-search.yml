@@ -1,0 +1,36 @@
+id: path-search
+language: Rust
+severity: error
+message: Find a program with big_os_kit::subprocess::find_program (or program_on_path for a yes or no)
+note: The owner skips relative PATH entries, which name the working directory, and asks for an executable file, the same way for every lookup.
+# The owners live in the shared crates; the kit's own crates sit below them.
+files:
+  - shared/**
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        regex: '(^|::)var(_os)?$'
+    - has:
+        field: arguments
+        has:
+          kind: string_literal
+          regex: '^"PATH"$'
+    - not:
+        inside:
+          stopBy: end
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: 'cfg\(test\)'
+            stopBy:
+              not:
+                any:
+                  - kind: attribute_item
+                  - kind: line_comment
+                  - kind: block_comment
+ignores:
+  - "**/tests/**"
+  - "**/*tests.rs"
+  - shared/big-os-kit/src/subprocess.rs
