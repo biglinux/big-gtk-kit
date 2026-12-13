@@ -22,3 +22,20 @@ pub fn offer_activation(row: &impl IsA<gtk::ListBoxRow>) {
     actions.add_action(&action);
     row.as_ref().insert_action_group("row", Some(&actions));
 }
+
+/// Activate `item` when its `row` is clicked once, as a list view does with
+/// `single-click-activate`, which would also select the row under a passing
+/// pointer, so Enter would pick that row.
+pub fn activate_on_one_click(item: &gtk::ListItem, row: &impl IsA<gtk::Widget>) {
+    let click = gtk::GestureClick::new();
+    let item = item.downgrade();
+    click.connect_released(move |gesture, presses, _, _| {
+        let (Some(item), Some(row)) = (item.upgrade(), gesture.widget()) else {
+            return;
+        };
+        if presses == 1 {
+            let _ = row.activate_action("list.activate-item", Some(&item.position().to_variant()));
+        }
+    });
+    row.as_ref().add_controller(click);
+}

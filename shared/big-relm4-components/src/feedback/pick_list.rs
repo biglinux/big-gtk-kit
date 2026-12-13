@@ -378,20 +378,7 @@ fn row_factory() -> gtk::SignalListItemFactory {
         let column = gtk::Box::new(gtk::Orientation::Vertical, 2);
         column.append(&heading);
         column.append(&line);
-        // One click opens a row. Not `single-click-activate`: that also makes
-        // hovering select, so Enter would pick the row under the pointer.
-        let click = gtk::GestureClick::new();
-        let weak_item = item.downgrade();
-        click.connect_released(move |gesture, presses, _, _| {
-            let (Some(item), Some(widget)) = (weak_item.upgrade(), gesture.widget()) else {
-                return;
-            };
-            if presses == 1 {
-                let _ = widget
-                    .activate_action("list.activate-item", Some(&item.position().to_variant()));
-            }
-        });
-        column.add_controller(click);
+        big_gtk_kit::list::activate_on_one_click(item, &column);
         item.set_child(Some(&column));
     });
     factory.connect_bind(|_, item| {
