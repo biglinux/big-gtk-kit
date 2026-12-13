@@ -55,3 +55,36 @@ pub fn flat_icon_menu_button(icon: &str, label: &str) -> gtk::MenuButton {
     big_gtk_kit::tooltip::name_control(&button, label);
     button
 }
+
+/// Send `input()` to `sender` each time `button` is clicked. A component that
+/// is gone takes no message, so a closed receiver drops it.
+pub fn send_on_click<T: 'static>(
+    button: &impl IsA<gtk::Button>,
+    sender: &relm4::Sender<T>,
+    input: impl Fn() -> T + 'static,
+) {
+    let sender = sender.clone();
+    button.connect_clicked(move |_| {
+        let _ = sender.send(input());
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn click_sends_input() {
+        big_testkit::harness::require_gtk_test(|| {
+            let (sender, receiver) = relm4::channel::<u8>();
+            let button = gtk::Button::new();
+            send_on_click(&button, &sender, || 7);
+            button.emit_clicked();
+            button.emit_clicked();
+            drop(sender);
+            drop(button);
+            assert_eq!(receiver.recv_sync(), Some(7));
+            assert_eq!(receiver.recv_sync(), Some(7));
+        });
+    }
+}
