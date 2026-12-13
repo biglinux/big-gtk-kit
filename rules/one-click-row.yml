@@ -1,0 +1,10 @@
+id: one-click-row
+language: Rust
+severity: error
+message: Open a list row on one click with big_gtk_kit::list::activate_on_one_click
+note: One click activates the row without single-click-activate, which would select the row under a passing pointer.
+rule:
+  kind: string_literal
+  regex: '^"list\.activate-item"$'
+ignores:
+  - src/list.rs

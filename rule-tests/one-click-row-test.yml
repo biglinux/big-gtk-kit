@@ -1,0 +1,5 @@
+id: one-click-row
+valid:
+  - 'fn f(row: &gtk::Widget) { let _ = row.activate_action("win.open", None); }'
+invalid:
+  - 'fn f(row: &gtk::Widget, at: u32) { let _ = row.activate_action("list.activate-item", Some(&at.to_variant())); }'
