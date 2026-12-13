@@ -1,0 +1,11 @@
+id: clock-text
+valid:
+  - |
+    fn always_hours(h: u64, m: u64, s: u64) -> String { format!("{}:{:02}:{:02}", h, m, s) }
+  - |
+    fn time_of_day(h: u64, m: u64) -> String { format!("{h:02}:{m:02}") }
+invalid:
+  - |
+    fn named(minutes: u64, seconds: u64) -> String { format!("{minutes}:{seconds:02}") }
+  - |
+    fn positional(m: u64, s: u64) -> String { format!("{}:{:02}", m, s) }
