@@ -1256,3 +1256,25 @@ fn user_attributes_read_back() {
     assert_eq!(attribute_of(&file, c"user.xdg.origin.url").unwrap(), None);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn known_entries_skip_unknown() {
+    #[derive(Deserialize, Debug, PartialEq)]
+    #[serde(rename_all = "kebab-case")]
+    enum Kind {
+        Ssh,
+        Smb,
+    }
+    #[derive(Deserialize, Debug)]
+    struct Document {
+        #[serde(deserialize_with = "super::known_entries")]
+        kinds: Vec<Kind>,
+    }
+    let read = |text: &str| serde_json::from_str::<Document>(text).map(|document| document.kinds);
+    assert_eq!(
+        read(r#"{"kinds":["ssh","nfs",3,"smb"]}"#).unwrap(),
+        [Kind::Ssh, Kind::Smb]
+    );
+    assert_eq!(read(r#"{"kinds":[]}"#).unwrap(), []);
+    assert!(read(r#"{"kinds":"ssh"}"#).is_err());
+}

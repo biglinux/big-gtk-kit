@@ -1,0 +1,15 @@
+id: known-entries
+valid:
+  - |
+    fn read(items: Vec<serde_json::Value>) -> Vec<Row> {
+        items.into_iter().filter_map(|item| Row::deserialize(item).ok().filter(Row::shown)).collect()
+    }
+invalid:
+  - |
+    fn read(items: Vec<serde_json::Value>) -> Vec<Row> {
+        items.into_iter().filter_map(|item| Row::deserialize(item).ok()).collect()
+    }
+  - |
+    fn read(items: Vec<Vec<serde_json::Value>>) -> Vec<Vec<Row>> {
+        items.into_iter().map(|column| column.into_iter().filter_map(|row| card::Row::deserialize(row).ok()).collect()).collect()
+    }

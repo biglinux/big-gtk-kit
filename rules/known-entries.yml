@@ -1,0 +1,11 @@
+id: known-entries
+language: Rust
+severity: error
+message: Read a stored list with big_os_kit::storage::known_entries
+note: One reader leaves out the entries another build wrote and keeps the rest, for every settings list.
+files:
+  - shared/**
+rule:
+  pattern: $LIST.filter_map(|$ENTRY| $TYPE::deserialize($ENTRY).ok())
+ignores:
+  - shared/big-os-kit/src/storage.rs

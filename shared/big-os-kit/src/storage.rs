@@ -915,5 +915,27 @@ impl<T: Serialize + DeserializeOwned> BigVersionedJsonStore<T> {
     }
 }
 
+/// The entries of a stored list this build can read, for
+/// `#[serde(deserialize_with = "big_os_kit::storage::known_entries")]`.
+///
+/// An entry another build wrote (a variant or a shape this one does not know)
+/// is left out instead of failing the whole document; a value that is not a
+/// list still fails.
+///
+/// # Errors
+///
+/// Returns the deserializer's error when the value is not a list.
+pub fn known_entries<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let written = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(written
+        .into_iter()
+        .filter_map(|entry| T::deserialize(entry).ok())
+        .collect())
+}
+
 #[cfg(test)]
 pub(crate) mod tests;
