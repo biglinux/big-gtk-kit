@@ -79,6 +79,18 @@ fn decimal_with_mark(value: f64, mark: char) -> String {
     format!("{value:.1}").replacen('.', mark.encode_utf8(&mut [0; 4]), 1)
 }
 
+/// `seconds` as a player or a timer shows them: `4:05` under an hour,
+/// `1:02:03` from one. The caller decides how a fraction rounds.
+#[must_use]
+pub fn clock(seconds: u64) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
 /// `folder` with the home folder `home` written as `~`, as a person reads a
 /// place: `~` for the home folder itself, `~/Documents` inside it, the whole
 /// path elsewhere. A home of `/` abbreviates nothing, or every path would
@@ -133,6 +145,15 @@ mod tests {
         assert_eq!(decimal_with_mark(628.04, ','), "628,0");
         assert_eq!(decimal_with_mark(1.56, '.'), "1.6");
         assert_eq!(decimal_with_mark(12.0, ','), "12,0");
+    }
+
+    #[test]
+    fn clock_shows_hours_only_past_one() {
+        assert_eq!(clock(0), "0:00");
+        assert_eq!(clock(65), "1:05");
+        assert_eq!(clock(3599), "59:59");
+        assert_eq!(clock(3600), "1:00:00");
+        assert_eq!(clock(3723), "1:02:03");
     }
 
     #[test]
