@@ -140,6 +140,32 @@ fn first_arrow_selects_first_item() {
     window.destroy();
 }
 
+/// An item the consumer selected with no cursor on the view (a file shown
+/// in its folder, a listing replaced under the cursor) is where the first
+/// arrow starts, and it walks on from it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn first_arrow_leaves_selected_item() {
+    let (window, view, _, model) = shown(100);
+    view.start_over();
+    model.select_item(5, true);
+    assert!(view.step_cursor(gtk::DirectionType::Right));
+    assert_eq!(view.cursor(), Some(6));
+    assert!(model.is_selected(6) && !model.is_selected(5));
+
+    // The focus coming back puts the cursor on the selected item.
+    gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+    view.start_over();
+    model.select_item(20, true);
+    view.grab_focus();
+    pump();
+    assert_eq!(view.cursor(), Some(20));
+    assert!(view.step_cursor(gtk::DirectionType::Right));
+    assert_eq!(view.cursor(), Some(21));
+    assert!(model.is_selected(21) && !model.is_selected(20));
+    window.destroy();
+}
+
 #[gtk::test]
 #[ignore = "needs a display"]
 fn cursor_follows_its_item() {

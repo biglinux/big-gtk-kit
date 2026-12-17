@@ -677,10 +677,16 @@ fn move_cursor(view: &ItemView, step: Step, ctrl: bool, shift: bool) -> bool {
     if n == 0 {
         return false;
     }
-    // With no cursor, or one only the focus placed, the first arrow takes
-    // the item it starts from: the first, or the one under the cursor.
-    let from = imp.cursor.get().unwrap_or(0);
+    // With no cursor the first arrow starts from the selected item, else the
+    // first. Starting on an item nobody chose (no cursor, or one only the
+    // focus placed), it takes that item; from a chosen one it walks on.
+    let from = imp
+        .cursor
+        .get()
+        .or_else(|| first_selected(view))
+        .unwrap_or(0);
     let lands_on_cursor = (imp.cursor.get().is_none() || imp.cursor_unvisited.get())
+        && !view.model().is_some_and(|model| model.is_selected(from))
         && matches!(step, Step::Previous | Step::Next | Step::Up | Step::Down);
     let target = if lands_on_cursor {
         from
@@ -956,17 +962,16 @@ fn install_focus(view: &ItemView) {
         let imp = view.imp();
         if imp.cursor.get().is_none() && imp.n_items() > 0 {
             // The first selected item, or the first item: never selecting it.
-            let first = view
-                .model()
-                .and_then(|model| {
-                    gtk::BitsetIter::init_first(&model.selection()).map(|(_, first)| first)
-                })
-                .unwrap_or(0);
-            imp.set_cursor(Some(first));
+            imp.set_cursor(Some(first_selected(&view).unwrap_or(0)));
             imp.cursor_unvisited.set(true);
         }
     });
     view.add_controller(focus);
+}
+
+fn first_selected(view: &ItemView) -> Option<u32> {
+    let model = view.model()?;
+    gtk::BitsetIter::init_first(&model.selection()).map(|(_, first)| first)
 }
 
 /// A spring-load timer, the item it waits on and where the pointer was.
