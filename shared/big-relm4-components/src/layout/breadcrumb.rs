@@ -9,6 +9,10 @@ use crate::layout::widget_container::children;
 use big_gtk_kit::tooltip::name_control;
 use gtk::prelude::*;
 
+/// A crumb as wide as its name: the theme's least button width left a
+/// one-letter crumb ("/") with a gap the other separators lack.
+const TRAIL_CSS: &str = ".path-bar > button { min-width: 0; }";
+
 /// A trail that keeps the current location visible and moves older locations
 /// into an overflow menu. Clones refer to the same widget tree.
 #[derive(Clone)]
@@ -23,6 +27,7 @@ impl BigBreadcrumbBar {
     /// `overflow_label` is the translated name of the ancestor-menu action.
     #[must_use]
     pub fn new(overflow_label: &str) -> Self {
+        crate::css::install(TRAIL_CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         // The class GTK's own path bar carries, which themes keep unfaced.
         bar.add_css_class("path-bar");
