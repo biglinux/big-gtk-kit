@@ -61,6 +61,9 @@ pub struct ItemView {
     pub(crate) anchor: Cell<Option<u32>>,
     pub(crate) hover: Cell<Option<u32>>,
     pub(crate) drop_target: Cell<Option<u32>>,
+    /// An item asked onto the screen while the layout counted another number
+    /// of items; the next allocation brings it.
+    pub(crate) reveal_after_layout: Cell<Option<u32>>,
     pub(crate) band: Cell<Option<layout::Rect>>,
     pub(crate) pending: Cell<Option<Pending>>,
     /// The item the last primary press landed on, and whether the model
@@ -151,6 +154,7 @@ impl Default for ItemView {
             anchor: Cell::new(None),
             hover: Cell::new(None),
             drop_target: Cell::new(None),
+            reveal_after_layout: Cell::new(None),
             band: Cell::new(None),
             pending: Cell::new(None),
             press_item: glib::WeakRef::new(),
@@ -437,6 +441,9 @@ impl WidgetImpl for ItemView {
         obj.place_editor();
         obj.place_cover();
         self.place_footer(flow, footer_at, width);
+        if let Some(position) = self.reveal_after_layout.take() {
+            crate::input::bring_into_view(&obj, position);
+        }
     }
 
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
@@ -713,6 +720,7 @@ impl ItemView {
         self.cursor_item.set(None);
         self.anchor.set(None);
         self.hover.set(None);
+        self.reveal_after_layout.set(None);
         // A press under way was on an item of the old model.
         self.pending.set(None);
         self.press_item.set(None);
@@ -798,6 +806,7 @@ impl ItemView {
         );
         remap(&self.hover);
         remap(&self.drop_target);
+        remap(&self.reveal_after_layout);
         match self
             .cursor
             .get()

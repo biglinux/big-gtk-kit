@@ -121,6 +121,24 @@ fn scroll_to_selects_and_focuses() {
     window.destroy();
 }
 
+/// An item asked for right after the model grew is brought on screen once
+/// the view has laid the new items out (a filter cleared, a folder reloaded).
+#[gtk::test]
+#[ignore = "needs a display"]
+fn scroll_to_after_growth() {
+    let (window, view, _, model) = shown(10);
+    let list = model.model().and_downcast::<gtk::StringList>().unwrap();
+    let names: Vec<String> = (10..5000).map(|i| format!("entry {i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    list.splice(10, 0, &refs);
+    view.scroll_to(4000, gtk::ListScrollFlags::empty());
+    assert!(
+        pump_until(|| view.visible_range().contains(&4000)),
+        "not brought on screen"
+    );
+    window.destroy();
+}
+
 /// Focus places the cursor on the first item without selecting it, and the
 /// first arrow selects that item rather than skipping it.
 #[gtk::test]
