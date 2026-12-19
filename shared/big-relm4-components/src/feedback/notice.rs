@@ -221,6 +221,21 @@ impl BigNotice {
     /// 560 pixels wide and `margin_bottom` above its edge: what it says
     /// covers part of the content for a while instead of moving it.
     pub fn float_in(&self, overlay: &gtk::Overlay, margin_bottom: i32) {
+        self.float(overlay, move |overlay_height, height| {
+            overlay_height - margin_bottom - height
+        });
+    }
+
+    /// [`Self::float_in`] under the top edge of `overlay`'s child instead,
+    /// `margin_top` below it: for content whose foot is where people type,
+    /// as in a terminal.
+    pub fn float_at_top(&self, overlay: &gtk::Overlay, margin_top: i32) {
+        self.float(overlay, move |_, _| margin_top);
+    }
+
+    /// Float the strip in `overlay`, centered, at the height `top` gives for
+    /// the overlay's height and the strip's.
+    fn float(&self, overlay: &gtk::Overlay, top: impl Fn(i32, i32) -> i32 + 'static) {
         self.banner.add_css_class(NOTICE_FLOATS_CSS_CLASS);
         self.banner.set_overflow(gtk::Overflow::Hidden);
         overlay.add_overlay(&self.banner);
@@ -237,7 +252,7 @@ impl BigNotice {
             let (_, height, _, _) = banner.measure(gtk::Orientation::Vertical, width);
             Some(gtk::gdk::Rectangle::new(
                 (overlay.width() - width) / 2,
-                overlay.height() - margin_bottom - height,
+                top(overlay.height(), height),
                 width,
                 height,
             ))
