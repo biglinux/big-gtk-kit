@@ -22,6 +22,10 @@ use big_gtk_kit::timer::OnceTimer;
 /// that nobody mistakes it for part of the window.
 pub const NOTICE_LINGER: Duration = Duration::from_secs(6);
 
+/// How long a confirmation offering an action stays: the sentence and then the
+/// way to its button ("Show in Folder") take longer than a sentence alone.
+pub const NOTICE_OFFER_LINGER: Duration = Duration::from_secs(10);
+
 /// On every notice strip.
 const NOTICE_CSS_CLASS: &str = "big-notice";
 
@@ -222,7 +226,7 @@ impl BigNotice {
     }
 
     /// [`Self::confirm`], offering `label` to do `offer` while it shows:
-    /// "Show in Folder".
+    /// "Show in Folder". It stays [`NOTICE_OFFER_LINGER`].
     pub fn confirm_offering(
         &self,
         message: &str,
@@ -344,6 +348,11 @@ impl BigNotice {
         self.stop_step_down();
         self.state.working.set(false);
         self.state.about.replace(about.map(str::to_owned));
+        let linger = if offer.is_some() {
+            NOTICE_OFFER_LINGER
+        } else {
+            NOTICE_LINGER
+        };
         let label = match offer {
             Some((label, offer)) => {
                 self.state.offer.replace(Some(offer));
@@ -362,7 +371,7 @@ impl BigNotice {
         };
         self.speak(message, priority);
         if tone == Tone::Passing {
-            self.step_down_later();
+            self.step_down_later(linger);
         }
         if tone == Tone::Warning {
             self.banner.add_css_class(NOTICE_WAITS_CSS_CLASS);
@@ -385,9 +394,9 @@ impl BigNotice {
         self.state.step_down.cancel();
     }
 
-    fn step_down_later(&self) {
+    fn step_down_later(&self, linger: Duration) {
         let weak = self.downgrade();
-        self.state.step_down.arm(NOTICE_LINGER, move || {
+        self.state.step_down.arm(linger, move || {
             let Some(notice) = weak.upgrade() else {
                 return;
             };
@@ -396,7 +405,7 @@ impl BigNotice {
                 .state_flags()
                 .contains(gtk::StateFlags::PRELIGHT);
             if hovered || big_gtk_kit::focus::holds_focus(&notice.banner) {
-                notice.step_down_later();
+                notice.step_down_later(linger);
             } else {
                 notice.clear();
             }
@@ -449,6 +458,21 @@ mod tests {
             pump();
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// A confirmation with a button outlasts a plain one, so its button can
+    /// still be reached; it steps down too.
+    #[test]
+    fn offered_confirmation_lingers_longer() {
+        big_testkit::harness::require_gtk_test(|| {
+            let (notice, window) = shown_notice();
+            notice.confirm_offering("Saved", "Show in Folder", |_| {});
+            wait(NOTICE_LINGER + Duration::from_secs(1));
+            assert!(notice.widget().is_revealed(), "still offering its button");
+            wait(NOTICE_OFFER_LINGER.saturating_sub(NOTICE_LINGER));
+            assert!(!notice.widget().is_revealed(), "and then steps down");
+            window.destroy();
+        });
     }
 
     #[test]
