@@ -522,6 +522,17 @@ impl ItemView {
         self.queue_resize();
     }
 
+    /// Leave `pixels` of empty room after the last row (and the footer) of
+    /// a flow that scrolls down, so the last rows can be scrolled out from
+    /// under something floating over the view's foot. A sideways flow has
+    /// no last row at its foot and takes none.
+    pub fn set_end_room(&self, pixels: u32) {
+        let room = pixels as f32;
+        if self.imp().end_room.replace(room) != room {
+            self.queue_resize();
+        }
+    }
+
     /// Take the editor away and draw the name again.
     pub fn end_editing(&self) {
         if let Some((position, _, editor)) = self.imp().editing.take() {

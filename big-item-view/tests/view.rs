@@ -552,6 +552,23 @@ fn footer_follows_last_row() {
     window.destroy();
 }
 
+/// The room after the last row lengthens the scroll by exactly its size.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn end_room_extends_scroll() {
+    let (window, view, _, _) = shown(300);
+    let adjustment = view.vadjustment().expect("scrolled");
+    assert!(pump_until(|| adjustment.upper() > adjustment.page_size()));
+    let before = adjustment.upper();
+    view.set_end_room(64);
+    assert!(
+        pump_until(|| (adjustment.upper() - before - 64.0).abs() < 0.5),
+        "upper {} after {before}",
+        adjustment.upper()
+    );
+    window.destroy();
+}
+
 #[gtk::test]
 #[ignore = "needs a display"]
 fn a_view_that_goes_keeps_nothing_alive() {

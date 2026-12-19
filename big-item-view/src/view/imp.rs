@@ -112,6 +112,8 @@ pub struct ItemView {
     pub(super) cover: RefCell<Option<(Cell<u32>, glib::Object, gtk::Widget)>>,
     /// Laid after the last item and scrolled with the items.
     pub(super) footer: RefCell<Option<gtk::Widget>>,
+    /// Empty room after the last row and the footer, in pixels.
+    pub(super) end_room: Cell<f32>,
     /// How wide each item would like to be, by position, in a column flow:
     /// what its columns are fitted to. Made when first needed after the
     /// model, the fonts or the geometry change, not at every allocation.
@@ -187,6 +189,7 @@ impl Default for ItemView {
             sections_handler: RefCell::new(None),
             editing: RefCell::new(None),
             footer: RefCell::new(None),
+            end_room: Cell::new(0.0),
             cover: RefCell::new(None),
             natural_widths: RefCell::new(None),
             titles: RefCell::new(None),
@@ -622,18 +625,22 @@ impl ItemView {
         self.obj().queue_allocate();
     }
 
-    /// How far the footer reaches along the flow, for the view `across`
-    /// wide (rows) or tall (columns); zero without one.
+    /// How far the footer and the room after it reach along the flow, for
+    /// the view `across` wide (rows) or tall (columns).
     fn footer_extent(&self, flow: Flow, across: f32) -> f32 {
+        let room = match flow {
+            Flow::RowMajor { .. } => self.end_room.get(),
+            Flow::ColumnMajor => 0.0,
+        };
         let Some(footer) = self
             .footer
             .borrow()
             .clone()
             .filter(gtk::Widget::should_layout)
         else {
-            return 0.0;
+            return room;
         };
-        match flow {
+        room + match flow {
             Flow::RowMajor { .. } => {
                 let width = (across as i32).max(footer.measure(gtk::Orientation::Horizontal, -1).0);
                 footer.measure(gtk::Orientation::Vertical, width).1 as f32
