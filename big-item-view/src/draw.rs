@@ -134,6 +134,7 @@ pub(crate) fn card(
             );
             mirror(rect, size.0, rtl)
         }
+        Composition::Card => bg,
     };
     if frame == IconFrame::Fill {
         card.union(&fill_box(geometry, size, rtl))
@@ -150,6 +151,7 @@ pub(crate) fn icon_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> grap
     let (x, y) = match geometry.composition {
         Composition::Stacked => (bg.x() + (bg.width() - w) / 2.0, bg.y() + pad),
         Composition::Inline => (bg.x() + pad, bg.y() + (bg.height() - h) / 2.0),
+        Composition::Card => return body_box(geometry, size, rtl),
     };
     mirror(graphene::Rect::new(x, y, w, h), size.0, rtl)
 }
@@ -158,6 +160,9 @@ pub(crate) fn icon_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> grap
 /// the gap before its words when the geometry keeps any.
 pub(crate) fn fill_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> graphene::Rect {
     let bg = background(geometry, size);
+    if geometry.composition == Composition::Card {
+        return body_box(geometry, size, rtl);
+    }
     if !geometry.draws_words() {
         return bg;
     }
@@ -177,6 +182,7 @@ pub(crate) fn fill_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> grap
             (words.x() - gap - bg.x()).max(0.0),
             bg.height(),
         ),
+        Composition::Card => bg,
     };
     mirror(rect, size.0, rtl)
 }
@@ -247,8 +253,63 @@ pub(crate) fn text_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> grap
                 (bg.height() - 2.0 * pad).max(1.0),
             )
         }
+        Composition::Card => return body_box(geometry, size, rtl),
     };
     mirror(rect, size.0, rtl)
+}
+
+/// A card's head line ([`Composition::Card`]): as tall as a control, across the
+/// background inside its padding.
+pub(crate) fn head_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> graphene::Rect {
+    let bg = background(geometry, size);
+    let pad = geometry.padding as f32;
+    let rect = graphene::Rect::new(
+        bg.x() + pad,
+        bg.y() + pad,
+        (bg.width() - 2.0 * pad).max(1.0),
+        CONTROL_SIDE,
+    );
+    mirror(rect, size.0, rtl)
+}
+
+/// A card's body, under its head: where its picture or its name goes.
+pub(crate) fn body_box(geometry: &Geometry, size: (f32, f32), rtl: bool) -> graphene::Rect {
+    let bg = background(geometry, size);
+    let pad = geometry.padding as f32;
+    let top = bg.y() + pad + CONTROL_SIDE + geometry.gap as f32;
+    let rect = graphene::Rect::new(
+        bg.x() + pad,
+        top,
+        (bg.width() - 2.0 * pad).max(1.0),
+        (bg.y() + bg.height() - pad - top).max(1.0),
+    );
+    mirror(rect, size.0, rtl)
+}
+
+/// Where an item's controls are laid out: on its picture, or along a card's head,
+/// with the head's edges where a picture's inset would be.
+pub(crate) fn controls_area(
+    geometry: &Geometry,
+    frame: IconFrame,
+    size: (f32, f32),
+    rtl: bool,
+) -> graphene::Rect {
+    if geometry.composition == Composition::Card {
+        head_box(geometry, size, rtl).inset_r(-CONTROL_INSET, -CONTROL_INSET)
+    } else {
+        picture_box(geometry, frame, size, rtl)
+    }
+}
+
+/// How wide an item's caption may run: a card's stops short of the controls
+/// sharing its head line.
+pub(crate) fn caption_width(geometry: &Geometry, words: f32, controls: usize) -> f32 {
+    if geometry.composition == Composition::Card {
+        let shown = controls.min(SHOWN_CONTROLS) as f32;
+        (words - shown * (CONTROL_SIDE + CONTROL_GAP)).max(1.0)
+    } else {
+        words
+    }
 }
 
 /// Which corner of the item its tick takes, and its disc's size.
@@ -573,6 +634,19 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     } else {
         None
     };
+    // A card stands on its own fill and edge, whatever its state tints over them.
+    if geometry.composition == Composition::Card {
+        snapshot.push_rounded_clip(&rounded(&bg, geometry.radius));
+        snapshot.append_color(&palette.get(Role::CardFill), &bg);
+        snapshot.pop();
+        ring(
+            &snapshot,
+            &bg,
+            geometry.radius,
+            1.0,
+            palette.get(Role::CardEdge),
+        );
+    }
     // A stripe shades the row, whatever shape the item's own mark takes.
     let stripe = (fill.is_none() && state.striped)
         .then(|| (palette.get(Role::StripeFill), bg, geometry.radius));
@@ -621,7 +695,10 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
         snapshot.push_opacity(0.55);
         snapshot.push_color_matrix(&grayscale(), &graphene::Vec4::zero());
     }
-    draw_picture(&snapshot, item, &icon);
+    // A card's body holds its picture or its name, never a themed icon over words.
+    if geometry.composition != Composition::Card || matches!(item.picture, Picture::Texture(_)) {
+        draw_picture(&snapshot, item, &icon);
+    }
     if let Some(overlay) = &item.content.overlay {
         let scale = item.scale.max(1) as f32;
         let natural = (
@@ -672,8 +749,9 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     let controls = &item.content.controls;
     if !controls.is_empty() {
         let tick = tick_area(geometry, item.tick, item.primary.1, item.rtl);
+        let area = controls_area(geometry, item.content.frame, item.primary.1, item.rtl);
         for (control, spot) in controls.iter().zip(control_boxes(
-            icon,
+            area,
             background(geometry, item.primary.1),
             controls,
             tick,
@@ -1071,6 +1149,7 @@ fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
         Composition::Stacked => words.y(),
         // A row centers its words; a line that is not there leaves no gap.
         Composition::Inline => words.y() + ((words.height() - title_h - subtitle_h) / 2.0).max(0.0),
+        Composition::Card => return draw_card_words(snapshot, item, title_color),
     };
     if names {
         snapshot.save();
@@ -1089,6 +1168,31 @@ fn draw_words(snapshot: &gtk::Snapshot, item: &Item<'_>) {
     }
 }
 
+/// A card's caption on its head line, and its name in its body unless a picture
+/// fills it.
+fn draw_card_words(snapshot: &gtk::Snapshot, item: &Item<'_>, title_color: gdk::RGBA) {
+    let geometry = item.geometry;
+    if let Some(subtitle) = item.subtitle {
+        let head = head_box(geometry, item.primary.1, item.rtl);
+        let height = subtitle.pixel_extents().1.height() as f32;
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(
+            head.x(),
+            head.y() + ((head.height() - height) / 2.0).max(0.0),
+        ));
+        let dim = item.palette.get(Role::TextDim);
+        snapshot.append_layout(subtitle, &dimmed_if(item, dim));
+        snapshot.restore();
+    }
+    if geometry.title_lines > 0 && !matches!(item.picture, Picture::Texture(_)) {
+        let body = body_box(geometry, item.primary.1, item.rtl);
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(body.x(), body.y()));
+        snapshot.append_layout(item.title, &dimmed_if(item, title_color));
+        snapshot.restore();
+    }
+}
+
 fn draw_badge(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect, badge: &Badge) {
     // A row's picture is 16 to 24 pixels: a third of that is a dot whose
     // letter nobody reads. A row's mark keeps a size a letter survives at and
@@ -1099,7 +1203,7 @@ fn draw_badge(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect, 
     let (smallest, hang) = match (item.content.frame, item.geometry.composition) {
         (IconFrame::Fill, _) => (11.0, -0.3),
         (_, Composition::Inline) => (14.0, 0.4),
-        (_, Composition::Stacked) => (11.0, 0.25),
+        (_, Composition::Stacked | Composition::Card) => (11.0, 0.25),
     };
     let d = if badge.corner == Corner::Trailing {
         TRAILING_BADGE
@@ -1178,14 +1282,19 @@ fn draw_control(
     spot: &graphene::Rect,
     control: &ItemControl,
 ) {
-    let (bg, fg) = if control.on == Some(true) {
-        (Role::ControlOnBg, Role::ControlOnFg)
-    } else {
-        (Role::ControlBg, Role::ControlFg)
+    let on = control.on == Some(true);
+    // A card's head is a toolbar: its buttons are flat, and a disc marks one that is on.
+    let flat = item.geometry.composition == Composition::Card;
+    let (bg, fg) = match (on, flat) {
+        (true, _) => (Some(Role::ControlOnBg), Role::ControlOnFg),
+        (false, true) => (None, Role::TextDim),
+        (false, false) => (Some(Role::ControlBg), Role::ControlFg),
     };
-    snapshot.push_rounded_clip(&rounded(spot, spot.width() / 2.0));
-    snapshot.append_color(&item.palette.get(bg), spot);
-    snapshot.pop();
+    if let Some(bg) = bg {
+        snapshot.push_rounded_clip(&rounded(spot, spot.width() / 2.0));
+        snapshot.append_color(&item.palette.get(bg), spot);
+        snapshot.pop();
+    }
     let icon = fitted((CONTROL_ICON, CONTROL_ICON), spot);
     symbolic_at(snapshot, item, &control.icon, &icon, item.palette.get(fg));
 }
@@ -1263,7 +1372,7 @@ pub(crate) fn title_layout(
     }
     layout.set_alignment(match geometry.composition {
         Composition::Stacked => pango::Alignment::Center,
-        Composition::Inline => pango::Alignment::Left,
+        Composition::Inline | Composition::Card => pango::Alignment::Left,
     });
     layout.set_auto_dir(true);
     layout
@@ -1282,7 +1391,7 @@ pub(crate) fn subtitle_layout(
     layout.set_ellipsize(geometry.subtitle_ellipsize);
     layout.set_alignment(match geometry.composition {
         Composition::Stacked => pango::Alignment::Center,
-        Composition::Inline => pango::Alignment::Left,
+        Composition::Inline | Composition::Card => pango::Alignment::Left,
     });
     layout.set_auto_dir(true);
     layout
@@ -1305,6 +1414,14 @@ pub(crate) fn cell_height(geometry: &Geometry, title_line: f32, caption_line: f3
         }
         Composition::Stacked => geometry.picture().1,
         Composition::Inline => geometry.picture().1.max(text),
+        Composition::Card => {
+            CONTROL_SIDE
+                + geometry.gap as f32
+                + geometry
+                    .picture()
+                    .1
+                    .max(title_line * f32::from(geometry.title_lines))
+        }
     };
     (2.0 * my + 2.0 * pad + body).ceil()
 }

@@ -295,6 +295,10 @@ pub enum Composition {
     Stacked,
     /// Picture at the start, words beside it: a list row.
     Inline,
+    /// A head line with the caption and the controls, over a body that holds the
+    /// item itself: its picture when it has a texture, else its name, read from the
+    /// start in as many lines as the geometry keeps. A clipboard's history.
+    Card,
 }
 
 /// The tick an item carries.
@@ -440,6 +444,33 @@ impl Geometry {
             padding: 6,
             radius: 10.0,
             gap: 4,
+            tick: TickMode::None,
+            columns: Vec::new(),
+            hit_drawn_only: false,
+            picture_disc: false,
+        }
+    }
+
+    /// Cards `cell_width` wide, margins included ([`Composition::Card`]), laid along
+    /// `flow`: a head line over a body `body_height` tall, or as tall as
+    /// `title_lines` of words when those take more.
+    #[must_use]
+    pub fn cards(flow: Flow, cell_width: i32, body_height: i32, title_lines: u8) -> Self {
+        let (margin, padding) = ((8, 10), 8);
+        Self {
+            flow,
+            composition: Composition::Card,
+            cell_width,
+            icon_size: cell_width - 2 * (margin.1 + padding),
+            picture_height: Some(body_height),
+            title_lines,
+            title_ellipsize: gtk::pango::EllipsizeMode::End,
+            subtitle: true,
+            subtitle_ellipsize: gtk::pango::EllipsizeMode::End,
+            margin,
+            padding,
+            radius: 12.0,
+            gap: 6,
             tick: TickMode::None,
             columns: Vec::new(),
             hit_drawn_only: false,

@@ -826,3 +826,63 @@ fn controls_stay_on_their_background() {
     assert_eq!(boxes[1], Some(graphene::Rect::new(16.0, 48.0, 28.0, 28.0)));
     assert_eq!(boxes[2], Some(graphene::Rect::new(6.0, 80.0, 28.0, 28.0)));
 }
+
+/// A card's head holds its caption and its controls, from the end inward in either
+/// reading direction; its body, under the head, holds the item and reaches the
+/// card's padding; the cell is as tall as both.
+#[test]
+fn card_head_over_body() {
+    let geometry = Geometry::cards(crate::Flow::ColumnMajor, 246, 140, 5);
+    let (title_line, caption_line) = (20.0, 16.0);
+    let size = (246.0, cell_height(&geometry, title_line, caption_line));
+    let (margin, pad, gap) = (8.0, 8.0, 6.0);
+    assert_eq!(
+        size.1,
+        (2.0 * margin + 2.0 * pad + CONTROL_SIDE + gap + 140.0).ceil()
+    );
+
+    let head = head_box(&geometry, size, false);
+    let body = body_box(&geometry, size, false);
+    let bg = background(&geometry, size);
+    assert_eq!(head.y() + head.height() + gap, body.y());
+    assert_eq!(body.y() + body.height(), bg.y() + bg.height() - pad);
+    assert_eq!(text_box(&geometry, size, false), body);
+    assert_eq!(picture_box(&geometry, IconFrame::Fill, size, false), body);
+
+    let controls: Vec<ItemControl> = (0..3)
+        .map(|id| ItemControl::new(id, Corner::TopEnd, "edit-symbolic", "Edit"))
+        .collect();
+    for rtl in [false, true] {
+        let area = controls_area(&geometry, IconFrame::Plain, size, rtl);
+        let head = head_box(&geometry, size, rtl);
+        let spots: Vec<graphene::Rect> = control_boxes(area, bg, &controls, None, rtl)
+            .map(|spot| spot.expect("a head has room for three"))
+            .collect();
+        assert!(
+            spots.iter().all(|spot| spot.y() == head.y()),
+            "on the head line"
+        );
+        let from_end = if rtl {
+            spots[0].x() < spots[1].x() && spots[1].x() < spots[2].x()
+        } else {
+            spots[0].x() > spots[1].x() && spots[1].x() > spots[2].x()
+        };
+        assert!(from_end, "laid from the end inward, rtl {rtl}");
+    }
+    assert_eq!(
+        caption_width(&geometry, head.width(), 3),
+        head.width() - 3.0 * (CONTROL_SIDE + CONTROL_GAP)
+    );
+}
+
+/// A card's words wrap inside a fixed width: lines take more height, never width.
+#[test]
+fn card_words_take_height() {
+    let geometry = Geometry::cards(crate::Flow::ColumnMajor, 246, 40, 5);
+    let size = cell_height(&geometry, 20.0, 16.0);
+    let (margin, pad, gap) = (8.0, 8.0, 6.0);
+    assert_eq!(
+        size,
+        (2.0 * margin + 2.0 * pad + CONTROL_SIDE + gap + 5.0 * 20.0).ceil()
+    );
+}

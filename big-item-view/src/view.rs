@@ -196,7 +196,7 @@ impl ItemView {
     }
 
     /// Read the dragged value while the drag hovers, so that
-    /// [`ItemPresenter::drop_action`](crate::ItemPresenter::drop_action) can
+    /// [`crate::ItemPresenter::drop_action`] can
     /// answer for it. Each hover then transfers a drag from another program,
     /// and a sandboxed one exports its files through the portal even when
     /// nothing is dropped: turn it on for small types such as a file list,
@@ -213,7 +213,7 @@ impl ItemView {
         }
     }
 
-    /// Ask [`ItemPresenter::drop_action`](crate::ItemPresenter::drop_action)
+    /// Ask [`crate::ItemPresenter::drop_action`]
     /// again for the drag over the view, when its answer changed while the
     /// pointer rests.
     pub fn update_drop_action(&self) {
@@ -432,12 +432,12 @@ impl ItemView {
         let (offset, primary) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
         let tick = draw::tick_area(&geometry, imp.tick.get(), primary, rtl);
         let mut search = |content: &ItemContent| {
-            let picture = draw::picture_box(&geometry, content.frame, primary, rtl);
+            let area = draw::controls_area(&geometry, content.frame, primary, rtl);
             content
                 .controls
                 .iter()
                 .zip(draw::control_boxes(
-                    picture,
+                    area,
                     draw::background(&geometry, primary),
                     &content.controls,
                     tick,
@@ -472,7 +472,7 @@ impl ItemView {
         let words = draw::text_box(&geometry, size, rtl);
         let height = match geometry.composition {
             Composition::Stacked => imp.line_heights.get().0 * f32::from(geometry.title_lines),
-            Composition::Inline => words.height(),
+            Composition::Inline | Composition::Card => words.height(),
         };
         Some(graphene::Rect::new(
             cell.x() + offset + words.x(),

@@ -256,7 +256,9 @@ impl imp::ItemView {
                 .as_deref()
                 .filter(|_| geometry.subtitle)
                 .map(|text| {
-                    draw::subtitle_layout(&probes.caption_context(), &geometry, text, words.width())
+                    let width =
+                        draw::caption_width(&geometry, words.width(), entry.content.controls.len());
+                    draw::subtitle_layout(&probes.caption_context(), &geometry, text, width)
                 });
             entry.layouts_for = layouts_for;
         }
