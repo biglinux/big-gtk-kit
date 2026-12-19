@@ -658,8 +658,10 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     // A card around what the item draws is its own mark, as in Dolphin, and a
     // cover's own frame already marks it: a second ring there is noise.
     let photograph = matches!(item.content.frame, IconFrame::Cover | IconFrame::Fill);
-    // A picture filling the item would cover a ring drawn under it.
-    let ring_over_picture = item.content.frame == IconFrame::Fill;
+    // A picture filling the item would cover a ring drawn under it; a card's picture
+    // fills only its body, and the ring goes around the card.
+    let ring_over_picture =
+        item.content.frame == IconFrame::Fill && geometry.composition != Composition::Card;
     let ring_role = if state.editing {
         None
     } else if state.drop_target {
