@@ -227,6 +227,33 @@ impl BigSystemKeyring {
         BigSecretValue::new(secret.as_str())
     }
 
+    /// Read a password another program keeps in the default collection under
+    /// its own Secret Service schema, without asking to unlock the keyring:
+    /// a program importing that one's settings must not raise an unlock
+    /// prompt nobody expects. This is a blocking operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BigKeyringError::Locked`] when the collection or the item is
+    /// locked, [`BigKeyringError::MissingSecret`] when nothing matches,
+    /// [`BigKeyringError::InvalidSecret`] for a value that is not text, and
+    /// [`BigKeyringError::NoAnswer`] after [`LOOKUP_LIMIT`] without an answer.
+    pub fn lookup_foreign_unlocked(
+        &self,
+        schema_name: &str,
+        attributes: &[(&str, &str)],
+    ) -> Result<BigSecretValue, BigKeyringError> {
+        let (found, timed_out) = within(LOOKUP_LIMIT, |cancellable| {
+            foreign_secret(schema_name, attributes, cancellable)
+        });
+        match found {
+            Ok(secret) => BigSecretValue::new(secret.ok_or(BigKeyringError::MissingSecret)?),
+            Err(ForeignLookupError::Locked) => Err(BigKeyringError::Locked),
+            Err(ForeignLookupError::NotText) => Err(BigKeyringError::InvalidSecret),
+            Err(ForeignLookupError::Backend(error)) => Err(answer_error(error, timed_out)),
+        }
+    }
+
     /// Clear a secret if present. Missing entries are successful. This is a
     /// blocking operation.
     ///
@@ -247,6 +274,67 @@ impl BigSystemKeyring {
             .map(drop)
             .map_err(|error| answer_error(error, timed_out))
     }
+}
+
+enum ForeignLookupError {
+    Locked,
+    NotText,
+    Backend(glib::Error),
+}
+
+/// The secret of the first unlocked item `schema_name` and `attributes` match
+/// in the default collection, searched without the unlock flag.
+fn foreign_secret(
+    schema_name: &str,
+    attributes: &[(&str, &str)],
+    cancellable: &gio::Cancellable,
+) -> Result<Option<String>, ForeignLookupError> {
+    use libsecret::prelude::*;
+
+    let service = libsecret::Service::sync(libsecret::ServiceFlags::NONE, Some(cancellable))
+        .map_err(ForeignLookupError::Backend)?;
+    let collection = libsecret::Collection::for_alias_sync(
+        Some(&service),
+        libsecret::COLLECTION_DEFAULT.as_str(),
+        libsecret::CollectionFlags::NONE,
+        Some(cancellable),
+    )
+    .map_err(ForeignLookupError::Backend)?;
+    let Some(collection) = collection else {
+        return Ok(None);
+    };
+    if collection.is_locked() {
+        return Err(ForeignLookupError::Locked);
+    }
+    let schema = libsecret::Schema::new(
+        schema_name,
+        libsecret::SchemaFlags::NONE,
+        attributes
+            .iter()
+            .map(|(name, _)| (*name, libsecret::SchemaAttributeType::String))
+            .collect(),
+    );
+    let items = collection
+        .search_sync(
+            Some(&schema),
+            attributes.iter().copied().collect(),
+            libsecret::SearchFlags::LOAD_SECRETS,
+            Some(cancellable),
+        )
+        .map_err(ForeignLookupError::Backend)?;
+    let Some(item) = items.into_iter().next() else {
+        return Ok(None);
+    };
+    if item.is_locked() {
+        return Err(ForeignLookupError::Locked);
+    }
+    let Some(value) = item.secret() else {
+        return Ok(None);
+    };
+    value
+        .text()
+        .map(|text| Some(text.to_string()))
+        .ok_or(ForeignLookupError::NotText)
 }
 
 /// The error of a call [`within`] cancelled, or the backend's own.
