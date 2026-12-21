@@ -571,6 +571,14 @@ const PORTAL_WAIT_MS: i32 = 5000;
 fn leave_out_silent_portal(application_id: &str) {
     const PORTAL: &str = "org.freedesktop.portal.Desktop";
     const PATH: &str = "/org/freedesktop/portal/desktop";
+    // Started without portals already (a login screen): the question alone
+    // would start the portal and its backends.
+    if portals_left_out(
+        std::env::var_os("GDK_DEBUG").as_deref(),
+        std::env::var_os("ADW_DISABLE_PORTAL").as_deref(),
+    ) {
+        return;
+    }
     let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return;
     };
@@ -622,6 +630,18 @@ fn leave_out_silent_portal(application_id: &str) {
     // bus thread reads the old array or the new one; Rust readers take std's
     // environment lock.
     unsafe { std::env::set_var("ADW_DISABLE_PORTAL", "1") };
+}
+
+/// Whether the environment keeps both GTK (`GDK_DEBUG` naming `no-portals`,
+/// in GDK's debug-string syntax) and libadwaita (`ADW_DISABLE_PORTAL` set)
+/// off the desktop portal.
+fn portals_left_out(gdk_debug: Option<&OsStr>, adw_disable: Option<&OsStr>) -> bool {
+    let gtk_without = gdk_debug.and_then(OsStr::to_str).is_some_and(|flags| {
+        flags
+            .split([':', ';', ',', ' ', '\t'])
+            .any(|flag| flag == "no-portals")
+    });
+    gtk_without && adw_disable.is_some_and(|value| !value.is_empty())
 }
 
 /// The whole decision, with the daemon probe left to the caller so it is only

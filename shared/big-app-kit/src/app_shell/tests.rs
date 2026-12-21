@@ -619,3 +619,17 @@ fn command_line_keeps_double_dash() {
         assert_eq!(*received.borrow(), arguments, "{arguments:?}");
     }
 }
+
+/// A process started with GTK and libadwaita both kept off the portal asks it
+/// nothing; either one still using it leaves the probe in place.
+#[test]
+fn portal_probe_skipped_without_portals() {
+    let flags = |value: &'static str| Some(OsStr::new(value));
+    assert!(portals_left_out(flags("no-portals"), flags("1")));
+    assert!(portals_left_out(flags("misc,no-portals"), flags("1")));
+    assert!(portals_left_out(flags("offload:no-portals"), flags("1")));
+    assert!(!portals_left_out(flags("no-portals"), None));
+    assert!(!portals_left_out(flags("no-portals"), flags("")));
+    assert!(!portals_left_out(flags("portals"), flags("1")));
+    assert!(!portals_left_out(None, flags("1")));
+}
