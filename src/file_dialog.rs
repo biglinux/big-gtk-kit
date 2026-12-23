@@ -3,10 +3,11 @@
 
 //! Asking the desktop for a file, whichever desktop this is.
 //!
-//! The XDG portal's `FileChooser` is asked first, so GNOME, KDE and BigLinux
-//! each show their own picker; GTK's `GtkFileDialog` answers when no portal
-//! does. GTK 4.24 asks the same portal when one is there, but never answers
-//! when that call fails: asked here, a refusal is an error the program sees.
+//! On Linux the XDG portal's `FileChooser` is asked first, so GNOME, KDE and
+//! BigLinux each show their own picker; GTK's `GtkFileDialog` answers when no
+//! portal does, and opens the system's picker on Windows and macOS. GTK 4.24
+//! asks the same portal when one is there, but never answers when that call
+//! fails: asked here, a refusal is an error the program sees.
 //!
 //! The answer is the chosen [`gio::File`]s, local or not. Cancelling is
 //! "no file", never an error; an error is a dialog that failed.
@@ -212,8 +213,8 @@ pub fn present(
 ///
 /// The portal first, so the person gets the picker their desktop chose; the
 /// toolkit's own dialog when no portal answers, which is what happens on a
-/// session that has none. Outside Linux the toolkit's dialog is the system's
-/// own picker and is the only one asked.
+/// session that has none. Only the toolkit's dialog is asked outside Linux; on
+/// Windows and macOS it opens the system's picker.
 pub fn present_multiple(
     parent: Option<&gtk::Window>,
     request: FileRequest,
@@ -862,6 +863,7 @@ mod portal {
 }
 
 #[cfg(test)]
+#[cfg(target_os = "linux")]
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
