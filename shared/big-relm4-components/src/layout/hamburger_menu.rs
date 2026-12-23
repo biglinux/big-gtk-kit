@@ -627,13 +627,13 @@ fn prepare_menu_popover(popover: &gtk::Popover) {
     popover.add_css_class("menu");
 }
 
-fn flat_action_rows() -> gtk::ListBox {
-    let rows = gtk::ListBox::new();
-    rows.set_selection_mode(gtk::SelectionMode::None);
+fn flat_action_rows() -> gtk::Box {
+    let rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
     rows.set_margin_top(6);
     rows.set_margin_bottom(6);
     rows.set_margin_start(6);
     rows.set_margin_end(6);
+    install_menu_page_keyboard_navigation(&rows);
     rows
 }
 

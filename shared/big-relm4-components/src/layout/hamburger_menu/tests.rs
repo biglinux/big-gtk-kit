@@ -145,16 +145,14 @@ fn flat_population_exposes_named_buttons() {
 
         populate_flat_action_popover(&popover, &action_context, &items);
 
-        let list = popover
-            .child()
-            .and_then(|child| child.downcast::<gtk::ListBox>().ok())
-            .expect("flat action popover owns an accessible list");
-        assert!(gtk::test_accessible_has_role(
-            &list,
-            gtk::AccessibleRole::List
-        ));
+        let list = popover.child().expect("flat action popover owns its rows");
+        assert_eq!(
+            children(&list).filter(gtk::Widget::is_focusable).count(),
+            items.len(),
+            "each row is one keyboard stop"
+        );
         for label in ["Saved Profile", "Quick Connect"] {
-            let button = find_button_with_label(list.upcast_ref(), label)
+            let button = find_button_with_label(&list, label)
                 .expect("each flat action remains a named native button");
             assert!(gtk::test_accessible_has_role(
                 &button,
