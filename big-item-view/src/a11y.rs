@@ -326,6 +326,9 @@ pub(crate) fn describe(proxy: &ItemProxy, position: u32, facts: &Facts<'_>) {
         proxy.update_property(&[gtk::accessible::Property::Level(i32::from(depth) + 1)]);
         if let Some(expanded) = expanded {
             proxy.update_state(&[gtk::accessible::State::Expanded(Some(expanded))]);
+        } else {
+            // The proxy may have stood for a row that opens.
+            proxy.reset_state(gtk::AccessibleState::Expanded);
         }
     }
     let in_set = i32::try_from(position.saturating_add(1)).unwrap_or(i32::MAX);
