@@ -67,7 +67,7 @@ open = [{{ do = "action", name = "stays", settle = 0.3 }}]
 name = "program-exits"
 in_place = true
 close = []
-open = [{{ do = "action", name = "quits", settle = 0.3 }}]
+open = [{{ do = "action", name = "quits", settle = 0.3 }}, {{ do = "app-action", name = "win.opens" }}]
 """
 
 EXPECTED = {

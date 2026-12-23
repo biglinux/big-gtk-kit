@@ -368,7 +368,12 @@ def sweep_surface(
     def run_cycles(count: int):
         for _ in range(count):
             program.require_running()
-            outcomes[cycle(surface, spec, app_name, program.workdir)] += 1
+            try:
+                outcomes[cycle(surface, spec, app_name, program.workdir)] += 1
+            except (RuntimeError, subprocess.CalledProcessError):
+                # A step on a program that exited fails for that reason, not its own.
+                program.require_running()
+                raise
 
     run_cycles(warm)
     time.sleep(1)
