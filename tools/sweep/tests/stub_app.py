@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: 2026 BigLinux contributors
 # SPDX-License-Identifier: MIT
 """A GTK program for the sweep to drive: its window actions open a window that
-closes, open a window without a way to close it, or open nothing."""
+closes, open a window without a way to close it, show one built before the main
+window, quit, or open nothing. Closing the main window ends it."""
 
 import sys
 
@@ -24,10 +25,20 @@ def present(parent: Gtk.Window, closable: bool):
 
 
 def on_activate(app: Gtk.Application):
+    # Built first and only hidden, so accessibility lists it before the main window.
+    reused = Gtk.Window(title="reused")
+    hide = Gtk.Button(label="Close")
+    hide.connect("clicked", lambda *_: reused.set_visible(False))
+    reused.set_child(hide)
     window = Gtk.ApplicationWindow(application=app, title="stub")
+    quit_button = Gtk.Button(label="Close")
+    quit_button.connect("clicked", lambda *_: app.quit())
+    window.set_child(quit_button)
     for name, handler in (
         ("opens", lambda *_: present(window, closable=True)),
         ("stays", lambda *_: present(window, closable=False)),
+        ("reused", lambda *_: reused.present()),
+        ("quits", lambda *_: app.quit()),
         ("nothing", lambda *_: None),
     ):
         action = Gio.SimpleAction.new(name, None)

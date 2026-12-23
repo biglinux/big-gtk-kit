@@ -122,9 +122,8 @@ close = [{ do = "dismiss" }]
 Steps: `action` (org.gtk.Actions.Activate), `app-action` (the accessible
 action of that name, such as `win.open-disc` on a window's frame, for a program
 that exports no actions on D-Bus), `dbus`, `command`, `toggle` and `click` (by
-accessible name), `dismiss` (Cancel/Close in dialogs and in windows beyond the
-first), `close-new` (the same, only in the windows the cycle opened: for a shell
-that hosts the apps), `wait`.
+accessible name), `dismiss` (Cancel/Close in dialogs and in the windows the
+cycle opened; `close-new` is the same step), `wait`. A program that exits is an error of the surface that ran.
 
 The census works on any GLib process, without the driver:
 

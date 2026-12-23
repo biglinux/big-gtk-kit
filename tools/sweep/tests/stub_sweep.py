@@ -55,9 +55,19 @@ name = "wrong-dbus-method"
 open = [{{ do = "dbus", dest = "br.com.biglinux.SweepStub", path = "/br/com/biglinux/SweepStub", interface = "org.freedesktop.DBus.Peer", method = "Missing" }}]
 
 [[surface]]
+name = "reused-window-listed-first"
+open = [{{ do = "action", name = "reused", settle = 0.3 }}]
+
+[[surface]]
 name = "stays-open"
 close_timeout = 1
 open = [{{ do = "action", name = "stays", settle = 0.3 }}]
+
+[[surface]]
+name = "program-exits"
+in_place = true
+close = []
+open = [{{ do = "action", name = "quits", settle = 0.3 }}]
 """
 
 EXPECTED = {
@@ -67,7 +77,9 @@ EXPECTED = {
     "never-opens": "did not open",
     "failing-command": "error",
     "wrong-dbus-method": "error",
+    "reused-window-listed-first": "ok",
     "stays-open": "did not close",
+    "program-exits": "error",
 }
 
 
@@ -99,6 +111,8 @@ def main() -> int:
     # Windows left open grow like a leak: listed, never judged as one.
     if "GtkWindow" not in results.get("stays-open", {}).get("unjudged", {}):
         failures.append("stays-open: the stacked windows are not listed as unjudged")
+    if "exited" not in results.get("program-exits", {}).get("error", ""):
+        failures.append("program-exits: the error does not say the program exited")
     if status != 1:
         failures.append(f"exit status {status}, expected 1")
     for failure in failures:
