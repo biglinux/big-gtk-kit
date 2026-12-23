@@ -25,6 +25,7 @@ pub mod immersion;
 pub mod list;
 pub mod menu;
 pub mod notice;
+pub mod painted_side;
 pub mod password;
 pub mod popover;
 mod shadow;

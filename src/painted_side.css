@@ -1,0 +1,109 @@
+/* SPDX-FileCopyrightText: 2026 BigLinux contributors
+   SPDX-License-Identifier: MIT */
+
+/* The painted side of a settings window, built by `painted_side.rs`, which
+   sets `--side-hue`. The colors are its own in light and dark: what is written
+   on it is always white. */
+
+.big-side {
+  --big-side-ink: #fff;
+  --big-side-deep: #0e1a40;
+  color: var(--big-side-ink);
+  /* The colors a symbolic icon tells a state by, light enough over the paint. */
+  -gtk-icon-palette: error #ffc4be, warning #ffdf9e, success #b4f0c4;
+  background-color: oklch(0.27 0.085 var(--side-hue));
+  background-image:
+    radial-gradient(in srgb 95% 48% at 50% 25%, oklch(0.6 0.16 var(--side-hue)), transparent 74%),
+    radial-gradient(in srgb 90% 40% at 100% 100%, oklch(0.48 0.13 calc(var(--side-hue) + 28)), transparent 76%);
+}
+
+.big-side headerbar,
+.big-side sidebar,
+.big-side list {
+  color: var(--big-side-ink);
+  background: none;
+  box-shadow: none;
+}
+
+.big-side-head {
+  padding: var(--space-12, 12px) 22px 0;
+}
+
+.big-side-name {
+  margin-top: var(--space-8, 8px);
+  letter-spacing: -0.8px;
+}
+
+/* A step larger than on a plain window: it is read over a color. */
+.big-side-hint,
+.big-side .navigation-sidebar > row {
+  font-size: 1.06em;
+}
+
+.big-side-hint {
+  margin-top: var(--space-8, 8px);
+  color: alpha(var(--big-side-ink), 0.84);
+}
+
+.big-side .navigation-sidebar {
+  margin: 14px 14px 18px;
+  padding: 0;
+}
+
+.big-side .navigation-sidebar > row {
+  min-height: 26px;
+  margin: 0 0 2px;
+  padding: 6px 12px;
+  border-radius: var(--r-card, 12px);
+  font-weight: 550;
+  color: var(--big-side-ink);
+  background: none;
+  box-shadow: none;
+}
+
+.big-side .navigation-sidebar > row .dimmed,
+.big-side .navigation-sidebar > row .dim-label,
+.big-side .navigation-sidebar > row .subtitle {
+  font-weight: 400;
+  color: alpha(var(--big-side-ink), 0.84);
+  opacity: 1;
+}
+
+.big-side .navigation-sidebar > row:hover {
+  background-color: alpha(var(--big-side-ink), 0.1);
+}
+
+.big-side .navigation-sidebar > row:selected {
+  font-weight: 650;
+  color: var(--big-side-ink);
+  background-color: alpha(var(--big-side-ink), 0.2);
+}
+
+.big-side .navigation-sidebar > row:focus-visible {
+  outline: 3px solid var(--big-side-ink);
+  outline-offset: -2px;
+}
+
+@media (prefers-contrast: more) {
+  .big-side {
+    -gtk-icon-palette: error var(--big-side-ink), warning var(--big-side-ink), success var(--big-side-ink);
+    background-color: var(--big-side-deep);
+    background-image: none;
+  }
+
+  .big-side-hint,
+  .big-side .navigation-sidebar > row .dimmed,
+  .big-side .navigation-sidebar > row .dim-label,
+  .big-side .navigation-sidebar > row .subtitle {
+    color: var(--big-side-ink);
+  }
+
+  .big-side .navigation-sidebar > row:selected,
+  .big-side .navigation-sidebar > row:selected .dimmed,
+  .big-side .navigation-sidebar > row:selected .dim-label,
+  .big-side .navigation-sidebar > row:selected .subtitle {
+    color: var(--big-side-deep);
+    -gtk-icon-palette: error var(--big-side-deep), warning var(--big-side-deep), success var(--big-side-deep);
+    background-color: var(--big-side-ink);
+  }
+}
