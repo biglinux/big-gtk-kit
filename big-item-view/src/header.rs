@@ -436,27 +436,47 @@ impl ColumnHeader {
             })
     }
 
+    /// Ask for the menu of the column at `x`; false where there is none.
+    fn ask_for_menu(&self, x: f64, y: f64) -> bool {
+        let id = self.column_at(x).and_then(|(index, _)| {
+            let view = self.imp().view.upgrade()?;
+            view.geometry().columns.get(index).map(|column| column.id)
+        });
+        let Some(id) = id else {
+            return false;
+        };
+        self.emit_by_name::<()>("context-menu", &[&id, &x, &y]);
+        true
+    }
+
     fn install_drag(&self) {
         let secondary = gtk::GestureClick::new();
         secondary.set_button(gtk::gdk::BUTTON_SECONDARY);
         let weak = self.downgrade();
         secondary.connect_pressed(move |gesture, _, x, y| {
-            let Some(header) = weak.upgrade() else {
-                return;
-            };
-            let id = header.column_at(x).and_then(|(index, _)| {
-                header
-                    .imp()
-                    .view
-                    .upgrade()
-                    .and_then(|view| view.geometry().columns.get(index).map(|column| column.id))
-            });
-            if let Some(id) = id {
+            if weak
+                .upgrade()
+                .is_some_and(|header| header.ask_for_menu(x, y))
+            {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
-                header.emit_by_name::<()>("context-menu", &[&id, &x, &y]);
             }
         });
         self.add_controller(secondary);
+        // Before the headings, whose own press a held finger must not end as.
+        let hold = gtk::GestureLongPress::builder()
+            .touch_only(true)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        let weak = self.downgrade();
+        hold.connect_pressed(move |gesture, x, y| {
+            if weak
+                .upgrade()
+                .is_some_and(|header| header.ask_for_menu(x, y))
+            {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        });
+        self.add_controller(hold);
 
         let motion = gtk::EventControllerMotion::new();
         let weak = self.downgrade();

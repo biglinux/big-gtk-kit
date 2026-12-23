@@ -30,6 +30,7 @@ const SPRING_DRIFT: f64 = 8.0;
 
 pub(crate) fn install(view: &ItemView) {
     install_click(view);
+    install_long_press(view);
     install_band(view);
     install_motion(view);
     install_keys(view);
@@ -251,8 +252,7 @@ fn install_click(view: &ItemView) {
             }
             gdk::BUTTON_SECONDARY => {
                 view.grab_focus();
-                let position = position.unwrap_or(gtk::INVALID_LIST_POSITION);
-                view.emit_by_name::<()>("context-menu", &[&position, &x, &y]);
+                ask_for_menu(&view, x, y);
                 gesture.set_state(gtk::EventSequenceState::Claimed);
             }
             _ => {}
@@ -267,6 +267,29 @@ fn install_click(view: &ItemView) {
         }
     });
     view.add_controller(click);
+}
+
+/// A finger held on the view asks for the menu a secondary click opens. The
+/// press before it has selected the item, unless it was selected already.
+fn install_long_press(view: &ItemView) {
+    let hold = gtk::GestureLongPress::builder().touch_only(true).build();
+    let weak = view.downgrade();
+    hold.connect_pressed(move |gesture, x, y| {
+        let Some(view) = weak.upgrade() else {
+            return;
+        };
+        // The finger still lifts: what the press left for that is not done.
+        view.imp().pending.set(None);
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        ask_for_menu(&view, x, y);
+    });
+    view.add_controller(hold);
+}
+
+/// Ask for the menu of what lies at `(x, y)`.
+fn ask_for_menu(view: &ItemView, x: f64, y: f64) {
+    let position = view.position_at(x, y).unwrap_or(gtk::INVALID_LIST_POSITION);
+    view.emit_by_name::<()>("context-menu", &[&position, &x, &y]);
 }
 
 fn primary_pressed(

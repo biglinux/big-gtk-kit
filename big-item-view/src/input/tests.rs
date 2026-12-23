@@ -1222,3 +1222,64 @@ fn cell_button_needs_its_words() {
     );
     window.destroy();
 }
+
+/// A finger held on an item asks for its menu and leaves nothing for the
+/// finger's lift to do.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn held_finger_asks_for_the_menu() {
+    let view = ItemView::new(Rc::new(Named::default()), Geometry::rows(16));
+    let names = gtk::StringList::new(&["a", "b"]);
+    view.set_model(Some(&gtk::MultiSelection::new(Some(names))));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(300)
+        .child(&view)
+        .build();
+    window.present();
+    pump();
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let heard = Rc::clone(&asked);
+    view.connect_context_menu(move |_, position, _, _| heard.borrow_mut().push(position));
+    let hold = view
+        .observe_controllers()
+        .into_iter()
+        .filter_map(Result::ok)
+        .find_map(|controller| controller.downcast::<gtk::GestureLongPress>().ok())
+        .expect("the view hears a held finger");
+    let cell = view.item_rect(1).expect("b is shown");
+    let (x, y) = (f64::from(cell.x() + 5.0), f64::from(cell.y() + 5.0));
+
+    view.imp().pending.set(Some(Pending::SelectOnly(1)));
+    hold.emit_by_name::<()>("pressed", &[&x, &y]);
+    hold.emit_by_name::<()>("pressed", &[&x, &299.0_f64]);
+
+    assert_eq!(*asked.borrow(), [1, gtk::INVALID_LIST_POSITION]);
+    assert!(view.imp().pending.take().is_none());
+    window.destroy();
+}
+
+/// A proxy that stood for a row that opens says nothing of opening once it
+/// stands for one that cannot.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn reused_proxy_forgets_it_could_open() {
+    let view = ItemView::new(Rc::new(Named::default()), Geometry::rows(16));
+    let model = gtk::SingleSelection::new(Some(tree()));
+    view.set_model(Some(&model));
+    let window = gtk::Window::builder().child(&view).build();
+    window.present();
+    pump();
+    let expandable = || {
+        big_gtk_kit::widget_tree::children(view.upcast_ref::<gtk::Widget>())
+            .filter(|child| gtk::test_accessible_has_state(child, gtk::AccessibleState::Expanded))
+            .count()
+    };
+    assert_eq!(expandable(), 1, "only a holds others");
+
+    let flat = gtk::TreeListModel::new(gtk::StringList::new(&["c", "d"]), false, false, |_| None);
+    model.set_model(Some(&flat));
+    pump();
+    assert_eq!(expandable(), 0);
+    window.destroy();
+}
