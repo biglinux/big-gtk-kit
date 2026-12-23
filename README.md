@@ -225,8 +225,9 @@ the menu. A program one of those subjects opens wears the same side:
 `painted_side::head(&painted_side::picture(name), title, hint)` stands over the
 menu. Under high contrast the side is one deep plain color.
 
-Paint it only where `big_os_kit::compositor_session::on_big_compositor()` says
-so: elsewhere the program keeps its plain sidebar.
+Paint it only where `big_os_kit::compositor_session::painted_side()` says so: on
+another desktop, or once the person gave the side back to the theme, the program
+keeps its plain sidebar.
 
 ## Bars over a picture
 

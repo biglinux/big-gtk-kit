@@ -5,9 +5,9 @@
 //! the window's name and what it is for, over its menu, all on one hue.
 //!
 //! The desktop's Settings draws one beside each of its windows, and a program
-//! that a card of Settings opens wears the same side there. Elsewhere, where
-//! `big_os_kit::compositor_session::on_big_compositor` answers no, it keeps a
-//! plain sidebar.
+//! that a card of Settings opens wears the same side there. Where
+//! `big_os_kit::compositor_session::painted_side` answers no, on another desktop or
+//! by the person's choice, it keeps a plain sidebar.
 
 use gtk::prelude::*;
 use gtk::{gdk, gdk_pixbuf, gio, glib};

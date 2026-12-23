@@ -25,8 +25,11 @@
   box-shadow: none;
 }
 
+/* The line under it sets what the window is for apart from what can be chosen. */
 .big-side-head {
-  padding: var(--space-12, 12px) 22px 0;
+  margin: 0 22px;
+  padding: var(--space-12, 12px) 0 var(--space-16, 16px);
+  border-bottom: 1px solid alpha(var(--big-side-ink), 0.24);
 }
 
 .big-side-name {
@@ -35,13 +38,12 @@
 }
 
 /* A step larger than on a plain window: it is read over a color. */
-.big-side-hint,
 .big-side .navigation-sidebar > row {
   font-size: 1.06em;
 }
 
 .big-side-hint {
-  margin-top: var(--space-8, 8px);
+  margin-top: var(--space-4, 4px);
   color: alpha(var(--big-side-ink), 0.84);
 }
 
