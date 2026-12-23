@@ -212,8 +212,22 @@ pub fn present(
 ///
 /// The portal first, so the person gets the picker their desktop chose; the
 /// toolkit's own dialog when no portal answers, which is what happens on a
-/// session that has none.
+/// session that has none. Outside Linux the toolkit's dialog is the system's
+/// own picker and is the only one asked.
 pub fn present_multiple(
+    parent: Option<&gtk::Window>,
+    request: FileRequest,
+    chosen: impl FnOnce(Result<Vec<gio::File>, glib::Error>) + 'static,
+) {
+    #[cfg(target_os = "linux")]
+    portal_dialog(parent, request, chosen);
+    #[cfg(not(target_os = "linux"))]
+    toolkit_dialog(parent, request, chosen);
+}
+
+/// The portal's dialog, or the toolkit's when no portal answers.
+#[cfg(target_os = "linux")]
+fn portal_dialog(
     parent: Option<&gtk::Window>,
     request: FileRequest,
     chosen: impl FnOnce(Result<Vec<gio::File>, glib::Error>) + 'static,
@@ -326,6 +340,7 @@ pub fn local_paths(answer: Result<Vec<gio::File>, glib::Error>) -> Vec<PathBuf> 
 /// An empty name is a legitimate answer (there may be no parent, or this may
 /// not be a Wayland session), and the portal treats it as "no parent" rather
 /// than an error, so every path here continues rather than giving up.
+#[cfg(target_os = "linux")]
 fn exported_parent(
     parent: Option<&gtk::Window>,
     then: impl FnOnce(String, Option<(gdk4_wayland::WaylandToplevel, String)>) + 'static,
@@ -369,6 +384,7 @@ fn exported_parent(
 }
 
 /// Which portal method answers this question.
+#[cfg(target_os = "linux")]
 const fn portal_method(kind: &FileRequestKind) -> &'static str {
     match kind {
         FileRequestKind::SaveFile { .. } => "SaveFile",
@@ -377,6 +393,7 @@ const fn portal_method(kind: &FileRequestKind) -> &'static str {
 }
 
 /// The request as the portal's option dictionary.
+#[cfg(target_os = "linux")]
 fn portal_options(request: &FileRequest) -> glib::Variant {
     let options = glib::VariantDict::new(None);
     options.insert("modal", true);
@@ -436,6 +453,7 @@ fn portal_options(request: &FileRequest) -> glib::Variant {
 
 /// The offered types as `a(sa(us))`, where 0 marks a shell glob and 1 a
 /// content type.
+#[cfg(target_os = "linux")]
 fn portal_filters(types: &[FileType]) -> glib::Variant {
     let filter_type = <(String, Vec<(u32, String)>)>::static_variant_type();
     let filters = types.iter().map(portal_filter).collect::<Vec<_>>();
@@ -443,6 +461,7 @@ fn portal_filters(types: &[FileType]) -> glib::Variant {
 }
 
 /// One offered type as `(sa(us))`.
+#[cfg(target_os = "linux")]
 fn portal_filter(offered: &FileType) -> glib::Variant {
     let rule_type = <(u32, String)>::static_variant_type();
     let rules = offered
@@ -561,6 +580,7 @@ fn dismissed(error: &glib::Error) -> bool {
 /// GIO's D-Bus is used rather than a client library because it is already here
 /// and already lives on the GTK main loop: a dialog stays open for as long as
 /// a person takes, and nothing may block while it does.
+#[cfg(target_os = "linux")]
 mod portal {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
