@@ -71,11 +71,13 @@ big-testkit = { path = "shared/big-testkit", version = "0.1.0" }
 # The BigLinux GTK and libadwaita: no older library is supported.
 gtk = { version = "0.11", features = ["v4_22"], package = "gtk4" }
 adw = { version = "0.9", features = ["v1_9", "gtk_v4_22"], package = "libadwaita" }
-# The file dialog's portal request: a window handle exported over Wayland, and
-# the one answer its future waits for.
-gdk4-wayland = { version = "0.11", features = ["v4_12"] }
+# The one answer the file dialog's future waits for.
 futures-channel = "0.3"
 log = { version = "0.4", features = ["std"] }
+
+# The file dialog's portal request: a window handle exported over Wayland.
+[target.'cfg(target_os = "linux")'.dependencies]
+gdk4-wayland = { version = "0.11", features = ["v4_12"] }
 
 [dev-dependencies]
 big-testkit = { workspace = true }
