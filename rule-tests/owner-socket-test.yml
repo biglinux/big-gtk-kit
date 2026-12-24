@@ -6,9 +6,18 @@ valid:
     #[cfg(test)]
     mod tests { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }
   - |
-    #[cfg(all(unix, test))]
+    #[cfg(all(
+        test,
+        not(windows),
+    ))]
+    mod tests { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }
+  - |
+    #[cfg(all(not(windows), test))]
     mod tests { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }
 invalid:
+  - |
+    #[cfg(any(unix, test))]
+    mod shipped { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }
   - |
     fn private(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() }
   - |
