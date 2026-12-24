@@ -37,11 +37,6 @@
   letter-spacing: -0.8px;
 }
 
-/* A step larger than on a plain window: it is read over a color. */
-.big-side .navigation-sidebar > row {
-  font-size: 1.06em;
-}
-
 .big-side-hint {
   margin-top: var(--space-4, 4px);
   color: alpha(var(--big-side-ink), 0.84);
@@ -57,6 +52,8 @@
   margin: 0 0 2px;
   padding: 6px 12px;
   border-radius: var(--r-card, 12px);
+  /* A step larger than on a plain window: it is read over a color. */
+  font-size: 1.06em;
   font-weight: 550;
   color: var(--big-side-ink);
   background: none;
