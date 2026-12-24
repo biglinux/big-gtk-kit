@@ -921,8 +921,9 @@ impl<T: Serialize + DeserializeOwned> BigVersionedJsonStore<T> {
 /// `#[serde(deserialize_with = "big_os_kit::storage::known_entries")]`.
 ///
 /// An entry another build wrote (a variant or a shape this one does not know)
-/// is left out instead of failing the whole document; a value that is not a
-/// list still fails.
+/// is left out, with a line in the log, instead of failing the whole document;
+/// a value that is not a list still fails. Saving the list back discards what
+/// was left out, so a list of what a person made keeps its raw entries instead.
 ///
 /// # Errors
 ///
@@ -935,7 +936,11 @@ where
     let written = Vec::<serde_json::Value>::deserialize(deserializer)?;
     Ok(written
         .into_iter()
-        .filter_map(|entry| T::deserialize(entry).ok())
+        .filter_map(|entry| {
+            T::deserialize(entry)
+                .inspect_err(|error| log::warn!("a stored entry is left out: {error}"))
+                .ok()
+        })
         .collect())
 }
 

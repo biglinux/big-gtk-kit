@@ -282,8 +282,9 @@ enum ForeignLookupError {
     Backend(glib::Error),
 }
 
-/// The secret of the first unlocked item `schema_name` and `attributes` match
-/// in the default collection, searched without the unlock flag.
+/// The secret of the first item `schema_name` and `attributes` match in the
+/// default collection, searched without the unlock flag: libsecret puts an
+/// unlocked item before a locked one.
 fn foreign_secret(
     schema_name: &str,
     attributes: &[(&str, &str)],

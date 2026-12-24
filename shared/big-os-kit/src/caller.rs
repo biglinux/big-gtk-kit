@@ -96,7 +96,9 @@ pub fn runs_installed(pid: u32, path: &str) -> bool {
 /// runs the file at the installed `path` or an unlinked one, owned by root and
 /// writable by nobody else. A root-owned program mounted over `path` in the
 /// caller's own namespace is another file here, refused until its own file is
-/// unlinked (see [`runs_installed`]).
+/// unlinked (see [`runs_installed`]). Any user may start that program with
+/// code of their own loaded into it (`LD_PRELOAD`): the answer never replaces
+/// a polkit check.
 #[cfg(feature = "bus-caller")]
 #[must_use]
 pub fn runs_installed_file(proc: &Path, pid: u32, path: &str) -> bool {

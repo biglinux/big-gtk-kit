@@ -331,8 +331,9 @@ impl Drop for SocketBindLock {
     }
 }
 
-/// Who connected a Unix socket: the process that called connect(2) or
-/// socketpair(2), as it was at that moment. A process that received the
+/// Who is at the other end of a Unix socket: for the accepting side the process
+/// that called connect(2), for the connecting side the one that called
+/// listen(2), for a pair the one that made it, as it was at that moment. A process that received the
 /// descriptor later, or the program the peer has executed since, is not named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeerCredentials {
