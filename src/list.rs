@@ -29,11 +29,12 @@ pub fn offer_activation(row: &impl IsA<gtk::ListBoxRow>) {
 pub fn activate_on_one_click(item: &gtk::ListItem, row: &impl IsA<gtk::Widget>) {
     let click = gtk::GestureClick::new();
     let item = item.downgrade();
-    click.connect_released(move |gesture, presses, _, _| {
+    click.connect_released(move |gesture, presses, x, y| {
         let (Some(item), Some(row)) = (item.upgrade(), gesture.widget()) else {
             return;
         };
-        if presses == 1 {
+        // Let go outside the row, the press was taken back.
+        if presses == 1 && row.contains(x, y) {
             let _ = row.activate_action("list.activate-item", Some(&item.position().to_variant()));
         }
     });

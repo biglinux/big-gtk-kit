@@ -248,7 +248,10 @@ impl BigNotice {
             if child != banner.upcast_ref::<gtk::Widget>() {
                 return None;
             }
-            let width = (overlay.width() - 24).clamp(0, NOTICE_FLOAT_WIDTH);
+            let (narrowest, _, _, _) = banner.measure(gtk::Orientation::Horizontal, -1);
+            let width = (overlay.width() - 24)
+                .min(NOTICE_FLOAT_WIDTH)
+                .max(narrowest);
             let (_, height, _, _) = banner.measure(gtk::Orientation::Vertical, width);
             Some(gtk::gdk::Rectangle::new(
                 (overlay.width() - width) / 2,
