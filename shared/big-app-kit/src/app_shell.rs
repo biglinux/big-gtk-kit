@@ -641,7 +641,7 @@ fn portals_left_out(gdk_debug: Option<&OsStr>, adw_disable: Option<&OsStr>) -> b
         let names = |wanted: &str| {
             flags
                 .split([':', ';', ',', ' ', '\t'])
-                .any(|flag| flag.replace('_', "-").eq_ignore_ascii_case(wanted))
+                .any(|flag| flag.eq_ignore_ascii_case(wanted))
         };
         names("all") != names("no-portals")
     });
