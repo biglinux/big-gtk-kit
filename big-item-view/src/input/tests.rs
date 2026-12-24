@@ -397,6 +397,28 @@ fn cover_ends_hover() {
     window.destroy();
 }
 
+/// A cover whose item left the model hides, and the item that took its
+/// position is drawn and hovered as any other.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn removed_item_frees_its_place() {
+    let (view, selection, window) = shown_view();
+    let notice = gtk::Button::with_label("Undo");
+    view.cover(1, &notice);
+    pump();
+    assert!(notice.is_mapped());
+    let list = selection.model().and_downcast::<gtk::StringList>().unwrap();
+    list.remove(1);
+    pump();
+    assert!(!notice.is_mapped());
+    assert_eq!(view.covered(), None);
+    let motion: gtk::EventControllerMotion = controller(&view);
+    let (x, y) = middle(&view, 1);
+    motion.emit_by_name::<()>("motion", &[&x, &y]);
+    assert_eq!(view.imp().hover.get(), Some(1));
+    window.destroy();
+}
+
 /// Without preload the dragged value waits for the drop, whichever of the two
 /// calls comes first.
 #[gtk::test]

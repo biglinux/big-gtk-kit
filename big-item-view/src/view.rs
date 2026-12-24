@@ -496,9 +496,11 @@ impl ItemView {
             return;
         };
         editor.set_parent(self);
-        self.imp()
-            .editing
-            .replace(Some((Cell::new(position), item, editor.clone().upcast())));
+        self.imp().editing.replace(Some((
+            Cell::new(Some(position)),
+            item,
+            editor.clone().upcast(),
+        )));
         self.refresh(position..position + 1);
         self.queue_allocate();
     }
@@ -537,8 +539,9 @@ impl ItemView {
     pub fn end_editing(&self) {
         if let Some((position, _, editor)) = self.imp().editing.take() {
             editor.unparent();
-            let position = position.get();
-            self.refresh(position..position + 1);
+            if let Some(position) = position.get() {
+                self.refresh(position..position + 1);
+            }
         }
     }
 
@@ -552,9 +555,11 @@ impl ItemView {
             return;
         };
         widget.set_parent(self);
-        self.imp()
-            .cover
-            .replace(Some((Cell::new(position), item, widget.clone().upcast())));
+        self.imp().cover.replace(Some((
+            Cell::new(Some(position)),
+            item,
+            widget.clone().upcast(),
+        )));
         if self.imp().hover.get() == Some(position) {
             self.set_hover(None);
         }
@@ -589,33 +594,32 @@ impl ItemView {
     pub fn uncover(&self) {
         if let Some((position, _, widget)) = self.imp().cover.take() {
             widget.unparent();
-            let position = position.get();
-            self.refresh(position..position + 1);
+            if let Some(position) = position.get() {
+                self.refresh(position..position + 1);
+            }
         }
     }
 
     /// The position the item in `slot` is at now, found again when the model
-    /// moved it, with the widget laid over it.
-    fn follow(
-        &self,
-        slot: &RefCell<Option<(Cell<u32>, glib::Object, gtk::Widget)>>,
-    ) -> Option<(Option<u32>, gtk::Widget)> {
+    /// moved it and `None` while the model lacks it, with the widget laid over it.
+    fn follow(&self, slot: &RefCell<Option<imp::Laid>>) -> Option<(Option<u32>, gtk::Widget)> {
         let (cached, item, widget) = slot
             .borrow()
             .as_ref()
             .map(|(at, item, widget)| (at.get(), item.clone(), widget.clone()))?;
         let model = self.imp().model();
         let position = match &model {
-            Some(model) if model.item(cached).as_ref() == Some(&item) => Some(cached),
+            Some(model) if cached.and_then(|at| model.item(at)).as_ref() == Some(&item) => cached,
             Some(model) => (0..model.n_items()).find(|at| model.item(*at).as_ref() == Some(&item)),
             None => None,
         };
-        if let Some(position) = position
-            && position != cached
+        if position != cached
             && let Some((at, _, _)) = slot.borrow().as_ref()
         {
             at.set(position);
-            self.refresh(position..position + 1);
+            if let Some(position) = position {
+                self.refresh(position..position + 1);
+            }
         }
         Some((position, widget))
     }
@@ -651,7 +655,7 @@ impl ItemView {
             .cover
             .borrow()
             .as_ref()
-            .map(|(at, _, _)| at.get())
+            .and_then(|(at, _, _)| at.get())
     }
 
     /// Put the editor over its item's name, or out of sight while the item is.

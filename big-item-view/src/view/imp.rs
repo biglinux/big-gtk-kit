@@ -25,6 +25,10 @@ use super::{HEADING_AIR, Pending, tree_of};
 /// The narrowest a list with columns asks to be when it scrolls sideways.
 const COLUMNS_MIN_WIDTH: f32 = 240.0;
 
+/// A widget laid over an item: the position the item was last at, `None` while
+/// the model lacks it, the item and the widget.
+pub(super) type Laid = (Cell<Option<u32>>, glib::Object, gtk::Widget);
+
 #[derive(glib::Properties)]
 #[properties(wrapper_type = super::ItemView)]
 pub struct ItemView {
@@ -106,10 +110,10 @@ pub struct ItemView {
     /// The item whose name is being edited (where it was last seen, and
     /// the item itself, which a change to the model may move) and the
     /// editor laid over it.
-    pub(super) editing: RefCell<Option<(Cell<u32>, glib::Object, gtk::Widget)>>,
+    pub(super) editing: RefCell<Option<Laid>>,
     /// A widget over the whole of one item, where it was, as for
     /// `editing`.
-    pub(super) cover: RefCell<Option<(Cell<u32>, glib::Object, gtk::Widget)>>,
+    pub(super) cover: RefCell<Option<Laid>>,
     /// Laid after the last item and scrolled with the items.
     pub(super) footer: RefCell<Option<gtk::Widget>>,
     /// Empty room after the last row and the footer, in pixels.
