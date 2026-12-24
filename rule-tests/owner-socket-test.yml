@@ -5,6 +5,9 @@ valid:
   - |
     #[cfg(test)]
     mod tests { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }
+  - |
+    #[cfg(all(unix, test))]
+    mod tests { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }
 invalid:
   - |
     fn private(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() }

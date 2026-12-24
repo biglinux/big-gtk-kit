@@ -17,7 +17,7 @@ rule:
       kind: mod_item
       follows:
         kind: attribute_item
-        regex: 'cfg\((all\()?test\b'
+        regex: 'cfg\((all\(([^()]*,\s*)?)?test\b'
         stopBy:
           not:
             any:
