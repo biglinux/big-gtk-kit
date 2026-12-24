@@ -632,15 +632,18 @@ fn leave_out_silent_portal(application_id: &str) {
     unsafe { std::env::set_var("ADW_DISABLE_PORTAL", "1") };
 }
 
-/// Whether the environment keeps both GTK (`GDK_DEBUG` naming `no-portals`,
-/// in GDK's debug-string syntax) and libadwaita (`ADW_DISABLE_PORTAL`, of
-/// which it reads only a leading `1`)
-/// off the desktop portal.
+/// Whether the environment keeps both GTK (`GDK_DEBUG` naming `no-portals`, in
+/// GDK's debug-string syntax, where `all` turns on what is not named) and
+/// libadwaita (`ADW_DISABLE_PORTAL`, of which it reads only a leading `1`) off
+/// the desktop portal.
 fn portals_left_out(gdk_debug: Option<&OsStr>, adw_disable: Option<&OsStr>) -> bool {
     let gtk_without = gdk_debug.and_then(OsStr::to_str).is_some_and(|flags| {
-        flags
-            .split([':', ';', ',', ' ', '\t'])
-            .any(|flag| flag == "no-portals")
+        let names = |wanted: &str| {
+            flags
+                .split([':', ';', ',', ' ', '\t'])
+                .any(|flag| flag.replace('_', "-").eq_ignore_ascii_case(wanted))
+        };
+        names("all") != names("no-portals")
     });
     gtk_without && adw_disable.is_some_and(|value| value.as_encoded_bytes().starts_with(b"1"))
 }
