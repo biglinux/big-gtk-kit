@@ -22,7 +22,13 @@ pub fn paint(side: &impl IsA<gtk::Widget>, hue: u16) {
     // sidebar for a plain surface.
     const PRIORITY: u32 = gtk::STYLE_PROVIDER_PRIORITY_USER + 1;
     crate::css::install(include_str!("painted_side.css"), PRIORITY);
-    let class = format!("big-side-hue-{hue}");
+    const HUE_CLASS: &str = "big-side-hue-";
+    for class in side.as_ref().css_classes() {
+        if class.starts_with(HUE_CLASS) {
+            side.remove_css_class(&class);
+        }
+    }
+    let class = format!("{HUE_CLASS}{hue}");
     crate::css::install(&format!(".{class} {{ --side-hue: {hue}; }}"), PRIORITY);
     side.add_css_class("big-side");
     side.add_css_class(&class);
@@ -124,7 +130,10 @@ mod tests {
         big_testkit::harness::require_gtk_test(|| {
             let picture = picture("no-such-piece");
             let head = head(&picture, "Sound", "Volume and devices");
+            paint(&head, 30);
             paint(&head, 210);
+            assert!(head.has_css_class("big-side-hue-210"));
+            assert!(!head.has_css_class("big-side-hue-30"), "one hue at a time");
             let window = gtk::Window::builder().child(&head).build();
             window.present();
             let read = glib::MainContext::default().block_on(read("no-such-piece.avif", 144));
