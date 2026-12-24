@@ -199,11 +199,12 @@ pub(crate) fn row_control_at(view: &ItemView, position: u32, x: f64, y: f64) -> 
         }
     }
     let spans = crate::draw::column_spans(&geometry, size.0, rtl);
-    let (column, span) = geometry
+    let (index, (column, span)) = geometry
         .columns
         .iter()
         .zip(spans)
-        .find(|(_, (left, width))| (*left..left + width).contains(&point.x()))?;
+        .enumerate()
+        .find(|(_, (_, (left, width)))| (*left..left + width).contains(&point.x()))?;
     let value = match column.shows {
         crate::ColumnShows::Stars(_) => {
             crate::draw::star_at(&geometry, column, span, size.1, point.x(), rtl)?
@@ -214,17 +215,12 @@ pub(crate) fn row_control_at(view: &ItemView, position: u32, x: f64, y: f64) -> 
             return None;
         }
         crate::ColumnShows::Button(_) => 0,
-        crate::ColumnShows::CellButton(index)
-            if imp.drawn(&item, |content| {
-                content
-                    .cells
-                    .get(index)
-                    .is_some_and(|words| !words.is_empty())
-            }) == Some(true) =>
-        {
+        crate::ColumnShows::CellButton(_) => {
+            let words = imp.drawn_cell(&item, index)?;
+            crate::draw::cell_button_box(&geometry, column, span, size.1, &words, rtl)
+                .filter(|button| button.contains_point(&point))?;
             0
         }
-        crate::ColumnShows::CellButton(_) => return None,
         crate::ColumnShows::Primary | crate::ColumnShows::Cell(_) => return None,
     };
     Some(RowControl::Cell {

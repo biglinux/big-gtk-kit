@@ -547,4 +547,7 @@ fn rtl_columns_leave_room_at_left() {
         height: 60.0,
     };
     assert_eq!(metrics.positions_in(&band), [4, 5]);
+    // The last column ends where this band starts.
+    let beside = Rect { x: 150.0, ..band };
+    assert_eq!(metrics.positions_in(&beside), [2, 3]);
 }

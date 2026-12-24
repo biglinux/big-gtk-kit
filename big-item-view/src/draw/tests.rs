@@ -873,6 +873,31 @@ fn card_head_over_body() {
         caption_width(&geometry, head.width(), 3),
         head.width() - 3.0 * (CONTROL_SIDE + CONTROL_GAP)
     );
+    let step = CONTROL_SIDE + CONTROL_GAP;
+    let pin = ItemControl::new(9, Corner::TopStart, "view-pin-symbolic", "Pin");
+    let mixed = [pin, controls[0].clone(), controls[1].clone()];
+    assert_eq!(caption_start(&mixed, false), step);
+    assert_eq!(caption_start(&mixed, true), 2.0 * step);
+}
+
+/// A row is tall enough for the word button it draws.
+#[test]
+fn word_button_fits_its_row() {
+    let mut row = Geometry::rows(16);
+    let plain = cell_height(&row, 17.0, 15.0);
+    row.columns = vec![crate::Column {
+        id: 0,
+        title: String::new(),
+        shows: ColumnShows::CellButton(0),
+        width: 120,
+        expand: false,
+        xalign: 0.0,
+        sort: None,
+    }];
+    let margin = 2.0 * row.margin.0 as f32;
+    let tall = cell_height(&row, 17.0, 15.0);
+    assert_eq!(tall, plain.max(17.0 + 12.0 + margin));
+    assert!(tall > plain);
 }
 
 /// A card's words wrap inside a fixed width: lines take more height, never width.

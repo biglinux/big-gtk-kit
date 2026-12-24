@@ -386,45 +386,25 @@ impl Metrics {
     #[must_use]
     pub fn positions_in(&self, band: &Rect) -> Vec<u32> {
         let mut found = Vec::new();
-        let (first_line, last_line, lane_axis_start, lane_axis_end, lane_pitch) = match self.flow {
-            Flow::RowMajor { .. } => (
-                self.line_at(band.y) as f32,
-                self.line_at(band.y + band.height) as f32 + 1.0,
-                band.x,
-                band.x + band.width,
-                self.pitch_x,
-            ),
-            Flow::ColumnMajor => (
-                self.line_at(
-                    self.mirrored(band.x)
-                        .min(self.mirrored(band.x + band.width)),
-                ) as f32,
-                self.line_at(
-                    self.mirrored(band.x)
-                        .max(self.mirrored(band.x + band.width)),
-                ) as f32
-                    + 1.0,
-                band.y,
-                band.y + band.height,
-                self.pitch_y,
-            ),
+        let (from, to) = match self.flow {
+            Flow::RowMajor { .. } => (band.y, band.y + band.height),
+            Flow::ColumnMajor if self.rtl => {
+                (self.mirrored(band.x + band.width), self.mirrored(band.x))
+            }
+            Flow::ColumnMajor => (band.x, band.x + band.width),
         };
-        let first_line = first_line.max(0.0) as u32;
-        let last_line = (last_line.max(0.0) as u32).min(self.lines());
+        let first_line = self.line_at(from);
+        let last_line = self.line_at(to).saturating_add(1).min(self.lines());
         for line in first_line..last_line {
             for lane in 0..self.lanes {
                 let position = line * self.lanes + lane;
                 if position >= self.n {
                     break;
                 }
-                let Some(rect) = self.rect(position) else {
-                    continue;
-                };
-                let lane_start = match self.flow {
-                    Flow::RowMajor { .. } => rect.x,
-                    Flow::ColumnMajor => rect.y,
-                };
-                if lane_start < lane_axis_end && lane_start + lane_pitch > lane_axis_start {
+                if self
+                    .rect(position)
+                    .is_some_and(|rect| rect.intersects(band))
+                {
                     found.push(position);
                 }
             }

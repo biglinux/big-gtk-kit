@@ -361,6 +361,17 @@ impl imp::ItemView {
             .map(|entry| read(&entry.content))
     }
 
+    /// The words the column `index` of `item` was last drawn with.
+    pub(crate) fn drawn_cell(&self, item: &glib::Object, index: usize) -> Option<pango::Layout> {
+        self.cache
+            .borrow()
+            .entries
+            .get(&(item.as_ptr() as usize))?
+            .cells
+            .get(index)?
+            .clone()
+    }
+
     fn icon_arrived(&self, key: IconKey, state: IconState) {
         self.icons.borrow_mut().settle(key.clone(), state);
         // Only the items drawing this icon are drawn again. The cache may be

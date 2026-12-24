@@ -312,6 +312,17 @@ pub(crate) fn caption_width(geometry: &Geometry, words: f32, controls: usize) ->
     }
 }
 
+/// How far from its head line's left edge a card's caption starts: past the
+/// controls laid from that side.
+pub(crate) fn caption_start(controls: &[ItemControl], rtl: bool) -> f32 {
+    let at_left = controls
+        .iter()
+        .take(SHOWN_CONTROLS)
+        .filter(|control| matches!(control.corner, Corner::TopStart | Corner::BottomStart) != rtl)
+        .count();
+    at_left as f32 * (CONTROL_SIDE + CONTROL_GAP)
+}
+
 /// Which corner of the item its tick takes, and its disc's size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TickPlace {
@@ -851,38 +862,55 @@ pub(crate) fn cell_layout(
 /// How far a cell button's words sit from its edge, across and down.
 pub(crate) const CELL_BUTTON_PAD: (f32, f32) = (12.0, 6.0);
 
-/// A [`ColumnShows::CellButton`]: its words on the toolkit's button fill,
-/// the text color at a tenth, placed in the column by its `xalign`.
-fn draw_cell_button(
-    snapshot: &gtk::Snapshot,
-    item: &Item<'_>,
+/// Where a [`ColumnShows::CellButton`] holding `layout` stands in its column's
+/// span, in a row `height` tall; `None` without words.
+pub(crate) fn cell_button_box(
+    geometry: &Geometry,
     column: &crate::Column,
     (x, width): (f32, f32),
+    height: f32,
     layout: &pango::Layout,
-    color: &gdk::RGBA,
-) {
+    rtl: bool,
+) -> Option<graphene::Rect> {
     if layout.text().is_empty() {
-        return;
+        return None;
     }
     let (_, logical) = layout.pixel_extents();
-    let pad = item.geometry.padding as f32;
+    let pad = geometry.padding as f32;
     let (across, down) = CELL_BUTTON_PAD;
     let button = (
         (logical.width() as f32 + 2.0 * across).min((width - 2.0 * pad).max(0.0)),
         logical.height() as f32 + 2.0 * down,
     );
     let slack = (width - 2.0 * pad - button.0).max(0.0);
-    let align = if item.rtl {
+    let align = if rtl {
         1.0 - column.xalign
     } else {
         column.xalign
     };
-    let rect = graphene::Rect::new(
+    Some(graphene::Rect::new(
         x + pad + slack * align,
-        (item.size.1 - button.1) / 2.0,
+        (height - button.1) / 2.0,
         button.0,
         button.1,
-    );
+    ))
+}
+
+/// A [`ColumnShows::CellButton`]: its words on the toolkit's button fill,
+/// the text color at a tenth, placed in the column by its `xalign`.
+fn draw_cell_button(
+    snapshot: &gtk::Snapshot,
+    item: &Item<'_>,
+    column: &crate::Column,
+    span: (f32, f32),
+    layout: &pango::Layout,
+    color: &gdk::RGBA,
+) {
+    let Some(rect) = cell_button_box(item.geometry, column, span, item.size.1, layout, item.rtl)
+    else {
+        return;
+    };
+    let (across, down) = CELL_BUTTON_PAD;
     snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(rect, 6.0));
     snapshot.append_color(&color.with_alpha(color.alpha() * 0.1), &rect);
     snapshot.pop();
@@ -1179,7 +1207,7 @@ fn draw_card_words(snapshot: &gtk::Snapshot, item: &Item<'_>, title_color: gdk::
         let height = subtitle.pixel_extents().1.height() as f32;
         snapshot.save();
         snapshot.translate(&graphene::Point::new(
-            head.x(),
+            head.x() + caption_start(&item.content.controls, item.rtl),
             head.y() + ((head.height() - height) / 2.0).max(0.0),
         ));
         let dim = item.palette.get(Role::TextDim);
@@ -1425,7 +1453,17 @@ pub(crate) fn cell_height(geometry: &Geometry, title_line: f32, caption_line: f3
                     .max(title_line * f32::from(geometry.title_lines))
         }
     };
-    (2.0 * my + 2.0 * pad + body).ceil()
+    // A word button may use the row's padding, never its margin.
+    let button = if geometry
+        .columns
+        .iter()
+        .any(|column| matches!(column.shows, ColumnShows::CellButton(_)))
+    {
+        title_line + 2.0 * CELL_BUTTON_PAD.1
+    } else {
+        0.0
+    };
+    (2.0 * my + (2.0 * pad + body).max(button)).ceil()
 }
 
 #[cfg(test)]

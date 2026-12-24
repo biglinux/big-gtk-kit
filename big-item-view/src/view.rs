@@ -247,6 +247,7 @@ impl ItemView {
         let imp = self.imp();
         imp.set_cursor(None);
         imp.anchor.set(None);
+        imp.reveal_after_layout.set(None);
         if let Some(adjustment) = imp.adjustment_along() {
             adjustment.set_value(adjustment.lower());
         }
@@ -293,7 +294,9 @@ impl ItemView {
         let scroll = imp.scroll();
         let position =
             imp.with_runs(|runs| runs.position_at(x as f32 + scroll.0, y as f32 + scroll.1))?;
-        if self.covered() == Some(position) {
+        // The cover is laid with the next allocation, and may be larger than
+        // its item.
+        if self.covered() == Some(position) || self.on_laid_widget(x, y) {
             return None;
         }
         if !self.hits_drawn_only() {

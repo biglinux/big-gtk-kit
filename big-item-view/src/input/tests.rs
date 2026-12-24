@@ -1296,8 +1296,14 @@ fn cell_button_needs_its_words() {
         let cell = view.item_rect(position).expect("shown");
         let (x, width) = crate::draw::column_spans(&geometry, cell.width(), false)[1];
         let (x, y) = (
-            f64::from(cell.x() + x + width / 2.0),
+            // The button stands at its column's end.
+            f64::from(cell.x() + x + width) - 12.0,
             f64::from(cell.y() + cell.height() / 2.0),
+        );
+        assert_eq!(
+            view.position_at(x - f64::from(width) + 24.0, y),
+            None,
+            "beside the button"
         );
         let control = row_control_at(&view, position, x, y);
         assert_eq!(
