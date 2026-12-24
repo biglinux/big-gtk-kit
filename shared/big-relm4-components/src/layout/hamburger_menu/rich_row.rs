@@ -386,7 +386,9 @@ pub(super) fn build_inline(
         }
         row.append(&button);
     }
-    if let Some((label, _)) = &said {
+    if let Some((label, _)) = &said
+        && !sayings.is_empty()
+    {
         hold_widest(label, &sayings);
     }
     row
@@ -425,16 +427,9 @@ fn hold_widest(label: &gtk::Label, sayings: &[String]) {
 
 /// The label inside `row` that shows `text`.
 fn label_saying(row: &gtk::Widget, text: &str) -> Option<gtk::Label> {
-    let mut stack = vec![row.clone()];
-    while let Some(widget) = stack.pop() {
-        if let Some(label) = widget.downcast_ref::<gtk::Label>()
-            && label.label() == text
-        {
-            return Some(label.clone());
-        }
-        stack.extend(crate::layout::widget_container::children(&widget));
-    }
-    None
+    big_gtk_kit::widget_tree::subtree(row)
+        .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+        .find(|label| label.label() == text)
 }
 
 /// Make `label` say `pointed` while the pointer or the keyboard is on
