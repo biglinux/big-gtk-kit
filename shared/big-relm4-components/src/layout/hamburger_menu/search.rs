@@ -245,6 +245,15 @@ fn field_on_top(
         .margin_end(6)
         .build();
     field.update_property(&[gtk::accessible::Property::Label(placeholder)]);
+    // A GtkSearchEntry keeps Escape from the menu around it.
+    field.connect_stop_search(|field| {
+        if let Some(menu) = field
+            .ancestor(gtk::Popover::static_type())
+            .and_downcast::<gtk::Popover>()
+        {
+            menu.popdown();
+        }
+    });
     let (stack, search) = (stack.downgrade(), search.downgrade());
     field.connect_search_changed(move |field| {
         let text = field.text();
@@ -493,6 +502,10 @@ mod tests {
             ));
             assert_eq!(entry.text(), "pa");
             assert_eq!(field.text(), "");
+            popover.popup();
+            assert!(popover.is_visible());
+            field.emit_stop_search();
+            assert!(!popover.is_visible(), "Escape closes the menu");
             popover.unparent();
             window.destroy();
         });

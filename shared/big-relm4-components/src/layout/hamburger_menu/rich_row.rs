@@ -6,7 +6,8 @@
 //! came from, so the model remains what tests walk and what the screen reader
 //! names; only the drawing differs from a plain row.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use relm4::gtk;
 use relm4::gtk::gio;
@@ -304,7 +305,7 @@ pub(super) fn build_inline(
     });
     // The primary row's text and what it says at rest, for choices that
     // rename it while pointed at.
-    let mut said: Option<(gtk::Label, String)> = None;
+    let mut said: Option<Rc<RowSays>> = None;
     // Everything the row comes to say, so it can be as wide as the widest.
     let mut sayings: Vec<String> = Vec::new();
     match primary.and_then(|index| menu_model_action_item(section, index)) {
@@ -315,7 +316,14 @@ pub(super) fn build_inline(
             let action_group = resolve_action_presentation(&mut item, build.action_groups);
             let main = action_row(build, &item, action_group);
             main.set_hexpand(true);
-            said = label_saying(main.upcast_ref(), &item.label).map(|label| (label, item.label));
+            said = label_saying(main.upcast_ref(), &item.label).map(|label| {
+                Rc::new(RowSays {
+                    label: label.downgrade(),
+                    rest: item.label,
+                    pointer: RefCell::default(),
+                    focus: RefCell::default(),
+                })
+            });
             row.append(&main);
         }
         None => {
@@ -350,8 +358,8 @@ pub(super) fn build_inline(
             button.set_accessible_role(gtk::AccessibleRole::MenuItem);
             button.update_property(&[gtk::accessible::Property::Label(&door.label)]);
             super::cascade::attach(build, &button, &door, &submenu);
-            if let (Some((label, rest)), Some(pointed)) = (&said, &door.row_label) {
-                rename_while_pointed(button.upcast_ref(), label, rest, pointed, None);
+            if let (Some(says), Some(pointed)) = (&said, &door.row_label) {
+                rename_while_pointed(button.upcast_ref(), says, pointed, None);
                 sayings.push(pointed.clone());
             }
             row.append(&button);
@@ -371,12 +379,12 @@ pub(super) fn build_inline(
         button.set_valign(gtk::Align::Center);
         match (&said, &item.row_label) {
             // The row says what this choice does; its name floats above it.
-            (Some((label, rest)), Some(pointed)) => {
+            (Some(says), Some(pointed)) => {
                 button.add_css_class("big-menu-choice");
                 if item.chosen {
                     button.add_css_class("chosen");
                 }
-                rename_while_pointed(&button, label, rest, pointed, Some(&item.label));
+                rename_while_pointed(&button, says, pointed, Some(&item.label));
                 sayings.push(pointed.clone());
             }
             _ => {
@@ -386,10 +394,10 @@ pub(super) fn build_inline(
         }
         row.append(&button);
     }
-    if let Some((label, _)) = &said
+    if let Some(label) = said.and_then(|says| says.label.upgrade())
         && !sayings.is_empty()
     {
-        hold_widest(label, &sayings);
+        hold_widest(&label, &sayings);
     }
     row
 }
@@ -432,13 +440,35 @@ fn label_saying(row: &gtk::Widget, text: &str) -> Option<gtk::Label> {
         .find(|label| label.label() == text)
 }
 
-/// Make `label` say `pointed` while the pointer or the keyboard is on
-/// `choice`, and `rest` again once neither is. With a `name`, it floats above
-/// the choice meanwhile: a tooltip would open below, over the next rows.
+/// What an inline row's label says: its own words at rest, else those of the
+/// choice the pointer is on, else of the one the keyboard is on.
+struct RowSays {
+    label: glib::WeakRef<gtk::Label>,
+    rest: String,
+    pointer: RefCell<Option<String>>,
+    focus: RefCell<Option<String>>,
+}
+
+impl RowSays {
+    fn show(&self) {
+        if let Some(label) = self.label.upgrade() {
+            let (pointer, focus) = (self.pointer.borrow(), self.focus.borrow());
+            label.set_label(
+                pointer
+                    .as_deref()
+                    .or(focus.as_deref())
+                    .unwrap_or(&self.rest),
+            );
+        }
+    }
+}
+
+/// Make the row say `pointed` while the pointer or the keyboard is on
+/// `choice`. With a `name`, it floats above the choice meanwhile: a tooltip
+/// would open below, over the next rows.
 fn rename_while_pointed(
     choice: &gtk::Widget,
-    label: &gtk::Label,
-    rest: &str,
+    says: &Rc<RowSays>,
     pointed: &str,
     name: Option<&str>,
 ) {
@@ -456,45 +486,40 @@ fn rename_while_pointed(
         crate::feedback::popover_lifecycle::unparent_popover_on_parent_teardown(choice, &bubble);
         bubble
     });
-    let show = {
-        let (label, pointed, bubble) = (label.downgrade(), pointed.to_owned(), bubble.clone());
-        move || {
-            if let Some(label) = label.upgrade() {
-                label.set_label(&pointed);
-            }
-            // A popover with no window under it cannot be shown, and trying
-            // aborts the process.
-            if let Some(bubble) = &bubble
-                && bubble.parent().is_some_and(|choice| choice.is_mapped())
-            {
+    // How many of the pointer and the keyboard are on the choice.
+    let on_choice = Cell::new(0_u8);
+    let turn = Rc::new({
+        let (says, pointed) = (Rc::clone(says), pointed.to_owned());
+        move |by: fn(&RowSays) -> &RefCell<Option<String>>, on: bool| {
+            by(&says).replace(on.then(|| pointed.clone()));
+            says.show();
+            on_choice.set(if on {
+                on_choice.get() + 1
+            } else {
+                on_choice.get().saturating_sub(1)
+            });
+            let Some(bubble) = &bubble else {
+                return;
+            };
+            if on_choice.get() == 0 {
+                bubble.popdown();
+            } else if bubble.parent().is_some_and(|choice| choice.is_mapped()) {
+                // A popover with no window under it cannot be shown, and trying
+                // aborts the process.
                 bubble.popup();
             }
         }
-    };
-    let hide = {
-        let (label, rest, bubble) = (label.downgrade(), rest.to_owned(), bubble);
-        move || {
-            if let Some(label) = label.upgrade() {
-                label.set_label(&rest);
-            }
-            if let Some(bubble) = &bubble {
-                bubble.popdown();
-            }
-        }
-    };
+    });
     let motion = gtk::EventControllerMotion::new();
-    motion.connect_enter({
-        let show = show.clone();
-        move |_, _, _| show()
-    });
-    motion.connect_leave({
-        let hide = hide.clone();
-        move |_| hide()
-    });
+    let by_pointer = Rc::clone(&turn);
+    motion.connect_enter(move |_, _, _| by_pointer(|says| &says.pointer, true));
+    let by_pointer = Rc::clone(&turn);
+    motion.connect_leave(move |_| by_pointer(|says| &says.pointer, false));
     choice.add_controller(motion);
     let focus = gtk::EventControllerFocus::new();
-    focus.connect_enter(move |_| show());
-    focus.connect_leave(move |_| hide());
+    let by_focus = Rc::clone(&turn);
+    focus.connect_enter(move |_| by_focus(|says| &says.focus, true));
+    focus.connect_leave(move |_| turn(|says| &says.focus, false));
     choice.add_controller(focus);
 }
 

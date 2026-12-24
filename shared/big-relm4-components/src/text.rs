@@ -112,8 +112,7 @@ mod tests {
     use super::*;
 
     /// Expected values computed by hand: the byte count over 1000 per unit,
-    /// rounded to the places shown; 439 545 bytes is the 440 kB the design
-    /// mockups show.
+    /// rounded to the places shown.
     #[test]
     fn size_rounds_in_decimal_units() {
         for (bytes, mark, shown) in [

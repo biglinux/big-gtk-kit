@@ -28,6 +28,13 @@ pub fn offer_activation(row: &impl IsA<gtk::ListBoxRow>) {
 /// pointer, so Enter would pick that row.
 pub fn activate_on_one_click(item: &gtk::ListItem, row: &impl IsA<gtk::Widget>) {
     let click = gtk::GestureClick::new();
+    // The second press of a double click is kept from the list, which would
+    // activate the row again.
+    click.connect_pressed(|gesture, presses, _, _| {
+        if presses > 1 {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+        }
+    });
     let item = item.downgrade();
     click.connect_released(move |gesture, presses, x, y| {
         let (Some(item), Some(row)) = (item.upgrade(), gesture.widget()) else {

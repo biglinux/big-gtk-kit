@@ -7,6 +7,7 @@
 //! Matches go into a `GtkListView`, which builds widgets only for the rows on
 //! screen, and a query shows at most [`MAX_ROWS`] of them.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -239,6 +240,7 @@ pub fn present(
     });
 
     let choose = Rc::new(choose);
+    let picked = Cell::new(false);
     let pick: Rc<dyn Fn(u32, Pick)> = Rc::new({
         let (dialog, window, entry, store) = (
             dialog.downgrade(),
@@ -262,6 +264,10 @@ pub fn present(
             else {
                 return;
             };
+            // The dialog still takes clicks while it closes.
+            if picked.replace(true) {
+                return;
+            }
             let query = entry.text().to_string();
             dialog.close();
             // After the dialog closes, so what the choice opens is not
@@ -423,11 +429,12 @@ fn row_factory() -> gtk::SignalListItemFactory {
         title.set_label(&row.title);
         subtitle.set_label(&row.subtitle);
         subtitle.set_visible(!row.subtitle.is_empty());
-        item.set_accessible_label(&if row.subtitle.is_empty() {
-            row.title.clone()
-        } else {
-            format!("{}, {}", row.title, row.subtitle)
-        });
+        let said: Vec<&str> = [&row.title, &row.subtitle, &row.shortcut, &row.group]
+            .into_iter()
+            .map(String::as_str)
+            .filter(|part| !part.is_empty())
+            .collect();
+        item.set_accessible_label(&said.join(", "));
     });
     factory
 }
