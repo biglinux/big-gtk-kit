@@ -30,18 +30,24 @@ pub fn activate_on_one_click(item: &gtk::ListItem, row: &impl IsA<gtk::Widget>) 
     let click = gtk::GestureClick::new();
     // The second press of a double click is kept from the list, which would
     // activate the row again.
-    click.connect_pressed(|gesture, presses, _, _| {
+    let activated = std::rc::Rc::new(std::cell::Cell::new(false));
+    let ran = activated.clone();
+    click.connect_pressed(move |gesture, presses, _, _| {
         if presses > 1 {
             gesture.set_state(gtk::EventSequenceState::Claimed);
+        } else {
+            ran.set(false);
         }
     });
     let item = item.downgrade();
-    click.connect_released(move |gesture, presses, x, y| {
+    click.connect_released(move |gesture, _, x, y| {
         let (Some(item), Some(row)) = (item.upgrade(), gesture.widget()) else {
             return;
         };
-        // Let go outside the row, the press was taken back.
-        if presses == 1 && row.contains(x, y) {
+        // Let go outside the row, the press was taken back, and the next one
+        // of the same series still counts.
+        if !activated.get() && row.contains(x, y) {
+            activated.set(true);
             let _ = row.activate_action("list.activate-item", Some(&item.position().to_variant()));
         }
     });
