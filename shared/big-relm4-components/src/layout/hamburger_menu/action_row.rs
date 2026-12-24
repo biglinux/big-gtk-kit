@@ -266,14 +266,14 @@ fn first_focusable(widget: &gtk::Widget) -> Option<gtk::Widget> {
 /// slider). A rich row whose controls are all off is no stop: the focus could
 /// not enter it.
 pub(super) fn collect_page_menu_items(widget: &gtk::Widget, items: &mut Vec<gtk::Widget>) {
-    let is_menu_item = matches!(
-        widget.accessible_role(),
-        gtk::AccessibleRole::MenuItem
-            | gtk::AccessibleRole::MenuItemCheckbox
-            | gtk::AccessibleRole::MenuItemRadio
-    );
-    // A flat popover's rows keep the button role.
-    let is_menu_item = is_menu_item || widget.has_css_class(MENU_ROW_CSS_CLASS);
+    // A flat popover's rows keep the button role, so their class tells them.
+    let is_menu_item = widget.has_css_class(MENU_ROW_CSS_CLASS)
+        || matches!(
+            widget.accessible_role(),
+            gtk::AccessibleRole::MenuItem
+                | gtk::AccessibleRole::MenuItemCheckbox
+                | gtk::AccessibleRole::MenuItemRadio
+        );
     let is_rich_row = widget.has_css_class(super::rich_row::RICH_ROW_CSS_CLASS);
     if (is_menu_item || is_rich_row) && widget.is_sensitive() && widget.is_visible() {
         if !is_rich_row || first_focusable(widget).is_some() {

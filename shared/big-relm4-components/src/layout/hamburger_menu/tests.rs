@@ -2001,6 +2001,25 @@ fn split_verbs_say_reason_then_key() {
     });
 }
 
+/// An icon in an inline row says why it is off, and its name once it is on.
+#[test]
+fn inline_icon_says_reason_then_name() {
+    big_testkit::harness::require_gtk_test(|| {
+        let icon = described_item("GIMP", None, Some("image-x-generic"), "win.gimp");
+        icon.set_attribute_value(BIG_OFF_REASON_ATTRIBUTE, Some(&"Read only".to_variant()));
+        let menu = gio::Menu::new();
+        append_inline_section(&menu, "Open", None, &[icon]);
+        let popover = build_menu_model_action_popover_menu(&menu, &popover_labels(), &[], &[]);
+        let button = subtree(popover.upcast_ref::<gtk::Widget>())
+            .find(|widget| widget.has_css_class("circular") && widget.is::<gtk::Button>())
+            .expect("the icon's button");
+        button.set_sensitive(false);
+        assert_eq!(button.tooltip_text().as_deref(), Some("Read only"));
+        button.set_sensitive(true);
+        assert_eq!(button.tooltip_text().as_deref(), Some("GIMP"));
+    });
+}
+
 /// The arrows, Home and End find a flat popover's rows, which keep the button role.
 #[test]
 fn flat_rows_are_keyboard_stops() {

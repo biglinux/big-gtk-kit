@@ -130,7 +130,7 @@ pub(super) fn build_strip(
         } else {
             strip_content(&item, placement)
         };
-        let button = action_button(build, &item, action_group, &content);
+        let button = action_button(build, &item, action_group, &content, None);
         place_in_strip(&strip, &button, placement, verbs);
     }
     strip
@@ -161,12 +161,14 @@ fn place_in_strip(strip: &gtk::Box, button: &gtk::Widget, placement: StripPlacem
 }
 
 /// A button for `item` holding `content`: a bound radio becomes a toggle that
-/// leaves the menu open, anything else runs its action and closes it.
+/// leaves the menu open, anything else runs its action and closes it. `tip` is
+/// its tooltip while it can be used.
 fn action_button(
     build: &StructuredMenuBuild<'_>,
     item: &BigMenuActionItem,
     action_group: Option<(&str, &gio::ActionGroup)>,
     content: &impl IsA<gtk::Widget>,
+    tip: Option<String>,
 ) -> gtk::Widget {
     let button: gtk::Widget = match item.selection {
         BigMenuActionSelection::Radio { .. } => {
@@ -210,7 +212,7 @@ fn action_button(
         button.update_property(&[gtk::accessible::Property::Description(subtitle)]);
     }
     name_model_accel(&button, item);
-    action_row::set_row_tooltip(&button, item, None);
+    action_row::set_row_tooltip(&button, item, tip);
     button
 }
 
@@ -254,21 +256,16 @@ pub(super) fn build_split(build: &StructuredMenuBuild<'_>, section: &gio::MenuMo
         if item.destructive {
             label.add_css_class("error");
         }
-        let shown = BigMenuActionItem {
-            off_reason: None,
-            ..item.clone()
-        };
-        let variant = action_button(build, &shown, action_group, &label);
-        variant.add_css_class("flat");
-        variant.add_css_class("body");
-        variant.add_css_class(MENU_ROW_CSS_CLASS);
-        variant.set_valign(gtk::Align::Fill);
         let tooltip: Vec<&str> = [item.subtitle.as_deref(), key.as_deref()]
             .into_iter()
             .flatten()
             .collect();
         let tooltip = (!tooltip.is_empty()).then(|| tooltip.join("\n"));
-        action_row::set_row_tooltip(&variant, &item, tooltip);
+        let variant = action_button(build, &item, action_group, &label, tooltip);
+        variant.add_css_class("flat");
+        variant.add_css_class("body");
+        variant.add_css_class(MENU_ROW_CSS_CLASS);
+        variant.set_valign(gtk::Align::Fill);
         // The menu's separators keep their distance from the edges, which
         // makes this one a short rule inside the row.
         let rule = gtk::Separator::new(gtk::Orientation::Vertical);
@@ -379,11 +376,13 @@ pub(super) fn build_inline(
             (None, Some(icon)) => leading_icon(icon, item.destructive).upcast(),
             (None, None) => gtk::Label::new(Some(&item.label)).upcast(),
         };
-        let button = action_button(build, &item, action_group, &content);
+        // A choice that renames the row has its name floating above it.
+        let renames = said.is_some() && item.row_label.is_some();
+        let tip = (!renames).then(|| item.label.clone());
+        let button = action_button(build, &item, action_group, &content, tip);
         button.add_css_class("flat");
         button.set_valign(gtk::Align::Center);
         match (&said, &item.row_label) {
-            // The row says what this choice does; its name floats above it.
             (Some(says), Some(pointed)) => {
                 button.add_css_class("big-menu-choice");
                 if item.chosen {
@@ -392,10 +391,7 @@ pub(super) fn build_inline(
                 rename_while_pointed(&button, says, pointed, Some(&item.label));
                 sayings.push(pointed.clone());
             }
-            _ => {
-                button.add_css_class("circular");
-                button.set_tooltip_text(Some(&item.label));
-            }
+            _ => button.add_css_class("circular"),
         }
         row.append(&button);
     }
@@ -409,8 +405,8 @@ pub(super) fn build_inline(
 
 /// Keep `label` as wide as the widest of what it says and `sayings`: a row
 /// that renames itself under the pointer must not resize its menu. Unseen
-/// copies of each, its own words included, share a homogeneous stack with it, so the width
-/// follows whatever font and style the menu gives them.
+/// copies of each, its own words included, share a homogeneous stack with it,
+/// so the width follows whatever font and style the menu gives them.
 fn hold_widest(label: &gtk::Label, sayings: &[String]) {
     let Some(column) = label.parent().and_downcast::<gtk::Box>() else {
         return;
