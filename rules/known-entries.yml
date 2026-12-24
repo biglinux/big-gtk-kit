@@ -2,7 +2,7 @@ id: known-entries
 language: Rust
 severity: error
 message: Read a stored list with big_os_kit::storage::known_entries
-note: One reader leaves out the entries another build wrote and keeps the rest, for every settings list.
+note: One reader leaves out the entries another build wrote and keeps the rest, for every settings list a program can rebuild; a list of what a person made keeps its raw entries, since saving discards the ones left out.
 files:
   - shared/**
 rule:

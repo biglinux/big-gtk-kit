@@ -19,7 +19,7 @@ rule:
               all:
                 - not: { regex: "^\\(\\s*\"(?:[^\"\\\\]|\\\\.)*\"\\s*\\)$" }
                 - not: { regex: "^\\(\\s*&?\\s*(crate::i18n::)?(d?gettext|tr)\\(\\s*(domain,\\s*)?\"(?:[^\"\\\\]|\\\\.)*\"\\s*,?\\s*\\)\\s*\\)$" }
-                - not: { regex: "escape_markup\\(|markup_escape_text\\(" }
+                - not: { regex: "^\\(\\s*&?\\s*(\\w+::)*(escape_markup|markup_escape_text)\\(" }
 ignores:
   - "**/tests/**"
   - "**/*tests.rs"

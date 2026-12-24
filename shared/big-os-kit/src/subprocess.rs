@@ -727,7 +727,8 @@ pub fn find_program_in(program: &str, path: &std::ffi::OsStr) -> Option<std::pat
 /// The program `name` beside this process's executable, when one this process
 /// may run is there: a package installs a program's helpers beside it, and a
 /// build tree holds them side by side. `None` otherwise; the caller names
-/// where else to look.
+/// where else to look. `name` is a file name the program itself writes, never a
+/// path or a word from outside.
 #[must_use]
 pub fn beside_this_program(name: &str) -> Option<std::path::PathBuf> {
     let beside = std::env::current_exe().ok()?.parent()?.join(name);

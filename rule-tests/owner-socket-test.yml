@@ -8,3 +8,6 @@ valid:
 invalid:
   - |
     fn private(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() }
+  - |
+    #[cfg(not(test))]
+    mod shipped { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }

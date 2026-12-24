@@ -8,3 +8,4 @@ invalid:
   - 'fn f(entry: &Entry) { let _ = ActionRow::builder().subtitle(entry.path.as_str()).build(); }'
   - 'fn f(name: &str) { let _ = adw::ComboRow::builder().title(name).build(); }'
   - 'fn f(name: &str) { let _ = libadwaita::EntryRow::builder().title(name).build(); }'
+  - 'fn f(name: &str) { let _ = adw::ActionRow::builder().title(&format!("{} {name}", glib::markup_escape_text("a"))).build(); }'
