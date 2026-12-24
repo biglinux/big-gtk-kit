@@ -1247,8 +1247,16 @@ fn user_attributes_read_back() {
             std::io::Error::from(error)
         );
     }
-    let found = user_attributes(&file).unwrap();
-    assert_eq!(found, [(c"user.xdg.tags".to_owned(), tags.to_vec())]);
+    rustix::fs::setxattr(&file, c"user.seen", b"", XattrFlags::empty()).unwrap();
+    let mut found = user_attributes(&file).unwrap();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            (c"user.seen".to_owned(), Vec::new()),
+            (c"user.xdg.tags".to_owned(), tags.to_vec()),
+        ]
+    );
     assert_eq!(
         attribute_of(&file, c"user.xdg.tags").unwrap().as_deref(),
         Some(&tags[..])
