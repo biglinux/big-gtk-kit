@@ -6,7 +6,7 @@ note: An Adwaita row reads its title and subtitle as Pango markup unless told ot
 rule:
   all:
     - kind: call_expression
-    - regex: "^(adw::)?(ActionRow|ExpanderRow|SwitchRow)::builder\\(\\)"
+    - regex: "^((adw|libadwaita)::)?(ActionRow|ButtonRow|ComboRow|EntryRow|ExpanderRow|PasswordEntryRow|SpinRow|SwitchRow)::builder\\(\\)"
     - has: { field: function, regex: "\\.build$" }
     - not: { regex: "use_markup\\(" }
     - has:

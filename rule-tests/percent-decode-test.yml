@@ -20,3 +20,7 @@ invalid:
     fn digits(byte: u8, rest: &[u8]) { if byte == b'%' { let _ = hex(rest.first()); } }
   - |
     fn chars(c: char) { if c == '%' { let _ = c.to_digit(16); } }
+  - |
+    fn bounded(b: &[u8], i: usize) { if b[i] == b'%' && i + 2 < b.len() { let _ = hex(b[i + 1]); } }
+  - |
+    fn matched(b: &[u8]) { match b { [b'%', high, low, ..] => take(*high, *low), _ => {} } }

@@ -2,7 +2,7 @@ id: beside-program
 language: Rust
 severity: error
 message: Find a helper beside this program with big_os_kit::subprocess::beside_this_program
-note: One lookup takes the file beside the running executable only when it is a file there, so each caller names its installed fallback the same way.
+note: One lookup takes the file beside the running executable only when this process may run it, so each caller names its installed fallback the same way.
 # The owners live in the shared crates; the kit's own crates sit below them.
 files:
   - shared/**
