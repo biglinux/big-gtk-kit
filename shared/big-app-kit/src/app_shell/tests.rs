@@ -630,6 +630,7 @@ fn portal_probe_skipped_without_portals() {
     assert!(portals_left_out(flags("offload:no-portals"), flags("1")));
     assert!(!portals_left_out(flags("no-portals"), None));
     assert!(!portals_left_out(flags("no-portals"), flags("")));
+    assert!(!portals_left_out(flags("no-portals"), flags("0")));
     assert!(!portals_left_out(flags("portals"), flags("1")));
     assert!(!portals_left_out(None, flags("1")));
 }

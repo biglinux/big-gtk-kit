@@ -633,7 +633,8 @@ fn leave_out_silent_portal(application_id: &str) {
 }
 
 /// Whether the environment keeps both GTK (`GDK_DEBUG` naming `no-portals`,
-/// in GDK's debug-string syntax) and libadwaita (`ADW_DISABLE_PORTAL` set)
+/// in GDK's debug-string syntax) and libadwaita (`ADW_DISABLE_PORTAL`, of
+/// which it reads only a leading `1`)
 /// off the desktop portal.
 fn portals_left_out(gdk_debug: Option<&OsStr>, adw_disable: Option<&OsStr>) -> bool {
     let gtk_without = gdk_debug.and_then(OsStr::to_str).is_some_and(|flags| {
@@ -641,7 +642,7 @@ fn portals_left_out(gdk_debug: Option<&OsStr>, adw_disable: Option<&OsStr>) -> b
             .split([':', ';', ',', ' ', '\t'])
             .any(|flag| flag == "no-portals")
     });
-    gtk_without && adw_disable.is_some_and(|value| !value.is_empty())
+    gtk_without && adw_disable.is_some_and(|value| value.as_encoded_bytes().starts_with(b"1"))
 }
 
 /// The whole decision, with the daemon probe left to the caller so it is only
