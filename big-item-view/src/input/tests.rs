@@ -442,6 +442,12 @@ fn laid_widgets_hide_items_from_input() {
     assert!(view.on_laid_widget(f64::from(below.x()) + 2.0, f64::from(below.y()) + 2.0));
     let (x, y) = middle(&view, 0);
     assert!(!view.on_laid_widget(x, y));
+    let large = gtk::Button::with_label("Undo");
+    large.set_size_request(2000, 2000);
+    view.cover(0, &large);
+    pump();
+    let (x, y) = middle(&view, 1);
+    assert_eq!(view.position_at(x, y), None, "under a cover past its item");
     window.destroy();
 }
 
