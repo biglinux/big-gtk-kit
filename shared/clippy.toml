@@ -109,9 +109,9 @@ disallowed-methods = [
     { path = "relm4::channel::component::AsyncComponentSender::input", reason = "panics once the component has shut down; use `let _ = sender.input_sender().send(msg)`" },
     { path = "relm4::channel::component::FactorySender::input", reason = "panics once the component has shut down; use `let _ = sender.input_sender().send(msg)`" },
     { path = "relm4::channel::component::AsyncFactorySender::input", reason = "panics once the component has shut down; use `let _ = sender.input_sender().send(msg)`" },
+    { path = "glib::find_program_in_path", reason = "also searches relative PATH entries, the working directory included; ask `big_os_kit::subprocess::program_on_path` or `find_program`" },
     # The same abort: `remove()` unwraps, and a source that already fired (a
     # once-timer, or a repeating one that returned Break) is gone.
-    { path = "glib::find_program_in_path", reason = "also searches relative PATH entries, the working directory included; ask `big_os_kit::subprocess::program_on_path` or `find_program`" },
     { path = "glib::SourceId::remove", reason = "panics when the source already ran, which aborts inside a GLib callback; use `big_gtk_kit::source::remove`" },
     # Every icon and picture file goes through big-image: decoded in the sandbox at
     # the size it is drawn, cached on disk for the whole suite. GTK's own loaders
