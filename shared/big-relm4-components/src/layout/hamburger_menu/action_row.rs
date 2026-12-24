@@ -265,13 +265,15 @@ fn first_focusable(widget: &gtk::Widget) -> Option<gtk::Widget> {
 /// one stop (focusing a strip lands on its first button, a slider row on its
 /// slider). A rich row whose controls are all off is no stop: the focus could
 /// not enter it.
-fn collect_page_menu_items(widget: &gtk::Widget, items: &mut Vec<gtk::Widget>) {
+pub(super) fn collect_page_menu_items(widget: &gtk::Widget, items: &mut Vec<gtk::Widget>) {
     let is_menu_item = matches!(
         widget.accessible_role(),
         gtk::AccessibleRole::MenuItem
             | gtk::AccessibleRole::MenuItemCheckbox
             | gtk::AccessibleRole::MenuItemRadio
     );
+    // A flat popover's rows keep the button role.
+    let is_menu_item = is_menu_item || widget.has_css_class(MENU_ROW_CSS_CLASS);
     let is_rich_row = widget.has_css_class(super::rich_row::RICH_ROW_CSS_CLASS);
     if (is_menu_item || is_rich_row) && widget.is_sensitive() && widget.is_visible() {
         if !is_rich_row || first_focusable(widget).is_some() {
@@ -511,12 +513,12 @@ fn build_action_row(item: &BigMenuActionItem) -> gtk::Button {
     }
     name_model_accel(row.upcast_ref(), item);
     // The hint took the shortcut's place; the key is still one pointer away.
-    if item.hint.is_some()
-        && let Some((key, modifiers)) = model_accel(item)
-    {
-        row.set_tooltip_text(Some(&gtk::accelerator_get_label(key, modifiers)));
-    }
-    say_why_off(row.upcast_ref(), item);
+    let key = item
+        .hint
+        .as_ref()
+        .and_then(|_| model_accel(item))
+        .map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers).to_string());
+    set_row_tooltip(row.upcast_ref(), item, key);
     big_gtk_kit::accessible::relate(
         &row,
         gtk::AccessibleRelation::LabelledBy,
@@ -525,17 +527,18 @@ fn build_action_row(item: &BigMenuActionItem) -> gtk::Button {
     row
 }
 
-/// Say `item`'s off reason as `widget`'s tooltip and accessible description
-/// while it is insensitive. Sensitivity follows the action's enabled state, so
-/// the reason follows it.
-pub(super) fn say_why_off(widget: &gtk::Widget, item: &BigMenuActionItem) {
+/// Give `widget` the tooltip `tip`, and `item`'s off reason in its place, as
+/// its accessible description too, while it is insensitive. Sensitivity
+/// follows the action's enabled state, so the reason follows it.
+pub(super) fn set_row_tooltip(widget: &gtk::Widget, item: &BigMenuActionItem, tip: Option<String>) {
     let Some(reason) = item.off_reason.clone() else {
+        widget.set_tooltip_text(tip.as_deref());
         return;
     };
     let subtitle = item.subtitle.clone();
     let explain = move |widget: &gtk::Widget| {
         if widget.is_sensitive() {
-            widget.set_tooltip_text(None);
+            widget.set_tooltip_text(tip.as_deref());
             match &subtitle {
                 Some(subtitle) => {
                     widget.update_property(&[gtk::accessible::Property::Description(subtitle)]);

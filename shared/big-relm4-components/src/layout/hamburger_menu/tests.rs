@@ -1964,3 +1964,55 @@ fn hint_replaces_the_shortcut() {
         assert_eq!(row.tooltip_text().as_deref(), Some("Ctrl+I"));
     });
 }
+
+/// A split row's two verbs say their off reason while off and their key while
+/// on.
+#[test]
+fn split_verbs_say_reason_then_key() {
+    big_testkit::harness::require_gtk_test(|| {
+        let verb = |label: &str, action: &str, key: &str| {
+            let item = described_item(label, None, None, action);
+            item.set_attribute_value("accel", Some(&key.to_variant()));
+            item.set_attribute_value(BIG_OFF_REASON_ATTRIBUTE, Some(&"Read only".to_variant()));
+            item
+        };
+        let menu = gio::Menu::new();
+        append_split_section(
+            &menu,
+            &verb("Move to Trash", "win.trash", "Delete"),
+            &verb("Delete", "win.delete", "<Shift>Delete"),
+        );
+        let popover = build_menu_model_action_popover_menu(&menu, &popover_labels(), &[], &[]);
+        let tips = |sensitive: bool| -> Vec<Option<String>> {
+            subtree(popover.upcast_ref::<gtk::Widget>())
+                .filter(|widget| widget.has_css_class("big-menu-row") && widget.is::<gtk::Button>())
+                .map(|row| {
+                    row.set_sensitive(sensitive);
+                    row.tooltip_text().map(|tip| tip.to_string())
+                })
+                .collect()
+        };
+        let reason = Some("Read only".to_owned());
+        assert_eq!(tips(false), [reason.clone(), reason]);
+        assert_eq!(
+            tips(true),
+            [Some("Delete".to_owned()), Some("Shift+Delete".to_owned())]
+        );
+    });
+}
+
+/// The arrows, Home and End find a flat popover's rows, which keep the button role.
+#[test]
+fn flat_rows_are_keyboard_stops() {
+    big_testkit::harness::require_gtk_test(|| {
+        let context = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let items = ["One", "Two", "Three"].map(|label| BigMenuActionItem::new(label, "win.none"));
+        let popover = build_flat_action_popover(&context, &items);
+        let rows = popover.child().expect("the rows");
+        // Nothing in a closed popover is visible.
+        popover.set_child(gtk::Widget::NONE);
+        let mut found = Vec::new();
+        super::action_row::collect_page_menu_items(&rows, &mut found);
+        assert_eq!(found.len(), 3);
+    });
+}

@@ -210,7 +210,7 @@ fn action_button(
         button.update_property(&[gtk::accessible::Property::Description(subtitle)]);
     }
     name_model_accel(&button, item);
-    action_row::say_why_off(&button, item);
+    action_row::set_row_tooltip(&button, item, None);
     button
 }
 
@@ -238,11 +238,12 @@ pub(super) fn build_split(build: &StructuredMenuBuild<'_>, section: &gio::MenuMo
         if row.first_child().is_none() {
             let shown = BigMenuActionItem {
                 accel: None,
+                off_reason: None,
                 ..item.clone()
             };
             let main = action_row(build, &shown, action_group);
             name_model_accel(main.upcast_ref(), &item);
-            main.set_tooltip_text(key.as_deref());
+            action_row::set_row_tooltip(main.upcast_ref(), &item, key);
             main.set_hexpand(true);
             row.append(&main);
             continue;
@@ -253,7 +254,11 @@ pub(super) fn build_split(build: &StructuredMenuBuild<'_>, section: &gio::MenuMo
         if item.destructive {
             label.add_css_class("error");
         }
-        let variant = action_button(build, &item, action_group, &label);
+        let shown = BigMenuActionItem {
+            off_reason: None,
+            ..item.clone()
+        };
+        let variant = action_button(build, &shown, action_group, &label);
         variant.add_css_class("flat");
         variant.add_css_class("body");
         variant.add_css_class(MENU_ROW_CSS_CLASS);
@@ -262,8 +267,8 @@ pub(super) fn build_split(build: &StructuredMenuBuild<'_>, section: &gio::MenuMo
             .into_iter()
             .flatten()
             .collect();
-        variant.set_tooltip_text((!tooltip.is_empty()).then(|| tooltip.join("\n")).as_deref());
-        name_model_accel(variant.upcast_ref(), &item);
+        let tooltip = (!tooltip.is_empty()).then(|| tooltip.join("\n"));
+        action_row::set_row_tooltip(&variant, &item, tooltip);
         // The menu's separators keep their distance from the edges, which
         // makes this one a short rule inside the row.
         let rule = gtk::Separator::new(gtk::Orientation::Vertical);
@@ -404,7 +409,7 @@ pub(super) fn build_inline(
 
 /// Keep `label` as wide as the widest of what it says and `sayings`: a row
 /// that renames itself under the pointer must not resize its menu. Unseen
-/// copies of each saying share a homogeneous stack with it, so the width
+/// copies of each, its own words included, share a homogeneous stack with it, so the width
 /// follows whatever font and style the menu gives them.
 fn hold_widest(label: &gtk::Label, sayings: &[String]) {
     let Some(column) = label.parent().and_downcast::<gtk::Box>() else {
@@ -417,7 +422,8 @@ fn hold_widest(label: &gtk::Label, sayings: &[String]) {
     column.insert_child_after(&stack, label.prev_sibling().as_ref());
     column.remove(label);
     stack.add_child(label);
-    for saying in sayings {
+    let rest = label.label().to_string();
+    for saying in sayings.iter().chain([&rest]) {
         let copy = gtk::Label::new(Some(saying));
         copy.set_xalign(label.xalign());
         copy.set_css_classes(
@@ -554,6 +560,9 @@ fn verb_content(item: &BigMenuActionItem) -> gtk::Box {
     }
     let label = gtk::Label::new(Some(&item.label));
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    if item.destructive {
+        label.add_css_class("error");
+    }
     content.append(&label);
     content
 }
@@ -626,7 +635,7 @@ pub(super) fn build_switch_row(
     if let Some(subtitle) = &item.subtitle {
         row.update_property(&[gtk::accessible::Property::Description(subtitle)]);
     }
-    action_row::say_why_off(row.upcast_ref(), item);
+    action_row::set_row_tooltip(row.upcast_ref(), item, None);
     big_gtk_kit::accessible::relate(
         &row,
         gtk::AccessibleRelation::LabelledBy,
