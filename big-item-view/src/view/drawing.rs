@@ -132,6 +132,43 @@ impl imp::ItemView {
         }
     }
 
+    /// What follows the pointer while `count` items are dragged by the one at
+    /// `position`: its picture, with its name where the two share a line, and
+    /// how many go with it. The rectangle is the part of the item it shows.
+    pub(crate) fn drag_picture(
+        &self,
+        position: u32,
+        count: usize,
+    ) -> Option<(gdk::Paintable, graphene::Rect)> {
+        let rect = self.obj().item_rect(position)?;
+        let size = (rect.width(), rect.height());
+        let node = self.item_node(position, size)?;
+        let rtl = self.obj().direction() == gtk::TextDirection::Rtl;
+        let geometry = self.geometry.borrow();
+        let (x, primary) = draw::primary_span(&geometry, size, rtl);
+        let mut shown = draw::icon_box(&geometry, primary, rtl);
+        if geometry.composition == crate::Composition::Inline {
+            shown = shown.union(&draw::text_box(&geometry, primary, rtl));
+        }
+        let shown = shown.offset_r(x, 0.0);
+        let snapshot = gtk::Snapshot::new();
+        // Room for the count over the corner.
+        let edge = draw::DRAG_COUNT / 2.0;
+        snapshot.translate(&graphene::Point::new(edge - shown.x(), edge - shown.y()));
+        snapshot.push_clip(&shown);
+        snapshot.append_node(&node);
+        snapshot.pop();
+        if count > 1 {
+            let context = self.probes.borrow().as_ref()?.title_context();
+            draw::drag_count(&snapshot, &context, &self.palette.borrow(), &shown, count);
+        }
+        let paintable = snapshot.to_paintable(Some(&graphene::Size::new(
+            shown.width() + 2.0 * edge,
+            shown.height() + 2.0 * edge,
+        )))?;
+        Some((paintable, shown.inset_r(-edge, -edge)))
+    }
+
     /// The item's node, from the cache or drawn now.
     pub(super) fn item_node(&self, position: u32, size: (f32, f32)) -> Option<gsk::RenderNode> {
         let model = self.model()?;

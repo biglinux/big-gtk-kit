@@ -338,6 +338,27 @@ fn drag_offers_set_actions() {
     window.destroy();
 }
 
+/// What follows the pointer is the pressed item, wider than nothing and no
+/// bigger than the item, with room for the count on its corner.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn dragged_items_show_a_picture() {
+    let (view, _selection, window) = shown_view();
+    let item = view.item_rect(1).expect("laid out");
+    let (one, shown) = view.imp().drag_picture(1, 1).expect("drawn");
+    let (many, _) = view.imp().drag_picture(1, 63).expect("drawn");
+    assert_eq!(one.intrinsic_width(), many.intrinsic_width());
+    assert_eq!(one.intrinsic_width(), shown.width().ceil() as i32);
+    assert!(shown.width() > 0.0 && shown.width() <= item.width() + crate::draw::DRAG_COUNT);
+    let drawn = |picture: &gdk::Paintable| {
+        let snapshot = gtk::Snapshot::new();
+        picture.snapshot(&snapshot, 64.0, 64.0);
+        snapshot.to_node().expect("something is drawn").serialize()
+    };
+    assert_ne!(drawn(&one), drawn(&many), "the count is drawn");
+    window.destroy();
+}
+
 /// Oracle: GTK's list widgets activate on a second press only when single
 /// click activation is off (`gtklistfactorywidget.c`).
 #[gtk::test]
