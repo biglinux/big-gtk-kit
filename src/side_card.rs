@@ -408,6 +408,7 @@ impl ValueRow {
     /// A row with no value shown yet.
     pub fn new(icon: &str, title: &str) -> Self {
         let row = adw::ActionRow::builder()
+            .use_markup(false)
             .title(title)
             .activatable(true)
             .css_classes(["side-card-row"])

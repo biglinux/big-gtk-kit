@@ -30,6 +30,7 @@ const SPRING_DRIFT: f64 = 8.0;
 
 pub(crate) fn install(view: &ItemView) {
     install_click(view);
+    install_long_press(view);
     install_band(view);
     install_motion(view);
     install_keys(view);
@@ -198,11 +199,12 @@ pub(crate) fn row_control_at(view: &ItemView, position: u32, x: f64, y: f64) -> 
         }
     }
     let spans = crate::draw::column_spans(&geometry, size.0, rtl);
-    let (column, span) = geometry
+    let (index, (column, span)) = geometry
         .columns
         .iter()
         .zip(spans)
-        .find(|(_, (left, width))| (*left..left + width).contains(&point.x()))?;
+        .enumerate()
+        .find(|(_, (_, (left, width)))| (*left..left + width).contains(&point.x()))?;
     let value = match column.shows {
         crate::ColumnShows::Stars(_) => {
             crate::draw::star_at(&geometry, column, span, size.1, point.x(), rtl)?
@@ -213,6 +215,12 @@ pub(crate) fn row_control_at(view: &ItemView, position: u32, x: f64, y: f64) -> 
             return None;
         }
         crate::ColumnShows::Button(_) => 0,
+        crate::ColumnShows::CellButton(_) => {
+            let words = imp.drawn_cell(&item, index)?;
+            crate::draw::cell_button_box(&geometry, column, span, size.1, &words, rtl)
+                .filter(|button| button.contains_point(&point))?;
+            0
+        }
         crate::ColumnShows::Primary | crate::ColumnShows::Cell(_) => return None,
     };
     Some(RowControl::Cell {
@@ -228,6 +236,10 @@ fn install_click(view: &ItemView) {
         let Some(view) = weak.upgrade() else {
             return;
         };
+        if view.on_laid_widget(x, y) {
+            gesture.set_state(gtk::EventSequenceState::Denied);
+            return;
+        }
         view.imp().keyboard_cursor.set(false);
         let position = view.position_at(x, y);
         match gesture.current_button() {
@@ -240,8 +252,7 @@ fn install_click(view: &ItemView) {
             }
             gdk::BUTTON_SECONDARY => {
                 view.grab_focus();
-                let position = position.unwrap_or(gtk::INVALID_LIST_POSITION);
-                view.emit_by_name::<()>("context-menu", &[&position, &x, &y]);
+                ask_for_menu(&view, x, y);
                 gesture.set_state(gtk::EventSequenceState::Claimed);
             }
             _ => {}
@@ -256,6 +267,33 @@ fn install_click(view: &ItemView) {
         }
     });
     view.add_controller(click);
+}
+
+/// A finger held on the view asks for the menu a secondary click opens. The
+/// press before it has selected the item, unless it was selected already.
+fn install_long_press(view: &ItemView) {
+    let hold = gtk::GestureLongPress::builder().touch_only(true).build();
+    let weak = view.downgrade();
+    hold.connect_pressed(move |gesture, x, y| {
+        let Some(view) = weak.upgrade() else {
+            return;
+        };
+        if view.on_laid_widget(x, y) {
+            gesture.set_state(gtk::EventSequenceState::Denied);
+            return;
+        }
+        // The finger still lifts: what the press left for that is not done.
+        view.imp().pending.set(None);
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        ask_for_menu(&view, x, y);
+    });
+    view.add_controller(hold);
+}
+
+/// Ask for the menu of what lies at `(x, y)`.
+fn ask_for_menu(view: &ItemView, x: f64, y: f64) {
+    let position = view.position_at(x, y).unwrap_or(gtk::INVALID_LIST_POSITION);
+    view.emit_by_name::<()>("context-menu", &[&position, &x, &y]);
 }
 
 fn primary_pressed(
@@ -414,13 +452,13 @@ struct Band {
 }
 
 impl Band {
-    /// A band from `(x, y)` in view coordinates; `None` on an item, or with
-    /// bands off. With Ctrl it keeps the selection and toggles what it meets,
+    /// A band from `(x, y)` in view coordinates; `None` on an item, on the
+    /// cover or the footer, or with bands off. With Ctrl it keeps the selection and toggles what it meets,
     /// in a view that toggles on a click it keeps the selection and adds, and
     /// otherwise it starts afresh.
     fn start(view: &ItemView, x: f64, y: f64, ctrl: bool) -> Option<Self> {
         let imp = view.imp();
-        if !imp.rubberband.get() || view.position_at(x, y).is_some() {
+        if !imp.rubberband.get() || view.on_laid_widget(x, y) || view.position_at(x, y).is_some() {
             return None;
         }
         let initial = match view.model() {
@@ -461,7 +499,9 @@ impl Band {
             rect.width,
             rect.height,
         );
-        let drawn_only = view.hits_drawn_only();
+        // A row of a list with columns is met anywhere, as in Dolphin's
+        // details view: its empty part only starts a band.
+        let drawn_only = view.hits_drawn_only() && view.imp().geometry.borrow().columns.is_empty();
         let met: Vec<u32> = imp
             .with_runs(|runs| runs.positions_in(&rect))
             .into_iter()
@@ -584,25 +624,7 @@ fn install_motion(view: &ItemView) {
             return;
         };
         let position = x.and_then(|(x, y)| view.position_at(x, y));
-        let imp = view.imp();
-        if imp.hover.replace(position) == position {
-            return;
-        }
-        view.queue_draw();
-        let (position, rect) = match position.and_then(|p| Some((p, view.item_rect(p)?))) {
-            Some((p, rect)) => (p, rect),
-            None => (gtk::INVALID_LIST_POSITION, graphene::Rect::zero()),
-        };
-        view.emit_by_name::<()>(
-            "hover",
-            &[
-                &position,
-                &f64::from(rect.x()),
-                &f64::from(rect.y()),
-                &f64::from(rect.width()),
-                &f64::from(rect.height()),
-            ],
-        );
+        view.set_hover(position);
     };
     let hovered = Rc::new(hovered);
     let on_motion = Rc::clone(&hovered);
@@ -616,6 +638,12 @@ fn install_motion(view: &ItemView) {
 /// Scroll just enough for the item at `position` to be wholly on screen.
 pub(crate) fn bring_into_view(view: &ItemView, position: u32) {
     let imp = view.imp();
+    // Laid out for another number of items, the rectangle is one the next
+    // allocation moves, and the scroll would be lost with it.
+    if imp.metrics.borrow().n_items() != imp.n_items() {
+        imp.reveal_after_layout.set(Some(position));
+        return;
+    }
     let Some(rect) = imp.with_runs(|runs| runs.rect(position)) else {
         return;
     };
@@ -679,9 +707,29 @@ fn move_cursor(view: &ItemView, step: Step, ctrl: bool, shift: bool) -> bool {
     if n == 0 {
         return false;
     }
-    let from = imp.cursor.get().unwrap_or(0);
-    let Some(target) = imp.with_runs(|runs| runs.step(from, step)) else {
-        return false;
+    // With no cursor the first arrow starts from the selected item, else the
+    // first. Starting on an item nobody chose (no cursor, or one only the
+    // focus placed), it takes that item; from a chosen one it walks on, and so
+    // it does where it selects nothing, the ring being on that item already.
+    let from = imp
+        .cursor
+        .get()
+        .or_else(|| first_selected(view))
+        .unwrap_or(0);
+    let selects = (shift || !ctrl)
+        && !view
+            .model()
+            .is_some_and(|model| model.is::<gtk::NoSelection>());
+    let lands_on_cursor = (imp.cursor.get().is_none() || (imp.cursor_unvisited.get() && selects))
+        && !view.model().is_some_and(|model| model.is_selected(from))
+        && matches!(step, Step::Previous | Step::Next | Step::Up | Step::Down);
+    let target = if lands_on_cursor {
+        from
+    } else {
+        let Some(target) = imp.with_runs(|runs| runs.step(from, step)) else {
+            return false;
+        };
+        target
     };
     if shift {
         select_range(view, imp.anchor.get().unwrap_or(from), target, !ctrl);
@@ -949,16 +997,16 @@ fn install_focus(view: &ItemView) {
         let imp = view.imp();
         if imp.cursor.get().is_none() && imp.n_items() > 0 {
             // The first selected item, or the first item: never selecting it.
-            let first = view
-                .model()
-                .and_then(|model| {
-                    gtk::BitsetIter::init_first(&model.selection()).map(|(_, first)| first)
-                })
-                .unwrap_or(0);
-            imp.set_cursor(Some(first));
+            imp.set_cursor(Some(first_selected(&view).unwrap_or(0)));
+            imp.cursor_unvisited.set(true);
         }
     });
     view.add_controller(focus);
+}
+
+fn first_selected(view: &ItemView) -> Option<u32> {
+    let model = view.model()?;
+    gtk::BitsetIter::init_first(&model.selection()).map(|(_, first)| first)
 }
 
 /// A spring-load timer, the item it waits on and where the pointer was.

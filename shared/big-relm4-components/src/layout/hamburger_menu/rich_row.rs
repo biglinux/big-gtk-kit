@@ -6,7 +6,8 @@
 //! came from, so the model remains what tests walk and what the screen reader
 //! names; only the drawing differs from a plain row.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use relm4::gtk;
 use relm4::gtk::gio;
@@ -16,8 +17,8 @@ use relm4::gtk::prelude::*;
 
 use super::action_row::{
     MENU_ROW_CSS_CLASS, activate_detailed_action, bind_hierarchy_action,
-    insert_inheritable_action_group, leading_icon, name_model_accel, parse_detailed_action,
-    text_column,
+    insert_inheritable_action_group, leading_icon, model_accel, name_model_accel,
+    parse_detailed_action, text_column,
 };
 use super::{
     BigMenuActionItem, BigMenuActionSelection, StructuredMenuBuild, action_row,
@@ -70,7 +71,9 @@ pub(super) fn build_strip(
             matches!(item.selection, BigMenuActionSelection::Radio { .. })
         })
     });
-    let verbs = placement == StripPlacement::Row && !is_choice;
+    // Verbs read as a menu row wherever they stand, the page's header band
+    // included: icon beside word, a row's height and weight.
+    let verbs = !is_choice;
     match placement {
         StripPlacement::Row if verbs => strip.add_css_class("big-menu-verb-row"),
         StripPlacement::Row => {
@@ -88,11 +91,21 @@ pub(super) fn build_strip(
             section.item_link(index, "submenu"),
             menu_model_door_item(section, index),
         ) {
-            let content = if verbs {
-                verb_content(&door)
-            } else {
-                strip_content(&door, placement)
-            };
+            // Beside verbs the door is the arrow alone at the row's end, as
+            // on every other row whose variants open beside it.
+            if verbs {
+                strip.set_homogeneous(false);
+                let arrow = gtk::Button::builder()
+                    .child(&gtk::Image::from_icon_name("go-next-symbolic"))
+                    .css_classes(["flat", MENU_ROW_CSS_CLASS])
+                    .build();
+                arrow.set_accessible_role(gtk::AccessibleRole::MenuItem);
+                big_gtk_kit::tooltip::name_control(&arrow, &door.label);
+                super::cascade::attach(build, &arrow, &door, &submenu);
+                strip.append(&arrow);
+                continue;
+            }
+            let content = strip_content(&door, placement);
             let arrow = gtk::Image::from_icon_name("go-next-symbolic");
             arrow.set_pixel_size(12);
             arrow.set_accessible_role(gtk::AccessibleRole::Presentation);
@@ -117,7 +130,7 @@ pub(super) fn build_strip(
         } else {
             strip_content(&item, placement)
         };
-        let button = action_button(build, &item, action_group, &content);
+        let button = action_button(build, &item, action_group, &content, None);
         place_in_strip(&strip, &button, placement, verbs);
     }
     strip
@@ -148,12 +161,14 @@ fn place_in_strip(strip: &gtk::Box, button: &gtk::Widget, placement: StripPlacem
 }
 
 /// A button for `item` holding `content`: a bound radio becomes a toggle that
-/// leaves the menu open, anything else runs its action and closes it.
+/// leaves the menu open, anything else runs its action and closes it. `tip` is
+/// its tooltip while it can be used.
 fn action_button(
     build: &StructuredMenuBuild<'_>,
     item: &BigMenuActionItem,
     action_group: Option<(&str, &gio::ActionGroup)>,
     content: &impl IsA<gtk::Widget>,
+    tip: Option<String>,
 ) -> gtk::Widget {
     let button: gtk::Widget = match item.selection {
         BigMenuActionSelection::Radio { .. } => {
@@ -197,7 +212,7 @@ fn action_button(
         button.update_property(&[gtk::accessible::Property::Description(subtitle)]);
     }
     name_model_accel(&button, item);
-    action_row::say_why_off(&button, item);
+    action_row::set_row_tooltip(&button, item, tip);
     button
 }
 
@@ -218,8 +233,19 @@ pub(super) fn build_split(build: &StructuredMenuBuild<'_>, section: &gio::MenuMo
             continue;
         };
         let action_group = resolve_action_presentation(&mut item, build.action_groups);
+        // No room on a split row for a key: it is the tooltip, and the screen
+        // reader still hears it.
+        let key = model_accel(&item)
+            .map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers).to_string());
         if row.first_child().is_none() {
-            let main = action_row(build, &item, action_group);
+            let shown = BigMenuActionItem {
+                accel: None,
+                off_reason: None,
+                ..item.clone()
+            };
+            let main = action_row(build, &shown, action_group);
+            name_model_accel(main.upcast_ref(), &item);
+            action_row::set_row_tooltip(main.upcast_ref(), &item, key);
             main.set_hexpand(true);
             row.append(&main);
             continue;
@@ -230,12 +256,16 @@ pub(super) fn build_split(build: &StructuredMenuBuild<'_>, section: &gio::MenuMo
         if item.destructive {
             label.add_css_class("error");
         }
-        let variant = action_button(build, &item, action_group, &label);
+        let tooltip: Vec<&str> = [item.subtitle.as_deref(), key.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let tooltip = (!tooltip.is_empty()).then(|| tooltip.join("\n"));
+        let variant = action_button(build, &item, action_group, &label, tooltip);
         variant.add_css_class("flat");
         variant.add_css_class("body");
         variant.add_css_class(MENU_ROW_CSS_CLASS);
         variant.set_valign(gtk::Align::Fill);
-        variant.set_tooltip_text(item.subtitle.as_deref());
         // The menu's separators keep their distance from the edges, which
         // makes this one a short rule inside the row.
         let rule = gtk::Separator::new(gtk::Orientation::Vertical);
@@ -275,6 +305,11 @@ pub(super) fn build_inline(
             .and_then(|value| value.get::<bool>())
             .unwrap_or(false)
     });
+    // The primary row's text and what it says at rest, for choices that
+    // rename it while pointed at.
+    let mut said: Option<Rc<RowSays>> = None;
+    // Everything the row comes to say, so it can be as wide as the widest.
+    let mut sayings: Vec<String> = Vec::new();
     match primary.and_then(|index| menu_model_action_item(section, index)) {
         // The row runs its own verb: "Open" fills it, the applications that
         // can open instead sit at its end.
@@ -283,6 +318,14 @@ pub(super) fn build_inline(
             let action_group = resolve_action_presentation(&mut item, build.action_groups);
             let main = action_row(build, &item, action_group);
             main.set_hexpand(true);
+            said = label_saying(main.upcast_ref(), &item.label).map(|label| {
+                Rc::new(RowSays {
+                    label: label.downgrade(),
+                    rest: item.label,
+                    pointer: RefCell::default(),
+                    focus: RefCell::default(),
+                })
+            });
             row.append(&main);
         }
         None => {
@@ -317,6 +360,10 @@ pub(super) fn build_inline(
             button.set_accessible_role(gtk::AccessibleRole::MenuItem);
             button.update_property(&[gtk::accessible::Property::Label(&door.label)]);
             super::cascade::attach(build, &button, &door, &submenu);
+            if let (Some(says), Some(pointed)) = (&said, &door.row_label) {
+                rename_while_pointed(button.upcast_ref(), says, pointed, None);
+                sayings.push(pointed.clone());
+            }
             row.append(&button);
             continue;
         }
@@ -326,21 +373,156 @@ pub(super) fn build_inline(
         let action_group = resolve_action_presentation(&mut item, build.action_groups);
         let content: gtk::Widget = match (&item.color, &item.leading_icon_name) {
             (Some(color), _) => swatch(color).upcast(),
-            (None, Some(icon)) => {
-                let image = leading_icon(icon, item.destructive);
-                image.set_pixel_size(20);
-                image.upcast()
-            }
+            (None, Some(icon)) => leading_icon(icon, item.destructive).upcast(),
             (None, None) => gtk::Label::new(Some(&item.label)).upcast(),
         };
-        let button = action_button(build, &item, action_group, &content);
+        // A choice that renames the row has its name floating above it.
+        let renames = said.is_some() && item.row_label.is_some();
+        let tip = (!renames).then(|| item.label.clone());
+        let button = action_button(build, &item, action_group, &content, tip);
         button.add_css_class("flat");
-        button.add_css_class("circular");
-        button.set_tooltip_text(Some(&item.label));
         button.set_valign(gtk::Align::Center);
+        match (&said, &item.row_label) {
+            (Some(says), Some(pointed)) => {
+                button.add_css_class("big-menu-choice");
+                if item.chosen {
+                    button.add_css_class("chosen");
+                }
+                rename_while_pointed(&button, says, pointed, Some(&item.label));
+                sayings.push(pointed.clone());
+            }
+            _ => button.add_css_class("circular"),
+        }
         row.append(&button);
     }
+    if let Some(label) = said.and_then(|says| says.label.upgrade())
+        && !sayings.is_empty()
+    {
+        hold_widest(&label, &sayings);
+    }
     row
+}
+
+/// Keep `label` as wide as the widest of what it says and `sayings`: a row
+/// that renames itself under the pointer must not resize its menu. Unseen
+/// copies of each, its own words included, share a homogeneous stack with it,
+/// so the width follows whatever font and style the menu gives them.
+fn hold_widest(label: &gtk::Label, sayings: &[String]) {
+    let Some(column) = label.parent().and_downcast::<gtk::Box>() else {
+        return;
+    };
+    let stack = gtk::Stack::builder()
+        .hhomogeneous(true)
+        .vhomogeneous(false)
+        .build();
+    column.insert_child_after(&stack, label.prev_sibling().as_ref());
+    column.remove(label);
+    stack.add_child(label);
+    let rest = label.label().to_string();
+    for saying in sayings.iter().chain([&rest]) {
+        let copy = gtk::Label::new(Some(saying));
+        copy.set_xalign(label.xalign());
+        copy.set_css_classes(
+            &label
+                .css_classes()
+                .iter()
+                .map(glib::GString::as_str)
+                .collect::<Vec<_>>(),
+        );
+        copy.set_accessible_role(gtk::AccessibleRole::Presentation);
+        stack.add_child(&copy);
+    }
+    stack.set_visible_child(label);
+}
+
+/// The label inside `row` that shows `text`.
+fn label_saying(row: &gtk::Widget, text: &str) -> Option<gtk::Label> {
+    big_gtk_kit::widget_tree::subtree(row)
+        .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+        .find(|label| label.label() == text)
+}
+
+/// What an inline row's label says: its own words at rest, else those of the
+/// choice the pointer is on, else of the one the keyboard is on.
+struct RowSays {
+    label: glib::WeakRef<gtk::Label>,
+    rest: String,
+    pointer: RefCell<Option<String>>,
+    focus: RefCell<Option<String>>,
+}
+
+impl RowSays {
+    fn show(&self) {
+        if let Some(label) = self.label.upgrade() {
+            let (pointer, focus) = (self.pointer.borrow(), self.focus.borrow());
+            label.set_label(
+                pointer
+                    .as_deref()
+                    .or(focus.as_deref())
+                    .unwrap_or(&self.rest),
+            );
+        }
+    }
+}
+
+/// Make the row say `pointed` while the pointer or the keyboard is on
+/// `choice`. With a `name`, it floats above the choice meanwhile: a tooltip
+/// would open below, over the next rows.
+fn rename_while_pointed(
+    choice: &gtk::Widget,
+    says: &Rc<RowSays>,
+    pointed: &str,
+    name: Option<&str>,
+) {
+    let bubble = name.map(|name| {
+        let text = gtk::Label::new(Some(name));
+        let bubble = gtk::Popover::builder()
+            .child(&text)
+            .position(gtk::PositionType::Top)
+            .autohide(false)
+            .has_arrow(false)
+            .can_focus(false)
+            .css_classes(["big-menu-choice-name"])
+            .build();
+        bubble.set_parent(choice);
+        crate::feedback::popover_lifecycle::unparent_popover_on_parent_teardown(choice, &bubble);
+        bubble
+    });
+    // How many of the pointer and the keyboard are on the choice.
+    let on_choice = Cell::new(0_u8);
+    let turn = Rc::new({
+        let (says, pointed) = (Rc::clone(says), pointed.to_owned());
+        move |by: fn(&RowSays) -> &RefCell<Option<String>>, on: bool| {
+            by(&says).replace(on.then(|| pointed.clone()));
+            says.show();
+            on_choice.set(if on {
+                on_choice.get() + 1
+            } else {
+                on_choice.get().saturating_sub(1)
+            });
+            let Some(bubble) = &bubble else {
+                return;
+            };
+            if on_choice.get() == 0 {
+                bubble.popdown();
+            } else if bubble.parent().is_some_and(|choice| choice.is_mapped()) {
+                // A popover with no window under it cannot be shown, and trying
+                // aborts the process.
+                bubble.popup();
+            }
+        }
+    });
+    let motion = gtk::EventControllerMotion::new();
+    let by_pointer = Rc::clone(&turn);
+    motion.connect_enter(move |_, _, _| by_pointer(|says| &says.pointer, true));
+    let by_pointer = Rc::clone(&turn);
+    motion.connect_leave(move |_| by_pointer(|says| &says.pointer, false));
+    choice.add_controller(motion);
+    let focus = gtk::EventControllerFocus::new();
+    let by_focus = Rc::clone(&turn);
+    focus.connect_enter(move |_| by_focus(|says| &says.focus, true));
+    focus.connect_leave(move |_| turn(|says| &says.focus, false));
+    choice.add_controller(focus);
 }
 
 /// A round swatch of `#rrggbb`, 16 pixels across.
@@ -374,6 +556,9 @@ fn verb_content(item: &BigMenuActionItem) -> gtk::Box {
     }
     let label = gtk::Label::new(Some(&item.label));
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    if item.destructive {
+        label.add_css_class("error");
+    }
     content.append(&label);
     content
 }
@@ -446,7 +631,7 @@ pub(super) fn build_switch_row(
     if let Some(subtitle) = &item.subtitle {
         row.update_property(&[gtk::accessible::Property::Description(subtitle)]);
     }
-    action_row::say_why_off(row.upcast_ref(), item);
+    action_row::set_row_tooltip(row.upcast_ref(), item, None);
     big_gtk_kit::accessible::relate(
         &row,
         gtk::AccessibleRelation::LabelledBy,

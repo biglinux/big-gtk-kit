@@ -42,13 +42,13 @@ pub use context_menu::{
     attach_context_menu, connect_context_menu_request, context_menu_request_controllers,
 };
 pub use menu_model::{
-    BIG_COLOR_ATTRIBUTE, BIG_DESTRUCTIVE_ATTRIBUTE, BIG_ICON_ATTRIBUTE, BIG_KEYWORDS_ATTRIBUTE,
-    BIG_KIND_ATTRIBUTE, BIG_KIND_INLINE, BIG_KIND_SCALE, BIG_KIND_SPLIT, BIG_KIND_STRIP,
-    BIG_KIND_SWITCH, BIG_OFF_REASON_ATTRIBUTE, BIG_PRIMARY_ATTRIBUTE, BIG_RANGE_ATTRIBUTE,
-    BIG_SUBTITLE_ATTRIBUTE, action_groups_from_menu_model, append_inline_section,
-    append_split_section, append_strip_section, described_item, flat_action_items_from_menu_model,
-    mark_destructive, mark_primary, menu_action_names, menu_model_rows_key, scale_item,
-    set_keywords, switch_item,
+    BIG_CHOSEN_ATTRIBUTE, BIG_COLOR_ATTRIBUTE, BIG_DESTRUCTIVE_ATTRIBUTE, BIG_HINT_ATTRIBUTE,
+    BIG_ICON_ATTRIBUTE, BIG_KEYWORDS_ATTRIBUTE, BIG_KIND_ATTRIBUTE, BIG_KIND_INLINE,
+    BIG_KIND_SCALE, BIG_KIND_SPLIT, BIG_KIND_STRIP, BIG_KIND_SWITCH, BIG_OFF_REASON_ATTRIBUTE,
+    BIG_PRIMARY_ATTRIBUTE, BIG_RANGE_ATTRIBUTE, BIG_ROW_LABEL_ATTRIBUTE, BIG_SUBTITLE_ATTRIBUTE,
+    action_groups_from_menu_model, append_inline_section, append_split_section,
+    append_strip_section, described_item, flat_action_items_from_menu_model, mark_destructive,
+    mark_primary, menu_action_names, menu_model_rows_key, scale_item, set_keywords, switch_item,
 };
 use menu_model::{
     menu_model_action_item, menu_model_door_item, menu_model_hidden, menu_model_kind,
@@ -90,6 +90,12 @@ pub struct BigMenuActionItem {
     pub color: Option<String>,
     /// Other words the menu's search finds this item by (`big-keywords`).
     pub keywords: Option<String>,
+    /// Text in place of the shortcut (`big-hint`).
+    pub hint: Option<String>,
+    /// What an inline row says while this choice is pointed at (`big-row-label`).
+    pub row_label: Option<String>,
+    /// The choice an inline row runs itself (`big-chosen`).
+    pub chosen: bool,
 }
 
 /// Accessible presentation for one stateful menu action.
@@ -119,6 +125,9 @@ pub struct BigMenuModelPopoverLabels {
     /// letter is typed, and what it says when nothing matches; no search
     /// when unset.
     pub search_placeholder: Option<(String, String)>,
+    /// Whether the search is a field at the top of the menu as well, for a
+    /// person who would not think of typing into a menu.
+    pub search_field_on_top: bool,
 }
 
 impl BigMenuModelPopoverLabels {
@@ -128,6 +137,7 @@ impl BigMenuModelPopoverLabels {
         Self {
             accessible_label: accessible_label.into(),
             search_placeholder: None,
+            search_field_on_top: false,
         }
     }
 
@@ -139,6 +149,13 @@ impl BigMenuModelPopoverLabels {
         nothing_found: impl Into<String>,
     ) -> Self {
         self.search_placeholder = Some((placeholder.into(), nothing_found.into()));
+        self
+    }
+
+    /// Show the search as a field at the top of the menu, besides typing.
+    #[must_use]
+    pub const fn with_search_field_on_top(mut self) -> Self {
+        self.search_field_on_top = true;
         self
     }
 }
@@ -213,6 +230,9 @@ impl BigMenuActionItem {
             selection: BigMenuActionSelection::None,
             color: None,
             keywords: None,
+            hint: None,
+            row_label: None,
+            chosen: false,
         }
     }
 
@@ -607,13 +627,13 @@ fn prepare_menu_popover(popover: &gtk::Popover) {
     popover.add_css_class("menu");
 }
 
-fn flat_action_rows() -> gtk::ListBox {
-    let rows = gtk::ListBox::new();
-    rows.set_selection_mode(gtk::SelectionMode::None);
+fn flat_action_rows() -> gtk::Box {
+    let rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
     rows.set_margin_top(6);
     rows.set_margin_bottom(6);
     rows.set_margin_start(6);
     rows.set_margin_end(6);
+    install_menu_page_keyboard_navigation(&rows);
     rows
 }
 

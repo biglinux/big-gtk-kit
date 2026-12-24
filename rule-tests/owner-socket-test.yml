@@ -1,0 +1,25 @@
+id: owner-socket
+valid:
+  - |
+    fn listed(path: &std::path::Path) -> bool { path.is_file() }
+  - |
+    #[cfg(test)]
+    mod tests { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }
+  - |
+    #[cfg(all(
+        test,
+        not(windows),
+    ))]
+    mod tests { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }
+  - |
+    #[cfg(all(not(windows), test))]
+    mod tests { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }
+invalid:
+  - |
+    #[cfg(any(unix, test))]
+    mod shipped { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }
+  - |
+    fn private(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() }
+  - |
+    #[cfg(not(test))]
+    mod shipped { fn socket(m: &std::fs::Metadata) -> bool { m.file_type().is_socket() } }

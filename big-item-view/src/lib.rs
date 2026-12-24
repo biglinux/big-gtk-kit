@@ -295,6 +295,10 @@ pub enum Composition {
     Stacked,
     /// Picture at the start, words beside it: a list row.
     Inline,
+    /// A head line with the caption and the controls, over a body that holds the
+    /// item itself: its picture when it has a texture, else its name, read from the
+    /// start in as many lines as the geometry keeps. A clipboard's history.
+    Card,
 }
 
 /// The tick an item carries.
@@ -353,6 +357,9 @@ pub struct Geometry {
     /// Whether only what an item draws (its picture, its words, its tick)
     /// is the item, rather than its whole cell. The rest of the cell is
     /// background: a press there starts a rubber band, as in a file manager.
+    /// In a list with columns that is the picture and the name: the row is
+    /// still tinted whole, and a band selects every row it crosses, as in
+    /// Dolphin's details view.
     pub hit_drawn_only: bool,
     /// Whether an item's tint and rings are a disc around its picture rather
     /// than its whole background: a launcher's round tiles. An item whose
@@ -394,6 +401,10 @@ pub enum ColumnShows {
     /// press on it emits `cell-pressed` with 0. What it does must also be
     /// reachable without a pointer (a key, the context menu).
     Button(&'static str),
+    /// [`ItemContent::cells`]`[index]` written on a button, on every item
+    /// whose words there are not empty. A press on it emits `cell-pressed`
+    /// with 0. What it does must also be reachable without a pointer.
+    CellButton(usize),
 }
 
 impl Geometry {
@@ -433,6 +444,33 @@ impl Geometry {
             padding: 6,
             radius: 10.0,
             gap: 4,
+            tick: TickMode::None,
+            columns: Vec::new(),
+            hit_drawn_only: false,
+            picture_disc: false,
+        }
+    }
+
+    /// Cards `cell_width` wide, margins included ([`Composition::Card`]), laid along
+    /// `flow`: a head line over a body `body_height` tall, or as tall as
+    /// `title_lines` of words when those take more.
+    #[must_use]
+    pub fn cards(flow: Flow, cell_width: i32, body_height: i32, title_lines: u8) -> Self {
+        let (margin, padding) = ((8, 10), 8);
+        Self {
+            flow,
+            composition: Composition::Card,
+            cell_width,
+            icon_size: cell_width - 2 * (margin.1 + padding),
+            picture_height: Some(body_height),
+            title_lines,
+            title_ellipsize: gtk::pango::EllipsizeMode::End,
+            subtitle: true,
+            subtitle_ellipsize: gtk::pango::EllipsizeMode::End,
+            margin,
+            padding,
+            radius: 12.0,
+            gap: 6,
             tick: TickMode::None,
             columns: Vec::new(),
             hit_drawn_only: false,

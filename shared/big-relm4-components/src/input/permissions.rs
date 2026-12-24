@@ -74,7 +74,10 @@ impl BigPermissionEditor {
         });
         let people = [translate("Owner"), translate("Group"), translate("Others")];
         let rows = std::array::from_fn(|index| {
-            let row = adw::ActionRow::builder().title(&people[index]).build();
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title(&people[index])
+                .build();
             let choices = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             choices.add_css_class("linked");
             choices.set_valign(gtk::Align::Center);

@@ -79,6 +79,41 @@ pub fn connect_socket(socket_path: &Path) -> io::Result<UnixStream> {
     through_short_path(socket_path, |path| UnixStream::connect(path))
 }
 
+/// Connect to the daemon socket at `socket_path` once it is what
+/// [`bind_owner_socket`] makes: a socket, this user's, open to nobody else,
+/// with a process of this user's at the other end. A file another user put
+/// there, or one that grew group or other rights, is refused before anything
+/// is sent to it; the path's metadata alone does not say who answers.
+///
+/// # Errors
+///
+/// `InvalidData` for anything but a socket, `PermissionDenied` for a socket
+/// not private to this user or a peer of another user's, else the error of
+/// reading it or connecting.
+pub fn connect_owner_socket(socket_path: &Path) -> io::Result<UnixStream> {
+    let metadata = fs::symlink_metadata(socket_path)?;
+    if !metadata.file_type().is_socket() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the daemon's path is not a socket",
+        ));
+    }
+    if metadata.uid() != current_effective_user_id() || metadata.mode() & 0o077 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the daemon's socket is not private to this user",
+        ));
+    }
+    let stream = connect_socket(socket_path)?;
+    if !is_current_user_peer(&stream)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the daemon at the socket belongs to another user",
+        ));
+    }
+    Ok(stream)
+}
+
 /// `sun_path` holds 107 path bytes. A longer path is passed as
 /// `/proc/self/fd/N/NAME`, through a descriptor of its directory, which names
 /// the same file.
@@ -131,10 +166,7 @@ pub fn prepare_owner_directory(directory: &Path) -> io::Result<()> {
 /// Returns the [`prepare_owner_directory`] error when the fallback directory
 /// cannot be created or is not the current user's.
 pub fn user_runtime_directory() -> io::Result<PathBuf> {
-    if let Some(directory) = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-    {
+    if let Some(directory) = crate::settings::runtime_dir_checked() {
         return Ok(directory);
     }
     let fallback = crate::settings::cache_home().join("biglinux-runtime");
@@ -150,9 +182,9 @@ pub fn user_runtime_directory() -> io::Result<PathBuf> {
 /// journal and Trash.
 #[must_use]
 pub fn runs_under_user_manager() -> bool {
-    std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|runtime| {
+    crate::settings::runtime_dir_checked().is_some_and(|runtime| {
         belongs_to_user_manager(
-            Path::new(&runtime),
+            &runtime,
             std::env::var_os("DBUS_SESSION_BUS_ADDRESS").as_deref(),
             current_effective_user_id(),
         )
@@ -299,34 +331,28 @@ impl Drop for SocketBindLock {
     }
 }
 
-/// Return whether a Unix-stream peer has the same effective user as the daemon.
+/// Who is at the other end of a Unix socket: for the accepting side the process
+/// that called connect(2), for the connecting side the one that called
+/// listen(2), for a pair the one that made it, as it was at that moment. A process that received the
+/// descriptor later, or the program the peer has executed since, is not named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PeerCredentials {
+    /// Effective user id, in this process's user namespace.
+    pub user_id: libc::uid_t,
+    /// `None` when the peer lives outside this PID namespace.
+    pub process_id: Option<u32>,
+}
+
+/// The credentials the kernel recorded for the peer of `socket`.
 ///
 /// # Errors
 ///
-/// Returns an OS error when peer credentials cannot be queried.
-pub fn is_current_user_peer(stream: &UnixStream) -> io::Result<bool> {
-    Ok(peer_credentials(stream.as_fd())?.uid == current_effective_user_id())
-}
-
-/// The process id of the peer of a connected Unix socket, as it was when the
-/// peer connected. A process outside this PID namespace reads as 0.
-///
-/// # Errors
-///
-/// Returns an OS error when `socket` is no connected Unix socket.
-pub fn peer_process_id(socket: BorrowedFd<'_>) -> io::Result<libc::pid_t> {
-    Ok(peer_credentials(socket)?.pid)
-}
-
-/// Return the daemon process effective user id used for endpoint ownership.
-#[must_use]
-pub fn current_effective_user_id() -> libc::uid_t {
-    rustix::process::geteuid().as_raw()
-}
-
+/// The getsockopt(2) error when `socket` is no socket, and
+/// [`io::ErrorKind::NotConnected`] when it has no recorded peer (not connected,
+/// or not a Unix socket).
 // Not rustix's `socket_peercred`: its `UCred` holds a non-zero `Pid`, and a peer
 // outside this PID namespace reads as pid 0.
-fn peer_credentials(socket: BorrowedFd<'_>) -> io::Result<libc::ucred> {
+pub fn peer_credentials(socket: BorrowedFd<'_>) -> io::Result<PeerCredentials> {
     // SAFETY: zeroed `ucred` is immediately initialized by `getsockopt`.
     let mut credentials = unsafe { std::mem::zeroed::<libc::ucred>() };
     let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
@@ -340,11 +366,43 @@ fn peer_credentials(socket: BorrowedFd<'_>) -> io::Result<libc::ucred> {
             &raw mut length,
         )
     };
-    if result == 0 {
-        Ok(credentials)
-    } else {
-        Err(io::Error::last_os_error())
+    if result != 0 {
+        return Err(io::Error::last_os_error());
     }
+    // Linux fills in no peer as user -1 rather than failing.
+    if credentials.uid == libc::uid_t::MAX {
+        return Err(io::ErrorKind::NotConnected.into());
+    }
+    Ok(PeerCredentials {
+        user_id: credentials.uid,
+        process_id: u32::try_from(credentials.pid).ok().filter(|pid| *pid != 0),
+    })
+}
+
+/// Return whether a Unix-stream peer has the same effective user as the daemon.
+///
+/// # Errors
+///
+/// As [`peer_credentials`].
+pub fn is_current_user_peer(stream: &UnixStream) -> io::Result<bool> {
+    Ok(peer_credentials(stream.as_fd())?.user_id == current_effective_user_id())
+}
+
+/// The process id of the peer of a connected Unix socket, as it was when the
+/// peer connected. A process outside this PID namespace reads as 0.
+///
+/// # Errors
+///
+/// As [`peer_credentials`].
+pub fn peer_process_id(socket: BorrowedFd<'_>) -> io::Result<libc::pid_t> {
+    let process_id = peer_credentials(socket)?.process_id.unwrap_or(0);
+    Ok(libc::pid_t::try_from(process_id).unwrap_or(0))
+}
+
+/// Return the daemon process effective user id used for endpoint ownership.
+#[must_use]
+pub fn current_effective_user_id() -> libc::uid_t {
+    rustix::process::geteuid().as_raw()
 }
 
 #[cfg(test)]
@@ -426,6 +484,34 @@ mod tests {
 
         drop(client);
         drop(server);
+        drop(listener);
+        let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    }
+
+    /// Guards: security refusal: a client talks only to a socket of its own
+    /// user's that nobody else may open.
+    #[test]
+    fn owner_socket_connect_refuses_others() {
+        let path = socket_path("owner-connect");
+        let listener = bind_owner_socket(&path).expect("bind owner socket");
+        let client = connect_owner_socket(&path).expect("a private socket connects");
+        let (server, _) = listener.accept().expect("accept");
+        drop((client, server));
+        fs::set_permissions(&path, Permissions::from_mode(0o660)).expect("widen the socket");
+        assert_eq!(
+            connect_owner_socket(&path)
+                .map(drop)
+                .map_err(|error| error.kind()),
+            Err(io::ErrorKind::PermissionDenied)
+        );
+        let plain = path.with_file_name("plain");
+        fs::write(&plain, b"").expect("a plain file");
+        assert_eq!(
+            connect_owner_socket(&plain)
+                .map(drop)
+                .map_err(|error| error.kind()),
+            Err(io::ErrorKind::InvalidData)
+        );
         drop(listener);
         let _ = fs::remove_dir_all(path.parent().expect("parent"));
     }
@@ -634,6 +720,86 @@ mod tests {
             .expect("child run");
         let _ = fs::remove_dir_all(cache);
         assert!(child.status.success(), "{}", child.stdout_lossy());
+    }
+
+    /// Both ends of a stream and of a datagram-sequence pair name this
+    /// process and its user.
+    #[test]
+    fn socket_pair_peer_is_this_process() {
+        let own = PeerCredentials {
+            user_id: current_effective_user_id(),
+            process_id: Some(std::process::id()),
+        };
+        let (stream, _other_stream) = UnixStream::pair().expect("stream pair");
+        assert_eq!(peer_credentials(stream.as_fd()).expect("stream peer"), own);
+        let (packets, _other_packets) = rustix::net::socketpair(
+            rustix::net::AddressFamily::UNIX,
+            rustix::net::SocketType::SEQPACKET,
+            rustix::net::SocketFlags::CLOEXEC,
+            None,
+        )
+        .expect("seqpacket pair");
+        assert_eq!(
+            peer_credentials(packets.as_fd()).expect("seqpacket peer"),
+            own
+        );
+    }
+
+    /// The process that connected is named, not the one that accepted: a
+    /// child connects and prints its pid.
+    #[test]
+    fn connecting_child_is_the_peer() {
+        if let Some(path) = std::env::var_os("BIG_OS_KIT_CHILD_SOCKET") {
+            let _stream = UnixStream::connect(path).expect("connect");
+            println!("peer-pid={}", std::process::id());
+            return;
+        }
+        let path = socket_path("peer-child");
+        let listener = bind_owner_socket(&path).expect("listener");
+        let child = crate::subprocess::BigSubprocessSpec::builder()
+            .program(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "microdaemon::socket::tests::connecting_child_is_the_peer",
+                "--quiet",
+                "--nocapture",
+            ])
+            .env_inherit(false)
+            .env("BIG_OS_KIT_CHILD_SOCKET", &path)
+            .build()
+            .run()
+            .expect("child run");
+        assert!(child.status.success(), "{}", child.stdout_lossy());
+        let (accepted, _) = listener.accept().expect("accept");
+        let _ = fs::remove_dir_all(path.parent().expect("a directory"));
+        let printed = child.stdout_lossy();
+        let child_pid = printed
+            .lines()
+            .find_map(|line| line.strip_prefix("peer-pid=")?.parse().ok());
+        assert!(
+            child_pid.is_some_and(|pid| pid != std::process::id()),
+            "{printed}"
+        );
+        assert_eq!(
+            peer_credentials(accepted.as_fd()).expect("peer").process_id,
+            child_pid
+        );
+    }
+
+    /// A descriptor that is no socket, and a socket with no peer, are refused,
+    /// never read as pid 0 or user 4294967295.
+    #[test]
+    fn socket_without_peer_is_refused() {
+        let file = File::open("/proc/self/stat").expect("file");
+        assert!(peer_credentials(file.as_fd()).is_err());
+        let unconnected = rustix::net::socket(
+            rustix::net::AddressFamily::UNIX,
+            rustix::net::SocketType::STREAM,
+            None,
+        )
+        .expect("socket");
+        let error = peer_credentials(unconnected.as_fd()).expect_err("no peer");
+        assert_eq!(error.kind(), io::ErrorKind::NotConnected);
     }
 
     /// The peer of a socket pair is this process; a descriptor that is no

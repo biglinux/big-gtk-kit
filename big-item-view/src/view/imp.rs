@@ -25,6 +25,10 @@ use super::{HEADING_AIR, Pending, tree_of};
 /// The narrowest a list with columns asks to be when it scrolls sideways.
 const COLUMNS_MIN_WIDTH: f32 = 240.0;
 
+/// A widget laid over an item: the position the item was last at, `None` while
+/// the model lacks it, the item and the widget.
+pub(super) type Laid = (Cell<Option<u32>>, glib::Object, gtk::Widget);
+
 #[derive(glib::Properties)]
 #[properties(wrapper_type = super::ItemView)]
 pub struct ItemView {
@@ -55,10 +59,15 @@ pub struct ItemView {
     /// consumer that walks the arrows in a capture handler never lets the
     /// window see one.
     pub(crate) keyboard_cursor: Cell<bool>,
+    /// The focus placed the cursor and nothing has moved it since.
+    pub(crate) cursor_unvisited: Cell<bool>,
     pub(super) cursor_item: glib::WeakRef<glib::Object>,
     pub(crate) anchor: Cell<Option<u32>>,
     pub(crate) hover: Cell<Option<u32>>,
     pub(crate) drop_target: Cell<Option<u32>>,
+    /// An item asked onto the screen while the layout counted another number
+    /// of items; the next allocation brings it.
+    pub(crate) reveal_after_layout: Cell<Option<u32>>,
     pub(crate) band: Cell<Option<layout::Rect>>,
     pub(crate) pending: Cell<Option<Pending>>,
     /// The item the last primary press landed on, and whether the model
@@ -101,7 +110,14 @@ pub struct ItemView {
     /// The item whose name is being edited (where it was last seen, and
     /// the item itself, which a change to the model may move) and the
     /// editor laid over it.
-    pub(super) editing: RefCell<Option<(Cell<u32>, glib::Object, gtk::Widget)>>,
+    pub(super) editing: RefCell<Option<Laid>>,
+    /// A widget over the whole of one item, where it was, as for
+    /// `editing`.
+    pub(super) cover: RefCell<Option<Laid>>,
+    /// Laid after the last item and scrolled with the items.
+    pub(super) footer: RefCell<Option<gtk::Widget>>,
+    /// Empty room after the last row and the footer, in pixels.
+    pub(super) end_room: Cell<f32>,
     /// How wide each item would like to be, by position, in a column flow:
     /// what its columns are fitted to. Made when first needed after the
     /// model, the fonts or the geometry change, not at every allocation.
@@ -139,10 +155,12 @@ impl Default for ItemView {
             metrics: RefCell::new(Metrics::default()),
             cursor: Cell::new(None),
             keyboard_cursor: Cell::new(false),
+            cursor_unvisited: Cell::new(false),
             cursor_item: glib::WeakRef::new(),
             anchor: Cell::new(None),
             hover: Cell::new(None),
             drop_target: Cell::new(None),
+            reveal_after_layout: Cell::new(None),
             band: Cell::new(None),
             pending: Cell::new(None),
             press_item: glib::WeakRef::new(),
@@ -174,6 +192,9 @@ impl Default for ItemView {
             sections: RefCell::new(layout::Sections::default()),
             sections_handler: RefCell::new(None),
             editing: RefCell::new(None),
+            footer: RefCell::new(None),
+            end_room: Cell::new(0.0),
+            cover: RefCell::new(None),
             natural_widths: RefCell::new(None),
             titles: RefCell::new(None),
             title_chars: RefCell::default(),
@@ -257,6 +278,8 @@ impl ObjectImpl for ItemView {
         if let Some(probes) = self.probes.take() {
             probes.unparent();
         }
+        self.footer.take();
+        self.cover.take();
         while let Some(child) = self.obj().first_child() {
             child.unparent();
         }
@@ -347,7 +370,8 @@ impl WidgetImpl for ItemView {
                     (width, 0.0),
                     false,
                 ));
-                let full = self.sections.borrow().over(&metrics).content_size().1;
+                let full = self.sections.borrow().over(&metrics).content_size().1
+                    + self.footer_extent(flow, width);
                 (if scrolls_here { cell_h.min(full) } else { full }, full)
             }
             (Flow::ColumnMajor, gtk::Orientation::Vertical) => {
@@ -366,7 +390,7 @@ impl WidgetImpl for ItemView {
                     (0.0, height),
                     false,
                 ));
-                let full = metrics.content_size().0;
+                let full = metrics.content_size().0 + self.footer_extent(flow, height);
                 (if scrolls_here { cell_w.min(full) } else { full }, full)
             }
         };
@@ -397,8 +421,18 @@ impl WidgetImpl for ItemView {
             (width as f32, height as f32),
             rtl,
         ));
+        let flow = self.geometry.borrow().flow;
+        let metrics = match flow {
+            Flow::RowMajor { .. } => metrics,
+            Flow::ColumnMajor => metrics.with_room_after(self.footer_extent(flow, height as f32)),
+        };
         self.metrics.replace(metrics.clone());
-        let (content_w, content_h) = self.sections.borrow().over(&metrics).content_size();
+        let (mut content_w, mut content_h) = self.sections.borrow().over(&metrics).content_size();
+        let footer_at = (if rtl { 0.0 } else { content_w }, content_h);
+        match flow {
+            Flow::RowMajor { .. } => content_h += self.footer_extent(flow, width as f32),
+            Flow::ColumnMajor => content_w += self.footer_extent(flow, height as f32),
+        }
         let (pitch_x, pitch_y) = metrics.cell_size();
         // Headings over the columns move when a line changes width.
         if self.line_width.replace(pitch_x) != pitch_x && !self.geometry.borrow().columns.is_empty()
@@ -416,6 +450,11 @@ impl WidgetImpl for ItemView {
         }
         self.schedule_range_update();
         obj.place_editor();
+        obj.place_cover();
+        self.place_footer(flow, footer_at, width);
+        if let Some(position) = self.reveal_after_layout.take() {
+            crate::input::bring_into_view(&obj, position);
+        }
     }
 
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
@@ -433,7 +472,11 @@ impl WidgetImpl for ItemView {
                 self.draw_heading(snapshot, rect, sections.starts[index], scroll);
             }
         }
+        let covered = obj.covered();
         for position in range.clone() {
+            if covered == Some(position) {
+                continue;
+            }
             let Some(rect) = runs.rect(position) else {
                 continue;
             };
@@ -463,6 +506,12 @@ impl WidgetImpl for ItemView {
         }
         if let Some((_, _, editor)) = self.editing.borrow().as_ref() {
             obj.snapshot_child(editor, snapshot);
+        }
+        if let Some((_, _, cover)) = self.cover.borrow().as_ref() {
+            obj.snapshot_child(cover, snapshot);
+        }
+        if let Some(footer) = self.footer.borrow().as_ref() {
+            obj.snapshot_child(footer, snapshot);
         }
         snapshot.pop();
         if let Some(probes) = self.probes.borrow().as_ref() {
@@ -569,8 +618,12 @@ impl ItemView {
             let handler = adjustment.connect_value_changed(move |_| {
                 if let Some(view) = view.upgrade() {
                     view.queue_draw();
-                    // An editor laid over a name moves with it.
-                    if view.imp().editing.borrow().is_some() {
+                    // An editor laid over a name, and the footer, move with
+                    // the items.
+                    if view.imp().editing.borrow().is_some()
+                        || view.imp().cover.borrow().is_some()
+                        || view.imp().footer.borrow().is_some()
+                    {
                         view.queue_allocate();
                     }
                 }
@@ -578,6 +631,60 @@ impl ItemView {
             slot.replace(Some((adjustment, handler)));
         }
         self.obj().queue_allocate();
+    }
+
+    /// How far the footer and the room after it reach along the flow, for
+    /// the view `across` wide (rows) or tall (columns).
+    fn footer_extent(&self, flow: Flow, across: f32) -> f32 {
+        let room = match flow {
+            Flow::RowMajor { .. } => self.end_room.get(),
+            Flow::ColumnMajor => 0.0,
+        };
+        let Some(footer) = self
+            .footer
+            .borrow()
+            .clone()
+            .filter(gtk::Widget::should_layout)
+        else {
+            return room;
+        };
+        room + match flow {
+            Flow::RowMajor { .. } => {
+                let width = (across as i32).max(footer.measure(gtk::Orientation::Horizontal, -1).0);
+                footer.measure(gtk::Orientation::Vertical, width).1 as f32
+            }
+            Flow::ColumnMajor => footer.measure(gtk::Orientation::Horizontal, -1).1 as f32,
+        }
+    }
+
+    /// Lay the footer where the items end, at `items_end` in their content
+    /// (a column flow's left end from right to left), shifted by the scroll. A footer wider than a narrow view keeps
+    /// its minimum and is clipped.
+    fn place_footer(&self, flow: Flow, items_end: (f32, f32), width: i32) {
+        let Some(footer) = self
+            .footer
+            .borrow()
+            .clone()
+            .filter(gtk::Widget::should_layout)
+        else {
+            return;
+        };
+        let scroll = self.scroll();
+        let allocation = match flow {
+            Flow::RowMajor { .. } => {
+                let width = width.max(footer.measure(gtk::Orientation::Horizontal, -1).0);
+                let height = footer.measure(gtk::Orientation::Vertical, width).1;
+                let y = (items_end.1 - scroll.1).round() as i32;
+                gtk::Allocation::new(0, y, width, height)
+            }
+            Flow::ColumnMajor => {
+                let width = footer.measure(gtk::Orientation::Horizontal, -1).1;
+                let height = footer.measure(gtk::Orientation::Vertical, width).1;
+                let x = (items_end.0 - scroll.0).round() as i32;
+                gtk::Allocation::new(x, 0, width, height)
+            }
+        };
+        footer.size_allocate(&allocation, -1);
     }
 
     pub(crate) fn scroll(&self) -> (f32, f32) {
@@ -628,6 +735,7 @@ impl ItemView {
         self.cursor_item.set(None);
         self.anchor.set(None);
         self.hover.set(None);
+        self.reveal_after_layout.set(None);
         // A press under way was on an item of the old model.
         self.pending.set(None);
         self.press_item.set(None);
@@ -713,6 +821,7 @@ impl ItemView {
         );
         remap(&self.hover);
         remap(&self.drop_target);
+        remap(&self.reveal_after_layout);
         match self
             .cursor
             .get()
@@ -929,6 +1038,7 @@ impl ItemView {
 
     pub(crate) fn set_cursor(&self, position: Option<u32>) {
         self.cursor.set(position);
+        self.cursor_unvisited.set(false);
         let item = position.and_then(|position| self.model()?.item(position));
         self.cursor_item.set(item.as_ref());
         self.sync_focus();

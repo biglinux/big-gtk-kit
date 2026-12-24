@@ -1,0 +1,26 @@
+id: percent-decode
+valid:
+  - |
+    fn takes_one(exec: &str) -> bool {
+        let mut chars = exec.chars();
+        while let Some(c) = chars.next() {
+            if c == '%' { if let Some('f') = chars.next() { return true; } }
+        }
+        false
+    }
+invalid:
+  - |
+    fn radix(bytes: &[u8], index: usize, out: &mut Vec<u8>) -> Option<()> {
+        if bytes[index] == b'%' {
+            out.push(u8::from_str_radix(std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?, 16).ok()?);
+        }
+        Some(())
+    }
+  - |
+    fn digits(byte: u8, rest: &[u8]) { if byte == b'%' { let _ = hex(rest.first()); } }
+  - |
+    fn chars(c: char) { if c == '%' { let _ = c.to_digit(16); } }
+  - |
+    fn bounded(b: &[u8], i: usize) { if b[i] == b'%' && i + 2 < b.len() { let _ = hex(b[i + 1]); } }
+  - |
+    fn matched(b: &[u8]) { match b { [b'%', high, low, ..] => take(*high, *low), _ => {} } }

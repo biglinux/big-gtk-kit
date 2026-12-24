@@ -135,21 +135,19 @@ class Program:
         )
         self.serial = 0
 
+    def require_running(self):
+        if self.process.poll() is not None:
+            raise RuntimeError(f"the program exited ({self.process.returncode})")
+
     def census(self, timeout: float = 30) -> dict[str, int]:
         self.serial += 1
         path = Path(f"{self.prefix}.{self.process.pid}.{self.serial}")
         # Once reaped, its id may name another process.
-        if self.process.poll() is not None:
-            raise RuntimeError(
-                f"the program exited ({self.process.returncode}) before a census"
-            )
+        self.require_running()
         os.kill(self.process.pid, signal.SIGUSR2)
         deadline = time.monotonic() + timeout
         while not path.exists():
-            if self.process.poll() is not None:
-                raise RuntimeError(
-                    f"the program exited ({self.process.returncode}) before a census"
-                )
+            self.require_running()
             if time.monotonic() > deadline:
                 raise RuntimeError(
                     f"no census in {timeout} s: is the library loaded? ({path})"
@@ -241,12 +239,14 @@ def find(app, name: str, roles=(), prefix=False):
     return None
 
 
-def dismiss(app, first_frame: int = 1) -> int:
-    """Press Cancel/Close in every dialog and in every frame from `first_frame` on."""
+def windows(app) -> list:
+    return [app.get_child_at_index(i) for i in range(app.get_child_count())]
+
+
+def dismiss(app, kept: list) -> int:
+    """Press Cancel/Close in every dialog and in every window not in `kept`."""
     pressed = 0
-    containers = [
-        app.get_child_at_index(i) for i in range(first_frame, app.get_child_count())
-    ]
+    containers = [window for window in windows(app) if window not in kept]
     containers += [n for n in walk(app) if n.get_role_name() in ("dialog", "alert")]
     for container in containers:
         if container is None:
@@ -262,10 +262,10 @@ def dismiss(app, first_frame: int = 1) -> int:
 
 
 def run_step(
-    step: dict, program_spec: dict, app_name: str, workdir: Path, frames_at_open: int
+    step: dict, program_spec: dict, app_name: str, workdir: Path, open_before: list
 ):
-    """One step; `frames_at_open` is how many top-level windows the program had
-    when the cycle began."""
+    """One step; `open_before` holds the top-level windows the program had when the
+    cycle began."""
     kind = step["do"]
     if kind == "action":
         target = step.get("path", program_spec.get("window_path"))
@@ -317,17 +317,11 @@ def run_step(
         )
         if node is None or not press(node):
             raise RuntimeError(f"nothing to {kind} named {step['name']!r}")
-    elif kind == "dismiss":
+    elif kind in ("dismiss", "close-new"):
+        # Only what this cycle opened: the main window may be listed anywhere.
         app = application(app_name)
         if app is not None:
-            dismiss(app)
-    elif kind == "close-new":
-        # Only what this cycle opened: in a program whose first windows are not
-        # the main one (a desktop shell hosting apps), "every frame after the
-        # first" would close the desktop itself.
-        app = application(app_name)
-        if app is not None:
-            dismiss(app, first_frame=frames_at_open)
+            dismiss(app, open_before)
     elif kind == "wait":
         pass
     else:
@@ -348,15 +342,15 @@ def reaches(app_name: str, wanted, timeout: float) -> bool:
 def cycle(surface: dict, program_spec: dict, app_name: str, workdir: Path) -> str:
     """Open and close once: "ok", "did not open" or "did not close"."""
     app = application(app_name)
-    frames = app.get_child_count() if app is not None else 1
+    open_before = windows(app) if app is not None else []
     before = open_surfaces(app)
     for step in surface["open"]:
-        run_step(step, program_spec, app_name, workdir, frames)
+        run_step(step, program_spec, app_name, workdir, open_before)
     opened = surface.get("in_place", False) or reaches(
         app_name, lambda count: count > before, float(surface.get("open_timeout", 5))
     )
     for step in surface.get("close", [{"do": "dismiss"}]):
-        run_step(step, program_spec, app_name, workdir, frames)
+        run_step(step, program_spec, app_name, workdir, open_before)
     if not reaches(
         app_name, lambda count: count <= before, float(surface.get("close_timeout", 5))
     ):
@@ -370,13 +364,22 @@ def sweep_surface(
     app_name = spec["atspi_name"]
     warm = int(surface.get("warm", warm))
     outcomes = collections.Counter()
-    for _ in range(warm):
-        outcomes[cycle(surface, spec, app_name, program.workdir)] += 1
+
+    def run_cycles(count: int):
+        for _ in range(count):
+            program.require_running()
+            try:
+                outcomes[cycle(surface, spec, app_name, program.workdir)] += 1
+            except (RuntimeError, subprocess.CalledProcessError):
+                # A step on a program that exited fails for that reason, not its own.
+                program.require_running()
+                raise
+
+    run_cycles(warm)
     time.sleep(1)
     pid = program.process.pid
     before, process_before = program.census(), process_counts(pid)
-    for _ in range(cycles):
-        outcomes[cycle(surface, spec, app_name, program.workdir)] += 1
+    run_cycles(cycles)
     time.sleep(float(surface.get("after", 1.5)))
     after, process_after = program.census(), process_counts(pid)
     local_allow = {
@@ -389,8 +392,7 @@ def sweep_surface(
     ):
         # Confirm: a leak grows again over a second round; a banner that happened to
         # appear, or a cache filling once, does not.
-        for _ in range(cycles):
-            outcomes[cycle(surface, spec, app_name, program.workdir)] += 1
+        run_cycles(cycles)
         time.sleep(float(surface.get("after", 1.5)))
         again, _ = verdict(grown(after, program.census()), cycles, local_allow)
         leaks = {name: amount for name, amount in leaks.items() if name in again}

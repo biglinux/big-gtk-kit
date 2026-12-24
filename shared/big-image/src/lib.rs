@@ -42,7 +42,7 @@ pub use resize::{fit_within, resize_rgba, shrink_rgb16};
 pub use rotation::{BigImageQuarterTurn, rotate_rgba_quarter_turn};
 pub use save::{
     BIG_IMAGE_SAVE_FORMATS, BigCarriedMetadata, BigImageSaveFormat, BigSaveTurn, encode_rgba,
-    png_bytes, save_pixel_ceiling, save_rgba, save_rgba_carrying,
+    encode_rgba_at_quality, png_bytes, save_pixel_ceiling, save_rgba, save_rgba_carrying,
 };
 pub use save_animation::{BigAnimationFormat, BigAnimationRefusal, BigAnimationWriter};
 

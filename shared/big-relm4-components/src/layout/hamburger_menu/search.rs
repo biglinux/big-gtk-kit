@@ -76,6 +76,11 @@ pub(super) fn install(
     page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     page.append(&results);
     build.stack.add_named(&page, Some(SEARCH_PAGE));
+    if build.labels.search_field_on_top
+        && let Some(root) = build.stack.child_by_name("root").and_downcast::<gtk::Box>()
+    {
+        root.prepend(&field_on_top(build.stack, &entry, placeholder));
+    }
 
     let shown: Rc<RefCell<Vec<usize>>> = Rc::default();
     {
@@ -222,6 +227,49 @@ fn open_search_on_typing(popover: &gtk::Popover) {
             entry.set_text("");
         }
     });
+}
+
+/// A field at the top of the menu's first page: what is typed there moves to
+/// the search page's own field, which takes over.
+fn field_on_top(
+    stack: &gtk::Stack,
+    search: &gtk::SearchEntry,
+    placeholder: &str,
+) -> gtk::SearchEntry {
+    let field = gtk::SearchEntry::builder()
+        .placeholder_text(placeholder)
+        .search_delay(0)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(6)
+        .margin_end(6)
+        .build();
+    field.update_property(&[gtk::accessible::Property::Label(placeholder)]);
+    // A GtkSearchEntry keeps Escape from the menu around it.
+    field.connect_stop_search(|field| {
+        if let Some(menu) = field
+            .ancestor(gtk::Popover::static_type())
+            .and_downcast::<gtk::Popover>()
+        {
+            menu.popdown();
+        }
+    });
+    let (stack, search) = (stack.downgrade(), search.downgrade());
+    field.connect_search_changed(move |field| {
+        let text = field.text();
+        let (Some(stack), Some(search)) = (stack.upgrade(), search.upgrade()) else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        stack.set_visible_child_full(SEARCH_PAGE, gtk::StackTransitionType::None);
+        search.set_text(&text);
+        search.grab_focus();
+        search.set_position(-1);
+        field.set_text("");
+    });
+    field
 }
 
 fn back_to_menu(stack: &gtk::Stack) {
@@ -416,6 +464,48 @@ mod tests {
             assert!(link.is_focus(), "Down goes to Paste as Link");
             entry.emit_activate();
             assert!(pump_until(|| ran.get()), "Enter runs Paste as Link");
+            popover.unparent();
+            window.destroy();
+        });
+    }
+
+    /// What is typed in the field at the top of the menu opens its search.
+    #[test]
+    fn top_field_opens_the_search() {
+        big_testkit::harness::require_gtk_test(|| {
+            let window = gtk::Window::new();
+            let host = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            window.set_child(Some(&host));
+            window.present();
+            pump();
+            let popover = super::super::popover_menu(None);
+            popover.set_parent(&host);
+            let menu = gio::Menu::new();
+            menu.append(Some("Paste"), Some("win.paste"));
+            super::super::populate_menu_model_action_popover_menu(
+                &popover,
+                &menu,
+                &super::super::BigMenuModelPopoverLabels::new("File Actions")
+                    .with_search("Search actions", "Nothing found")
+                    .with_search_field_on_top(),
+                &[],
+            );
+            let (stack, entry) = search_of(popover.upcast_ref()).expect("a search");
+            let field = stack
+                .child_by_name("root")
+                .and_then(|root| root.first_child())
+                .and_downcast::<gtk::SearchEntry>()
+                .expect("a field heads the menu");
+            field.set_text("pa");
+            assert!(pump_until(
+                || stack.visible_child_name().as_deref() == Some(SEARCH_PAGE)
+            ));
+            assert_eq!(entry.text(), "pa");
+            assert_eq!(field.text(), "");
+            popover.popup();
+            assert!(popover.is_visible());
+            field.emit_stop_search();
+            assert!(!popover.is_visible(), "Escape closes the menu");
             popover.unparent();
             window.destroy();
         });

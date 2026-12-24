@@ -604,6 +604,60 @@ fn attribute_value(
     }
 }
 
+/// The `user.` extended attributes of `path` itself, a link's own and never
+/// its target's: name and value. Empty where the filesystem keeps none. The
+/// attributes of other namespaces are left out: they need privileges to set.
+///
+/// # Errors
+///
+/// Returns the error of listing or reading them, other than the filesystem
+/// keeping none.
+#[cfg(target_os = "linux")]
+pub fn user_attributes(path: &Path) -> std::io::Result<Vec<(std::ffi::CString, Vec<u8>)>> {
+    let names = xattr_buffer(
+        || rustix::fs::llistxattr_query(path),
+        |buffer| rustix::fs::llistxattr(path, buffer),
+    )?;
+    let mut found = Vec::new();
+    for name in names
+        .split(|byte| *byte == 0)
+        .filter(|name| name.starts_with(b"user."))
+    {
+        let name = std::ffi::CString::new(name)?;
+        if let Some(value) = attribute_of(path, &name)? {
+            found.push((name, value));
+        }
+    }
+    Ok(found)
+}
+
+/// The value of the extended attribute `name` of `path` itself, a link's own;
+/// `None` when it has none or the filesystem keeps none.
+///
+/// # Errors
+///
+/// Returns the error of reading it, other than its absence.
+#[cfg(target_os = "linux")]
+pub fn attribute_of(path: &Path, name: &std::ffi::CStr) -> std::io::Result<Option<Vec<u8>>> {
+    let value = xattr_buffer(
+        // `xattr_buffer` reads NOTSUP as empty, which here is a value.
+        || {
+            rustix::fs::lgetxattr_query(path, name).map_err(|error| match error {
+                rustix::io::Errno::NOTSUP => rustix::io::Errno::NODATA,
+                other => other,
+            })
+        },
+        |buffer| rustix::fs::lgetxattr(path, name, buffer),
+    );
+    match value {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.raw_os_error() == Some(rustix::io::Errno::NODATA.raw_os_error()) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Ask an xattr call its size with `query`, then `fill` a buffer that large,
 /// again while the attributes grow between the two.
 #[cfg(target_os = "linux")]
@@ -861,6 +915,33 @@ impl<T: Serialize + DeserializeOwned> BigVersionedJsonStore<T> {
         let raw = serde_json::to_value(&envelope)?;
         self.inner.write(&raw)
     }
+}
+
+/// The entries of a stored list this build can read, for
+/// `#[serde(deserialize_with = "big_os_kit::storage::known_entries")]`.
+///
+/// An entry another build wrote (a variant or a shape this one does not know)
+/// is left out, with a line in the log, instead of failing the whole document;
+/// a value that is not a list still fails. Saving the list back discards what
+/// was left out, so a list of what a person made keeps its raw entries instead.
+///
+/// # Errors
+///
+/// Returns the deserializer's error when the value is not a list.
+pub fn known_entries<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let written = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(written
+        .into_iter()
+        .filter_map(|entry| {
+            T::deserialize(entry)
+                .inspect_err(|error| log::warn!("a stored entry is left out: {error}"))
+                .ok()
+        })
+        .collect())
 }
 
 #[cfg(test)]

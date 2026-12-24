@@ -1,0 +1,28 @@
+id: clock-text
+language: Rust
+severity: error
+message: Show a span of time as a clock with big_relm4_components::text::clock
+note: One clock writes M:SS under an hour and H:MM:SS from one, for a player, a recording and a timer alike.
+# The owners live in the shared crates; the kit's own crates sit below them.
+files:
+  - shared/**
+rule:
+  kind: macro_invocation
+  regex: '^format!\s*\(\s*"\{\w*\}:\{\w*:02\}"'
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(\s*(all\(\s*(([^()]|\([^()]*\))*,\s*)?)?test\b'
+        stopBy:
+          not:
+            any:
+              - kind: attribute_item
+              - kind: line_comment
+              - kind: block_comment
+ignores:
+  - "**/tests/**"
+  - "**/*tests.rs"
+  - shared/big-relm4-components/src/text.rs

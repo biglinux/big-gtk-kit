@@ -216,6 +216,19 @@ Both place the card on the row's end side, the other side when only that has
 room, or below the row when neither has, and report what happens as events
 the owner passes back, so no handler holds a widget.
 
+## The painted side of a settings window
+
+On the BigLinux desktop, Settings opens each subject in a window whose side is
+painted in one hue, with a picture, the subject's name and what it is for over
+the menu. A program one of those subjects opens wears the same side:
+`painted_side::paint(&sidebar, hue)` colors a sidebar and the list in it, and
+`painted_side::head(&painted_side::picture(name), title, hint)` stands over the
+menu. Under high contrast the side is one deep plain color.
+
+Paint it only where `big_os_kit::compositor_session::painted_side()` says so: on
+another desktop, or once the person gave the side back to the theme, the program
+keeps its plain sidebar.
+
 ## Bars over a picture
 
 `immersion::BigMediaImmersionController` shows the bars of a picture, video or

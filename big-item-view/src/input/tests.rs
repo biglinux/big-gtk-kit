@@ -23,6 +23,11 @@ impl ItemPresenter for Named {
         self.seen.borrow_mut().push(name.clone());
         out.ratings = vec![u8::try_from(name.len()).unwrap_or(5).min(5)];
         out.hides_button = name == "b";
+        out.cells = vec![if name == "a" {
+            "Restore".into()
+        } else {
+            String::new()
+        }];
         out.title = name;
     }
 }
@@ -179,6 +184,33 @@ fn tree_toggles_and_star_rates() {
         })
     ));
     assert!(button(3).is_none(), "b hides its button");
+
+    // What acts is on the item too where only the drawing is.
+    view.set_geometry(Geometry {
+        hit_drawn_only: true,
+        ..geometry.clone()
+    });
+    pump();
+    assert_eq!(view.position_at(x, y), Some(2), "a star");
+    let cell = view.item_rect(0).expect("a is shown");
+    let (left, top) = (f64::from(cell.x()), f64::from(cell.y()));
+    assert_eq!(
+        view.position_at(
+            left + f64::from(spot.x()) + 2.0,
+            top + f64::from(spot.y()) + 2.0
+        ),
+        Some(0),
+        "an expander"
+    );
+    let center = |position: u32| {
+        let cell = view.item_rect(position).expect("shown");
+        let (from, width) = crate::draw::column_spans(&geometry, cell.width(), false)[2];
+        view.position_at(
+            f64::from(cell.x() + from + width / 2.0),
+            f64::from(cell.y() + cell.height() / 2.0),
+        )
+    };
+    assert_eq!((center(2), center(3)), (Some(2), None), "a button");
 
     let seen = presenter.seen.borrow();
     assert!(seen.iter().any(|name| name == "a1"), "{seen:?}");
@@ -367,6 +399,105 @@ fn hover_answers_presenter_action() {
         answer(&Across, None, Some(&elsewhere)),
         gdk::DragAction::empty()
     );
+}
+
+/// The pointer on a cover is not on its item: covering the hovered item
+/// ends its hover, and moving over the cover starts none.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn cover_ends_hover() {
+    let (view, _selection, window) = shown_view();
+    let told = Rc::new(RefCell::new(Vec::new()));
+    view.connect_hover({
+        let told = Rc::clone(&told);
+        move |_, hovered| {
+            told.borrow_mut()
+                .push(hovered.map(|(position, _)| position))
+        }
+    });
+    let motion: gtk::EventControllerMotion = controller(&view);
+    let (x, y) = middle(&view, 1);
+    motion.emit_by_name::<()>("motion", &[&x, &y]);
+    view.cover(1, &gtk::Button::with_label("Undo"));
+    motion.emit_by_name::<()>("motion", &[&(x + 1.0), &y]);
+    assert_eq!(*told.borrow(), [Some(1), None]);
+    window.destroy();
+}
+
+/// What happens on the cover or the footer belongs to the widget there: no
+/// item is under it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn laid_widgets_hide_items_from_input() {
+    let (view, _selection, window) = shown_view();
+    let (x, y) = middle(&view, 1);
+    assert!(!view.on_laid_widget(x, y));
+    let footer = gtk::Button::with_label("More");
+    view.set_footer(Some(footer.upcast_ref()));
+    view.cover(1, &gtk::Button::with_label("Undo"));
+    pump();
+    assert!(view.on_laid_widget(x, y));
+    assert_eq!(view.position_at(x, y), None);
+    let below = footer.compute_bounds(&view).expect("the footer is laid");
+    assert!(view.on_laid_widget(f64::from(below.x()) + 2.0, f64::from(below.y()) + 2.0));
+    let (x, y) = middle(&view, 0);
+    assert!(!view.on_laid_widget(x, y));
+    let large = gtk::Button::with_label("Undo");
+    large.set_size_request(2000, 2000);
+    view.cover(0, &large);
+    pump();
+    let (x, y) = middle(&view, 1);
+    assert_eq!(view.position_at(x, y), None, "under a cover past its item");
+    window.destroy();
+}
+
+/// Where an arrow selects nothing the first one already moves: the ring is on
+/// the first item since the focus came.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn unselecting_arrow_moves_at_once() {
+    let (view, _selection, window) = shown_view();
+    let place = |view: &ItemView| {
+        view.imp().set_cursor(Some(0));
+        view.imp().cursor_unvisited.set(true);
+    };
+    place(&view);
+    move_cursor(&view, Step::Down, false, false);
+    assert_eq!(view.cursor(), Some(0), "the arrow selects the first item");
+    view.model().expect("a model").unselect_all();
+    place(&view);
+    move_cursor(&view, Step::Down, true, false);
+    assert_eq!(view.cursor(), Some(1), "with Ctrl");
+    view.set_model(Some(&gtk::NoSelection::new(Some(gtk::StringList::new(&[
+        "a", "b",
+    ])))));
+    pump();
+    place(&view);
+    move_cursor(&view, Step::Down, false, false);
+    assert_eq!(view.cursor(), Some(1), "without a selection");
+    window.destroy();
+}
+
+/// A cover whose item left the model hides, and the item that took its
+/// position is drawn and hovered as any other.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn removed_item_frees_its_place() {
+    let (view, selection, window) = shown_view();
+    let notice = gtk::Button::with_label("Undo");
+    view.cover(1, &notice);
+    pump();
+    assert!(notice.is_mapped());
+    let list = selection.model().and_downcast::<gtk::StringList>().unwrap();
+    list.remove(1);
+    pump();
+    assert!(!notice.is_mapped());
+    assert_eq!(view.covered(), None);
+    let motion: gtk::EventControllerMotion = controller(&view);
+    let (x, y) = middle(&view, 1);
+    motion.emit_by_name::<()>("motion", &[&x, &y]);
+    assert_eq!(view.imp().hover.get(), Some(1));
+    window.destroy();
 }
 
 /// Without preload the dragged value waits for the drop, whichever of the two
@@ -1126,5 +1257,139 @@ fn hidden_names_are_not_edited() {
     let editor = gtk::Entry::new();
     view.begin_editing(0, &editor);
     assert!(editor.parent().is_none());
+    window.destroy();
+}
+
+/// A word button answers a press on the items that carry its words, and
+/// nowhere on the ones that do not.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn cell_button_needs_its_words() {
+    let mut geometry = Geometry::rows(16);
+    // Rows that answer only where they draw, as a file list's do.
+    geometry.hit_drawn_only = true;
+    geometry.columns = vec![
+        Column {
+            id: 0,
+            title: "Name".into(),
+            shows: ColumnShows::Primary,
+            width: 200,
+            expand: true,
+            xalign: 0.0,
+            sort: None,
+        },
+        Column {
+            id: 7,
+            title: String::new(),
+            shows: ColumnShows::CellButton(0),
+            width: 120,
+            expand: false,
+            xalign: 1.0,
+            sort: None,
+        },
+    ];
+    let view = ItemView::new(Rc::new(Named::default()), geometry.clone());
+    let model = gtk::StringList::new(&["a", "b"]);
+    view.set_model(Some(&gtk::SingleSelection::new(Some(model))));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(300)
+        .child(&view)
+        .build();
+    window.present();
+    pump();
+    let press = |position: u32| {
+        let cell = view.item_rect(position).expect("shown");
+        let (x, width) = crate::draw::column_spans(&geometry, cell.width(), false)[1];
+        let (x, y) = (
+            // The button stands at its column's end.
+            f64::from(cell.x() + x + width) - 12.0,
+            f64::from(cell.y() + cell.height() / 2.0),
+        );
+        assert_eq!(
+            view.position_at(x - f64::from(width) + 24.0, y),
+            None,
+            "beside the button"
+        );
+        let control = row_control_at(&view, position, x, y);
+        assert_eq!(
+            view.position_at(x, y),
+            control.is_some().then_some(position),
+            "only the button is the row there"
+        );
+        control
+    };
+    assert!(matches!(
+        press(0),
+        Some(RowControl::Cell {
+            column: 7,
+            value: 0
+        })
+    ));
+    assert!(
+        press(1).is_none(),
+        "an item without the words has no button"
+    );
+    window.destroy();
+}
+
+/// A finger held on an item asks for its menu and leaves nothing for the
+/// finger's lift to do.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn held_finger_asks_for_the_menu() {
+    let view = ItemView::new(Rc::new(Named::default()), Geometry::rows(16));
+    let names = gtk::StringList::new(&["a", "b"]);
+    view.set_model(Some(&gtk::MultiSelection::new(Some(names))));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(300)
+        .child(&view)
+        .build();
+    window.present();
+    pump();
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let heard = Rc::clone(&asked);
+    view.connect_context_menu(move |_, position, _, _| heard.borrow_mut().push(position));
+    let hold = view
+        .observe_controllers()
+        .into_iter()
+        .filter_map(Result::ok)
+        .find_map(|controller| controller.downcast::<gtk::GestureLongPress>().ok())
+        .expect("the view hears a held finger");
+    let cell = view.item_rect(1).expect("b is shown");
+    let (x, y) = (f64::from(cell.x() + 5.0), f64::from(cell.y() + 5.0));
+
+    view.imp().pending.set(Some(Pending::SelectOnly(1)));
+    hold.emit_by_name::<()>("pressed", &[&x, &y]);
+    hold.emit_by_name::<()>("pressed", &[&x, &299.0_f64]);
+
+    assert_eq!(*asked.borrow(), [1, gtk::INVALID_LIST_POSITION]);
+    assert!(view.imp().pending.take().is_none());
+    window.destroy();
+}
+
+/// A proxy that stood for a row that opens says nothing of opening once it
+/// stands for one that cannot.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn reused_proxy_forgets_it_could_open() {
+    let view = ItemView::new(Rc::new(Named::default()), Geometry::rows(16));
+    let model = gtk::SingleSelection::new(Some(tree()));
+    view.set_model(Some(&model));
+    let window = gtk::Window::builder().child(&view).build();
+    window.present();
+    pump();
+    let expandable = || {
+        big_gtk_kit::widget_tree::children(view.upcast_ref::<gtk::Widget>())
+            .filter(|child| gtk::test_accessible_has_state(child, gtk::AccessibleState::Expanded))
+            .count()
+    };
+    assert_eq!(expandable(), 1, "only a holds others");
+
+    let flat = gtk::TreeListModel::new(gtk::StringList::new(&["c", "d"]), false, false, |_| None);
+    model.set_model(Some(&flat));
+    pump();
+    assert_eq!(expandable(), 0);
     window.destroy();
 }

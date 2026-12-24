@@ -276,6 +276,22 @@ pub fn encode_rgba(
     encode(image, format, JPEG_QUALITY)
 }
 
+/// [`encode_rgba`] at a JPEG quality of `jpeg_quality` (1 to 100), for a copy
+/// made smaller to send.
+///
+/// Runs on the calling thread; it belongs on a worker.
+///
+/// # Errors
+///
+/// As [`encode_rgba`].
+pub fn encode_rgba_at_quality(
+    image: &BigRgbaImage,
+    format: BigImageSaveFormat,
+    jpeg_quality: u8,
+) -> Result<Vec<u8>, BigImageError> {
+    encode(image, format, jpeg_quality.clamp(1, 100))
+}
+
 impl BigRgbaImage {
     /// These pixels in sRGB, which is how a file that names no color space
     /// is read. Pixels already in sRGB come back as they are. Blocking.

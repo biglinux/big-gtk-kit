@@ -141,8 +141,8 @@ pub fn wayland_socket() -> io::Result<PathBuf> {
     if display.is_absolute() {
         return Ok(display);
     }
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or_else(|| unset("XDG_RUNTIME_DIR"))?;
-    Ok(PathBuf::from(runtime).join(display))
+    let runtime = crate::settings::runtime_dir_checked().ok_or_else(|| unset("XDG_RUNTIME_DIR"))?;
+    Ok(runtime.join(display))
 }
 
 /// The process listening on the Wayland socket `socket`, for a program that

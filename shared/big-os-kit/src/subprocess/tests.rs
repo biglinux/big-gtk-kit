@@ -1699,3 +1699,13 @@ fn wait_closes_untaken_stdin() {
         "{status:?}"
     );
 }
+
+#[test]
+fn helper_found_beside_program() {
+    let own = std::env::current_exe().unwrap();
+    let name = own.file_name().unwrap().to_str().unwrap();
+    assert_eq!(beside_this_program(name), Some(own.clone()));
+    assert_eq!(beside_this_program("no-such-helper-big-os-kit"), None);
+    // A folder of that name is no program.
+    assert_eq!(beside_this_program(".."), None);
+}

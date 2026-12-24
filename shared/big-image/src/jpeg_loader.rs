@@ -212,15 +212,8 @@ pub(crate) fn loader_types(conf_d: &Path) -> Vec<String> {
 
 /// The loader binary: beside this executable (a dev build), else `installed`.
 fn find_loader(installed: &Path) -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let beside = dir.join("glycin-jpegturbo");
-        if beside.is_file() {
-            return Some(beside);
-        }
-    }
-    installed.is_file().then(|| installed.to_path_buf())
+    big_os_kit::subprocess::beside_this_program("glycin-jpegturbo")
+        .or_else(|| installed.is_file().then(|| installed.to_path_buf()))
 }
 
 #[cfg(test)]

@@ -43,6 +43,10 @@ popover.menu.big-structured-menu > contents > stack > box { padding: 0; }
 /* White on the disc, small and bold, whatever color the row's text is. */
 .big-menu-mark image, .big-menu-mark label { color: white; }
 .big-menu-mark label { font-size: 8px; font-weight: bold; }
+/* An inline row's choices: a 16-pixel icon on a 32-pixel target, like a row's
+   own icon; the one the row runs carries the hover fill at rest. */
+.big-menu-inline-row > button.big-menu-choice { min-width: 32px; min-height: 32px; padding: 0; border-radius: 6px; }
+.big-menu-inline-row > button.big-menu-choice.chosen { background-color: alpha(currentColor, 0.1); }
 ";
 
 pub(super) fn build_action_menu_row(
@@ -261,13 +265,15 @@ fn first_focusable(widget: &gtk::Widget) -> Option<gtk::Widget> {
 /// one stop (focusing a strip lands on its first button, a slider row on its
 /// slider). A rich row whose controls are all off is no stop: the focus could
 /// not enter it.
-fn collect_page_menu_items(widget: &gtk::Widget, items: &mut Vec<gtk::Widget>) {
-    let is_menu_item = matches!(
-        widget.accessible_role(),
-        gtk::AccessibleRole::MenuItem
-            | gtk::AccessibleRole::MenuItemCheckbox
-            | gtk::AccessibleRole::MenuItemRadio
-    );
+pub(super) fn collect_page_menu_items(widget: &gtk::Widget, items: &mut Vec<gtk::Widget>) {
+    // A flat popover's rows keep the button role, so their class tells them.
+    let is_menu_item = widget.has_css_class(MENU_ROW_CSS_CLASS)
+        || matches!(
+            widget.accessible_role(),
+            gtk::AccessibleRole::MenuItem
+                | gtk::AccessibleRole::MenuItemCheckbox
+                | gtk::AccessibleRole::MenuItemRadio
+        );
     let is_rich_row = widget.has_css_class(super::rich_row::RICH_ROW_CSS_CLASS);
     if (is_menu_item || is_rich_row) && widget.is_sensitive() && widget.is_visible() {
         if !is_rich_row || first_focusable(widget).is_some() {
@@ -381,7 +387,9 @@ fn descendant_action_accelerator(widget: &gtk::Widget) -> Option<gtk::Label> {
 }
 
 /// The accelerator `item`'s model gives it, parsed.
-fn model_accel(item: &BigMenuActionItem) -> Option<(gtk::gdk::Key, gtk::gdk::ModifierType)> {
+pub(super) fn model_accel(
+    item: &BigMenuActionItem,
+) -> Option<(gtk::gdk::Key, gtk::gdk::ModifierType)> {
     item.accel.as_deref().and_then(gtk::accelerator_parse)
 }
 
@@ -504,7 +512,13 @@ fn build_action_row(item: &BigMenuActionItem) -> gtk::Button {
         row.update_property(&[gtk::accessible::Property::Description(subtitle)]);
     }
     name_model_accel(row.upcast_ref(), item);
-    say_why_off(row.upcast_ref(), item);
+    // The hint took the shortcut's place; the key is still one pointer away.
+    let key = item
+        .hint
+        .as_ref()
+        .and_then(|_| model_accel(item))
+        .map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers).to_string());
+    set_row_tooltip(row.upcast_ref(), item, key);
     big_gtk_kit::accessible::relate(
         &row,
         gtk::AccessibleRelation::LabelledBy,
@@ -513,17 +527,18 @@ fn build_action_row(item: &BigMenuActionItem) -> gtk::Button {
     row
 }
 
-/// Say `item`'s off reason as `widget`'s tooltip and accessible description
-/// while it is insensitive. Sensitivity follows the action's enabled state, so
-/// the reason follows it.
-pub(super) fn say_why_off(widget: &gtk::Widget, item: &BigMenuActionItem) {
+/// Give `widget` the tooltip `tip`, and `item`'s off reason in its place, as
+/// its accessible description too, while it is insensitive. Sensitivity
+/// follows the action's enabled state, so the reason follows it.
+pub(super) fn set_row_tooltip(widget: &gtk::Widget, item: &BigMenuActionItem, tip: Option<String>) {
     let Some(reason) = item.off_reason.clone() else {
+        widget.set_tooltip_text(tip.as_deref());
         return;
     };
     let subtitle = item.subtitle.clone();
     let explain = move |widget: &gtk::Widget| {
         if widget.is_sensitive() {
-            widget.set_tooltip_text(None);
+            widget.set_tooltip_text(tip.as_deref());
             match &subtitle {
                 Some(subtitle) => {
                     widget.update_property(&[gtk::accessible::Property::Description(subtitle)]);
@@ -647,9 +662,15 @@ fn build_action_row_content(action_item: &BigMenuActionItem) -> ActionRowContent
     shortcut.add_css_class("dimmed");
     shortcut.set_xalign(1.0);
     shortcut.set_accessible_role(gtk::AccessibleRole::Presentation);
-    match model_accel(action_item) {
-        Some((key, modifiers)) => shortcut.set_label(&gtk::accelerator_get_label(key, modifiers)),
-        None => {
+    match (&action_item.hint, model_accel(action_item)) {
+        (Some(hint), _) => {
+            shortcut.set_label(hint);
+            shortcut.add_css_class("caption");
+        }
+        (None, Some((key, modifiers))) => {
+            shortcut.set_label(&gtk::accelerator_get_label(key, modifiers));
+        }
+        (None, None) => {
             shortcut.add_css_class(ACTION_ACCELERATOR_CSS_CLASS);
             shortcut.set_visible(false);
         }

@@ -1,0 +1,19 @@
+id: modifier-key
+valid:
+  - |
+    fn mask(key: gdk::Key) -> gdk::ModifierType {
+        match key {
+            gdk::Key::Shift_L | gdk::Key::Shift_R => gdk::ModifierType::SHIFT_MASK,
+            gdk::Key::Control_L => gdk::ModifierType::CONTROL_MASK,
+            _ => gdk::ModifierType::empty(),
+        }
+    }
+  - |
+    fn enter(key: gdk::Key) -> bool { matches!(key, gdk::Key::Return | gdk::Key::KP_Enter) }
+invalid:
+  - |
+    fn short(key: gtk::gdk::Key) -> bool { use gtk::gdk::Key; matches!(key, Key::Shift_L | Key::Control_L) }
+  - |
+    fn reversed(key: gdk::Key) -> bool { matches!(key, gdk::Key::Control_L | gdk::Key::Shift_L) }
+  - |
+    fn nested(key: gdk::Key) -> bool { f(matches!(key, gtk::gdk::Key::Control_L | gtk::gdk::Key::Shift_L)) }

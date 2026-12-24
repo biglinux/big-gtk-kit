@@ -45,7 +45,7 @@ impl Thumbnailer {
         file.load_from_data(text, glib::KeyFileFlags::NONE).ok()?;
         const GROUP: &str = "Thumbnailer Entry";
         if let Ok(try_exec) = file.string(GROUP, "TryExec")
-            && !program_exists(try_exec.as_str())
+            && !big_os_kit::subprocess::program_on_path(try_exec.as_str())
         {
             return None;
         }
@@ -55,7 +55,7 @@ impl Thumbnailer {
             .filter_map(|token| token.to_str().map(str::to_owned))
             .collect();
         let program = exec.first()?;
-        if !program_exists(program) {
+        if !big_os_kit::subprocess::program_on_path(program) {
             return None;
         }
         let mime_types: Vec<String> = file
@@ -426,13 +426,6 @@ fn read_registry(directories: &[PathBuf]) -> Vec<Thumbnailer> {
         }
     }
     entries
-}
-
-fn program_exists(program: &str) -> bool {
-    if program.starts_with('/') {
-        return Path::new(program).is_file();
-    }
-    big_os_kit::subprocess::program_on_path(program)
 }
 
 use std::os::unix::fs::DirBuilderExt as _;

@@ -3,7 +3,7 @@
 
 //! The widget.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -196,7 +196,7 @@ impl ItemView {
     }
 
     /// Read the dragged value while the drag hovers, so that
-    /// [`ItemPresenter::drop_action`](crate::ItemPresenter::drop_action) can
+    /// [`crate::ItemPresenter::drop_action`] can
     /// answer for it. Each hover then transfers a drag from another program,
     /// and a sandboxed one exports its files through the portal even when
     /// nothing is dropped: turn it on for small types such as a file list,
@@ -213,7 +213,7 @@ impl ItemView {
         }
     }
 
-    /// Ask [`ItemPresenter::drop_action`](crate::ItemPresenter::drop_action)
+    /// Ask [`crate::ItemPresenter::drop_action`]
     /// again for the drag over the view, when its answer changed while the
     /// pointer rests.
     pub fn update_drop_action(&self) {
@@ -247,6 +247,7 @@ impl ItemView {
         let imp = self.imp();
         imp.set_cursor(None);
         imp.anchor.set(None);
+        imp.reveal_after_layout.set(None);
         if let Some(adjustment) = imp.adjustment_along() {
             adjustment.set_value(adjustment.lower());
         }
@@ -285,21 +286,29 @@ impl ItemView {
         ))
     }
 
-    /// The item under `(x, y)` in the view's coordinates, if any.
+    /// The item under `(x, y)` in the view's coordinates, if any: none where
+    /// its cover ([`Self::cover`]) stands instead.
     #[must_use]
     pub fn position_at(&self, x: f64, y: f64) -> Option<u32> {
         let imp = self.imp();
         let scroll = imp.scroll();
         let position =
             imp.with_runs(|runs| runs.position_at(x as f32 + scroll.0, y as f32 + scroll.1))?;
+        // The cover is laid with the next allocation, and may be larger than
+        // its item.
+        if self.covered() == Some(position) || self.on_laid_widget(x, y) {
+            return None;
+        }
         if !self.hits_drawn_only() {
             return Some(position);
         }
         let point = graphene::Point::new(x as f32, y as f32);
-        self.drawn_areas(position)?
+        let drawn = self
+            .drawn_areas(position)?
             .iter()
-            .any(|area| area.contains_point(&point))
-            .then_some(position)
+            .any(|area| area.contains_point(&point));
+        // An expander and the cells that act are drawn outside the card.
+        (drawn || crate::input::row_control_at(self, position, x, y).is_some()).then_some(position)
     }
 
     /// Where the item at `position`, `size` big, draws its picture and name:
@@ -326,8 +335,7 @@ impl ItemView {
     /// Whether only what an item draws is the item, and the rest of its cell
     /// the view's background (`Geometry::hit_drawn_only`).
     pub(crate) fn hits_drawn_only(&self) -> bool {
-        let geometry = self.imp().geometry.borrow();
-        geometry.hit_drawn_only && geometry.columns.is_empty()
+        self.imp().geometry.borrow().hit_drawn_only
     }
 
     /// What the item at `position` draws, in the view's coordinates: the card
@@ -339,14 +347,17 @@ impl ItemView {
         let size = (cell.width(), cell.height());
         let rtl = self.direction() == gtk::TextDirection::Rtl;
         let mut areas = Vec::new();
+        // In a row the tick and the card are in its primary column.
+        let (offset, primary) = self.primary_of(position, &geometry, size);
         if geometry.tick != TickMode::None {
-            areas.push(draw::tick_box(&geometry, imp.tick.get(), size, rtl));
+            areas.push(
+                draw::tick_box(&geometry, imp.tick.get(), primary, rtl).offset_r(offset, 0.0),
+            );
         }
         // The card the item is drawn on (`draw::card`), from the layouts of the
         // last drawing; a new shape drops them until the next frame, and an
         // item not drawn yet has none, so they are made now from what the item
         // says.
-        let (offset, primary) = self.primary_of(position, &geometry, size);
         let words = draw::text_box(&geometry, primary, rtl);
         let item = imp.model().and_then(|model| model.item(position))?;
         let key = item.as_ptr() as usize;
@@ -420,12 +431,12 @@ impl ItemView {
         let (offset, primary) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
         let tick = draw::tick_area(&geometry, imp.tick.get(), primary, rtl);
         let mut search = |content: &ItemContent| {
-            let picture = draw::picture_box(&geometry, content.frame, primary, rtl);
+            let area = draw::controls_area(&geometry, content.frame, primary, rtl);
             content
                 .controls
                 .iter()
                 .zip(draw::control_boxes(
-                    picture,
+                    area,
                     draw::background(&geometry, primary),
                     &content.controls,
                     tick,
@@ -460,7 +471,7 @@ impl ItemView {
         let words = draw::text_box(&geometry, size, rtl);
         let height = match geometry.composition {
             Composition::Stacked => imp.line_heights.get().0 * f32::from(geometry.title_lines),
-            Composition::Inline => words.height(),
+            Composition::Inline | Composition::Card => words.height(),
         };
         Some(graphene::Rect::new(
             cell.x() + offset + words.x(),
@@ -484,47 +495,192 @@ impl ItemView {
             return;
         };
         editor.set_parent(self);
-        self.imp()
-            .editing
-            .replace(Some((Cell::new(position), item, editor.clone().upcast())));
+        self.imp().editing.replace(Some((
+            Cell::new(Some(position)),
+            item,
+            editor.clone().upcast(),
+        )));
         self.refresh(position..position + 1);
         self.queue_allocate();
+    }
+
+    /// Lay `footer` after the last item, scrolling with the items: under the
+    /// rows, or past the last column of a flow that runs sideways. `None`
+    /// takes it away. A widget has one parent, so a footer moving between
+    /// views is taken from the first one before it is given to the next.
+    pub fn set_footer(&self, footer: Option<&gtk::Widget>) {
+        let imp = self.imp();
+        if imp.footer.borrow().as_ref() == footer {
+            return;
+        }
+        if let Some(old) = imp.footer.take() {
+            old.unparent();
+        }
+        if let Some(footer) = footer {
+            footer.set_parent(self);
+            imp.footer.replace(Some(footer.clone()));
+        }
+        self.queue_resize();
+    }
+
+    /// Leave `pixels` of empty room after the last row (and the footer) of
+    /// a flow that scrolls down, so the last rows can be scrolled out from
+    /// under something floating over the view's foot. A sideways flow has
+    /// no last row at its foot and takes none.
+    pub fn set_end_room(&self, pixels: u32) {
+        let room = pixels as f32;
+        if self.imp().end_room.replace(room) != room {
+            self.queue_resize();
+        }
     }
 
     /// Take the editor away and draw the name again.
     pub fn end_editing(&self) {
         if let Some((position, _, editor)) = self.imp().editing.take() {
             editor.unparent();
-            let position = position.get();
-            self.refresh(position..position + 1);
+            if let Some(position) = position.get() {
+                self.refresh(position..position + 1);
+            }
         }
+    }
+
+    /// Lay `widget` over the whole of the item at `position`, which is not
+    /// drawn under it, until [`Self::uncover`]: a notice standing where the
+    /// item was. It follows the item through scrolling and through a change
+    /// to the model that moves it.
+    pub fn cover(&self, position: u32, widget: &impl IsA<gtk::Widget>) {
+        self.uncover();
+        let Some(item) = self.imp().model().and_then(|model| model.item(position)) else {
+            return;
+        };
+        widget.set_parent(self);
+        self.imp().cover.replace(Some((
+            Cell::new(Some(position)),
+            item,
+            widget.clone().upcast(),
+        )));
+        if self.imp().hover.get() == Some(position) {
+            self.set_hover(None);
+        }
+        self.refresh(position..position + 1);
+        self.queue_allocate();
+    }
+
+    /// The item under the pointer is `position` now; `hover` tells of a
+    /// change.
+    pub(crate) fn set_hover(&self, position: Option<u32>) {
+        if self.imp().hover.replace(position) == position {
+            return;
+        }
+        self.queue_draw();
+        let (position, rect) = match position.and_then(|p| Some((p, self.item_rect(p)?))) {
+            Some((p, rect)) => (p, rect),
+            None => (gtk::INVALID_LIST_POSITION, graphene::Rect::zero()),
+        };
+        self.emit_by_name::<()>(
+            "hover",
+            &[
+                &position,
+                &f64::from(rect.x()),
+                &f64::from(rect.y()),
+                &f64::from(rect.width()),
+                &f64::from(rect.height()),
+            ],
+        );
+    }
+
+    /// Take the cover away and draw its item again.
+    pub fn uncover(&self) {
+        if let Some((position, _, widget)) = self.imp().cover.take() {
+            widget.unparent();
+            if let Some(position) = position.get() {
+                self.refresh(position..position + 1);
+            }
+        }
+    }
+
+    /// The position the item in `slot` is at now, found again when the model
+    /// moved it and `None` while the model lacks it, with the widget laid over it.
+    fn follow(&self, slot: &RefCell<Option<imp::Laid>>) -> Option<(Option<u32>, gtk::Widget)> {
+        let (cached, item, widget) = slot
+            .borrow()
+            .as_ref()
+            .map(|(at, item, widget)| (at.get(), item.clone(), widget.clone()))?;
+        let model = self.imp().model();
+        let position = match &model {
+            Some(model) if cached.and_then(|at| model.item(at)).as_ref() == Some(&item) => cached,
+            Some(model) => (0..model.n_items()).find(|at| model.item(*at).as_ref() == Some(&item)),
+            None => None,
+        };
+        if position != cached
+            && let Some((at, _, _)) = slot.borrow().as_ref()
+        {
+            at.set(position);
+            if let Some(position) = position {
+                self.refresh(position..position + 1);
+            }
+        }
+        Some((position, widget))
+    }
+
+    /// Put the cover over its item, or out of sight while the item is.
+    pub(crate) fn place_cover(&self) {
+        let Some((position, widget)) = self.follow(&self.imp().cover) else {
+            return;
+        };
+        let Some(rect) = position.and_then(|position| self.item_rect(position)) else {
+            widget.set_child_visible(false);
+            return;
+        };
+        widget.set_child_visible(true);
+        let width =
+            (rect.width().round() as i32).max(widget.measure(gtk::Orientation::Horizontal, -1).0);
+        let height =
+            (rect.height().round() as i32).max(widget.measure(gtk::Orientation::Vertical, width).0);
+        widget.size_allocate(
+            &gtk::Allocation::new(
+                rect.x().round() as i32,
+                rect.y().round() as i32,
+                width,
+                height,
+            ),
+            -1,
+        );
+    }
+
+    /// Whether `(x, y)` is on the cover or the footer, whose own widgets take
+    /// what happens there.
+    pub(crate) fn on_laid_widget(&self, x: f64, y: f64) -> bool {
+        let imp = self.imp();
+        let cover = imp
+            .cover
+            .borrow()
+            .as_ref()
+            .map(|(_, _, cover)| cover.clone());
+        let footer = imp.footer.borrow().clone();
+        let point = graphene::Point::new(x as f32, y as f32);
+        cover.into_iter().chain(footer).any(|widget| {
+            widget.is_child_visible()
+                && widget
+                    .compute_bounds(self)
+                    .is_some_and(|bounds| bounds.contains_point(&point))
+        })
+    }
+
+    /// The position the cover stands on, which is drawn empty.
+    pub(crate) fn covered(&self) -> Option<u32> {
+        self.imp()
+            .cover
+            .borrow()
+            .as_ref()
+            .and_then(|(at, _, _)| at.get())
     }
 
     /// Put the editor over its item's name, or out of sight while the item is.
     fn place_editor(&self) {
-        let Some((cached, item, editor)) = self
-            .imp()
-            .editing
-            .borrow()
-            .as_ref()
-            .map(|(at, item, editor)| (at.get(), item.clone(), editor.clone()))
-        else {
+        let Some((position, editor)) = self.follow(&self.imp().editing) else {
             return;
         };
-        // The item may have moved since: find it again.
-        let model = self.imp().model();
-        let position = match &model {
-            Some(model) if model.item(cached).as_ref() == Some(&item) => Some(cached),
-            Some(model) => (0..model.n_items()).find(|at| model.item(*at).as_ref() == Some(&item)),
-            None => None,
-        };
-        if let Some(position) = position
-            && position != cached
-            && let Some((at, _, _)) = self.imp().editing.borrow().as_ref()
-        {
-            at.set(position);
-            self.refresh(position..position + 1);
-        }
         let Some(rect) = position.and_then(|position| self.name_rect(position)) else {
             editor.set_child_visible(false);
             return;

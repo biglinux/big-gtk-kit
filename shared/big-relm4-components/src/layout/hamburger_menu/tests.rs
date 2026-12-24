@@ -145,16 +145,14 @@ fn flat_population_exposes_named_buttons() {
 
         populate_flat_action_popover(&popover, &action_context, &items);
 
-        let list = popover
-            .child()
-            .and_then(|child| child.downcast::<gtk::ListBox>().ok())
-            .expect("flat action popover owns an accessible list");
-        assert!(gtk::test_accessible_has_role(
-            &list,
-            gtk::AccessibleRole::List
-        ));
+        let list = popover.child().expect("flat action popover owns its rows");
+        assert_eq!(
+            children(&list).filter(gtk::Widget::is_focusable).count(),
+            items.len(),
+            "each row is one keyboard stop"
+        );
         for label in ["Saved Profile", "Quick Connect"] {
-            let button = find_button_with_label(list.upcast_ref(), label)
+            let button = find_button_with_label(&list, label)
                 .expect("each flat action remains a named native button");
             assert!(gtk::test_accessible_has_role(
                 &button,
@@ -847,6 +845,26 @@ fn rows_name_the_shortcut_shown() {
                 .expect("every item is a named row");
             assert_eq!(key_shortcuts_mismatch(&row, expected), None, "{label}");
         }
+        // A split row has no room for its keys: each is the tooltip.
+        for (label, accel) in [
+            ("Move to Trash", "Delete"),
+            ("Delete Permanently…", "<Shift>Delete"),
+        ] {
+            let row = find_button_with_label(popover.upcast_ref(), label).expect("a row");
+            let (key, modifiers) = gtk::accelerator_parse(accel).expect("parses");
+            let spoken = gtk::accelerator_get_label(key, modifiers);
+            assert_eq!(
+                row.tooltip_text().as_deref(),
+                Some(spoken.as_str()),
+                "{label}"
+            );
+            let shown = find_widget(row.upcast_ref(), &|widget| {
+                widget
+                    .downcast_ref::<gtk::Label>()
+                    .is_some_and(|text| text.is_visible() && text.label() == spoken)
+            });
+            assert!(shown.is_none(), "{label} shows no key on the row");
+        }
     });
 }
 
@@ -1158,6 +1176,19 @@ fn leading_strip_becomes_page_header() {
             "the band reaches the popover edge"
         );
         assert_eq!(header.margin_end(), 0, "the band reaches the popover edge");
+        // Verbs in the band read as a row: icon beside word, as below it.
+        let verb = subtree(header.upcast_ref::<gtk::Widget>())
+            .find_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .expect("a verb button");
+        assert!(
+            verb.has_css_class(action_row::MENU_ROW_CSS_CLASS),
+            "a row's height and weight"
+        );
+        let content = verb
+            .child()
+            .and_downcast::<gtk::Box>()
+            .expect("icon and word");
+        assert_eq!(content.orientation(), gtk::Orientation::Horizontal);
         assert_eq!(
             vertical_separator_count(&header),
             1,
@@ -1621,7 +1652,12 @@ fn strip_door_is_closed_popup() {
             ],
         );
         let popover = build_menu_model_action_popover_menu(&menu, &popover_labels(), &[], &[]);
-        let door = find_button_with_label(popover.upcast_ref(), "More").expect("the strip's door");
+        // Beside verbs the door is the arrow alone, named for what it opens.
+        let door = subtree(popover.upcast_ref::<gtk::Widget>())
+            .find(|widget| {
+                widget.is::<gtk::Button>() && widget.tooltip_text().as_deref() == Some("More")
+            })
+            .expect("the strip's door");
         assert!(gtk::test_accessible_has_property(
             &door,
             gtk::AccessibleProperty::HasPopup
@@ -1825,5 +1861,177 @@ fn file_icon_loads_sandboxed() {
             big_testkit::harness::pump_until(|| icon.storage_type() == gtk::ImageType::Paintable);
         std::fs::remove_dir_all(dir).expect("temporary directory removed");
         assert!(decoded, "the icon is held as {:?}", icon.storage_type());
+    });
+}
+
+/// An inline row says what the choice under the pointer or the keyboard does,
+/// goes back to its own words when the choice is left, and keeps its width
+/// meanwhile.
+#[test]
+fn inline_choice_renames_its_row() {
+    big_testkit::harness::require_gtk_test(|| {
+        let menu = gio::Menu::new();
+        let open = described_item("Open with Viewer", None, None, "win.open");
+        mark_primary(&open);
+        let choice = |label: &str, said: &str| {
+            let item = described_item(label, None, Some("image-x-generic"), "win.open-with");
+            item.set_attribute_value(BIG_ROW_LABEL_ATTRIBUTE, Some(&said.to_variant()));
+            item
+        };
+        let viewer = choice("Loupe", "Open with Viewer");
+        viewer.set_attribute_value(BIG_CHOSEN_ATTRIBUTE, Some(&true.to_variant()));
+        let editor = choice("GIMP", "Open with a Much Longer Editor Name");
+        let others = gio::Menu::new();
+        others.append(Some("Another Application…"), Some("win.choose"));
+        let door = gio::MenuItem::new_submenu(Some("Open With"), &others);
+        door.set_attribute_value(
+            BIG_ROW_LABEL_ATTRIBUTE,
+            Some(&"Open with another program".to_variant()),
+        );
+        append_inline_section(&menu, "Open", None, &[open, viewer, editor, door]);
+        let popover = build_menu_model_action_popover_menu(&menu, &popover_labels(), &[], &[]);
+        let root: &gtk::Widget = popover.upcast_ref();
+        let said = || {
+            subtree(root)
+                .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+                .find(|label| label.is_child_visible() && label.label().starts_with("Open with"))
+                .map(|label| label.label().to_string())
+        };
+        let choices: Vec<gtk::Widget> = subtree(root)
+            .filter(|widget| widget.has_css_class("big-menu-choice"))
+            .collect();
+        assert_eq!(choices.len(), 2, "both applications are choices");
+        assert!(choices[0].has_css_class("chosen"));
+        assert!(!choices[1].has_css_class("chosen"));
+        let focus = |widget: &gtk::Widget, signal: &str| {
+            let controller = widget
+                .observe_controllers()
+                .into_iter()
+                .filter_map(|controller| {
+                    controller
+                        .ok()?
+                        .downcast::<gtk::EventControllerFocus>()
+                        .ok()
+                })
+                .next()
+                .expect("the choice hears the keyboard");
+            controller.emit_by_name::<()>(signal, &[]);
+        };
+        let row = subtree(root)
+            .find(|widget| widget.has_css_class("big-menu-inline-row"))
+            .expect("the inline row");
+        let width = || row.measure(gtk::Orientation::Horizontal, -1).1;
+        let at_rest = width();
+        assert_eq!(said().as_deref(), Some("Open with Viewer"));
+        focus(&choices[1], "enter");
+        assert_eq!(
+            said().as_deref(),
+            Some("Open with a Much Longer Editor Name")
+        );
+        assert_eq!(width(), at_rest, "the row keeps its width");
+        focus(&choices[1], "leave");
+        assert_eq!(said().as_deref(), Some("Open with Viewer"));
+        let door = subtree(root)
+            .find(|widget| {
+                widget.is::<gtk::Button>() && widget.tooltip_text().as_deref() == Some("Open With")
+            })
+            .expect("the door is a button");
+        focus(&door, "enter");
+        assert_eq!(said().as_deref(), Some("Open with another program"));
+    });
+}
+
+/// A hint takes the shortcut's place on the row, and the key moves to the
+/// row's tooltip.
+#[test]
+fn hint_replaces_the_shortcut() {
+    big_testkit::harness::require_gtk_test(|| {
+        let menu = gio::Menu::new();
+        let properties = described_item("Properties", None, None, "win.properties");
+        properties.set_attribute_value("accel", Some(&"<Control>i".to_variant()));
+        properties.set_attribute_value(BIG_HINT_ATTRIBUTE, Some(&"Type to search".to_variant()));
+        menu.append_item(&properties);
+        let popover = build_menu_model_action_popover_menu(&menu, &popover_labels(), &[], &[]);
+        let row = find_button_with_label(popover.upcast_ref(), "Properties").expect("a row");
+        let texts: Vec<String> = subtree(row.upcast_ref::<gtk::Widget>())
+            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .map(|label| label.label().to_string())
+            .collect();
+        assert!(
+            texts.iter().any(|text| text == "Type to search"),
+            "{texts:?}"
+        );
+        assert_eq!(row.tooltip_text().as_deref(), Some("Ctrl+I"));
+    });
+}
+
+/// A split row's two verbs say their off reason while off and their key while
+/// on.
+#[test]
+fn split_verbs_say_reason_then_key() {
+    big_testkit::harness::require_gtk_test(|| {
+        let verb = |label: &str, action: &str, key: &str| {
+            let item = described_item(label, None, None, action);
+            item.set_attribute_value("accel", Some(&key.to_variant()));
+            item.set_attribute_value(BIG_OFF_REASON_ATTRIBUTE, Some(&"Read only".to_variant()));
+            item
+        };
+        let menu = gio::Menu::new();
+        append_split_section(
+            &menu,
+            &verb("Move to Trash", "win.trash", "Delete"),
+            &verb("Delete", "win.delete", "<Shift>Delete"),
+        );
+        let popover = build_menu_model_action_popover_menu(&menu, &popover_labels(), &[], &[]);
+        let tips = |sensitive: bool| -> Vec<Option<String>> {
+            subtree(popover.upcast_ref::<gtk::Widget>())
+                .filter(|widget| widget.has_css_class("big-menu-row") && widget.is::<gtk::Button>())
+                .map(|row| {
+                    row.set_sensitive(sensitive);
+                    row.tooltip_text().map(|tip| tip.to_string())
+                })
+                .collect()
+        };
+        let reason = Some("Read only".to_owned());
+        assert_eq!(tips(false), [reason.clone(), reason]);
+        assert_eq!(
+            tips(true),
+            [Some("Delete".to_owned()), Some("Shift+Delete".to_owned())]
+        );
+    });
+}
+
+/// An icon in an inline row says why it is off, and its name once it is on.
+#[test]
+fn inline_icon_says_reason_then_name() {
+    big_testkit::harness::require_gtk_test(|| {
+        let icon = described_item("GIMP", None, Some("image-x-generic"), "win.gimp");
+        icon.set_attribute_value(BIG_OFF_REASON_ATTRIBUTE, Some(&"Read only".to_variant()));
+        let menu = gio::Menu::new();
+        append_inline_section(&menu, "Open", None, &[icon]);
+        let popover = build_menu_model_action_popover_menu(&menu, &popover_labels(), &[], &[]);
+        let button = subtree(popover.upcast_ref::<gtk::Widget>())
+            .find(|widget| widget.has_css_class("circular") && widget.is::<gtk::Button>())
+            .expect("the icon's button");
+        button.set_sensitive(false);
+        assert_eq!(button.tooltip_text().as_deref(), Some("Read only"));
+        button.set_sensitive(true);
+        assert_eq!(button.tooltip_text().as_deref(), Some("GIMP"));
+    });
+}
+
+/// The arrows, Home and End find a flat popover's rows, which keep the button role.
+#[test]
+fn flat_rows_are_keyboard_stops() {
+    big_testkit::harness::require_gtk_test(|| {
+        let context = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let items = ["One", "Two", "Three"].map(|label| BigMenuActionItem::new(label, "win.none"));
+        let popover = build_flat_action_popover(&context, &items);
+        let rows = popover.child().expect("the rows");
+        // Nothing in a closed popover is visible.
+        popover.set_child(gtk::Widget::NONE);
+        let mut found = Vec::new();
+        super::action_row::collect_page_menu_items(&rows, &mut found);
+        assert_eq!(found.len(), 3);
     });
 }

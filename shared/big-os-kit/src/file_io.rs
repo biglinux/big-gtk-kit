@@ -760,10 +760,12 @@ pub fn is_regular_file(path: &Path) -> bool {
     path.is_file()
 }
 
-/// Return whether `path` is an executable regular file.
+/// Return whether `path` is a regular file this process may run.
 ///
-/// On Unix this checks any execute bit. On non-Unix platforms, a regular file
-/// is treated as executable because POSIX mode bits are unavailable.
+/// On Unix the kernel answers for the effective ids `exec` uses, so a file on a
+/// `noexec` mount or without the execute bit for this user is not runnable. A
+/// caller still handles a spawn that fails. On non-Unix platforms, a regular
+/// file is treated as executable because POSIX mode bits are unavailable.
 ///
 /// # Examples
 ///
@@ -773,30 +775,24 @@ pub fn is_regular_file(path: &Path) -> bool {
 ///
 /// let path = std::env::temp_dir()
 ///     .join(format!("big-os-kit-executable-doc-{}", std::process::id()));
-/// atomic_write(&path, b"#!/bin/sh\nexit 0\n").unwrap();
-/// #[cfg(unix)]
-/// {
-///     use std::os::unix::fs::PermissionsExt;
-///     let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-///     permissions.set_mode(0o755);
-///     std::fs::set_permissions(&path, permissions).unwrap();
-/// }
-/// assert_eq!(is_executable_file(&path), cfg!(unix));
+/// atomic_write(&path, b"plain text").unwrap();
+/// assert!(!is_executable_file(&path));
 /// let _ = std::fs::remove_file(path);
 /// ```
 #[must_use]
 pub fn is_executable_file(path: &Path) -> bool {
-    let Ok(metadata) = fs::metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file() {
+    if !path.is_file() {
         return false;
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-
-        metadata.permissions().mode() & 0o111 != 0
+        rustix::fs::accessat(
+            rustix::fs::CWD,
+            path,
+            rustix::fs::Access::EXEC_OK,
+            rustix::fs::AtFlags::EACCESS,
+        )
+        .is_ok()
     }
     #[cfg(not(unix))]
     {

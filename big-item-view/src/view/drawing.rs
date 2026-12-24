@@ -123,7 +123,7 @@ impl imp::ItemView {
                 .editing
                 .borrow()
                 .as_ref()
-                .is_some_and(|(edited, _, _)| edited.get() == position),
+                .is_some_and(|(edited, _, _)| edited.get() == Some(position)),
             toggling: self.toggle_selection.get(),
             tree: self
                 .model()
@@ -234,16 +234,22 @@ impl imp::ItemView {
                 .columns
                 .iter()
                 .zip(draw::column_spans(&geometry, size.0, rtl))
-                .map(|(column, (_, width))| match column.shows {
-                    crate::ColumnShows::Primary
-                    | crate::ColumnShows::Stars(_)
-                    | crate::ColumnShows::Button(_) => None,
-                    crate::ColumnShows::Cell(index) => Some(draw::cell_layout(
+                .map(|(column, (_, width))| {
+                    let (index, room) = match column.shows {
+                        crate::ColumnShows::Primary
+                        | crate::ColumnShows::Stars(_)
+                        | crate::ColumnShows::Button(_) => return None,
+                        crate::ColumnShows::Cell(index) => (index, width),
+                        crate::ColumnShows::CellButton(index) => {
+                            (index, width - 2.0 * draw::CELL_BUTTON_PAD.0)
+                        }
+                    };
+                    Some(draw::cell_layout(
                         &probes.title_context(),
                         &geometry,
                         entry.content.cells.get(index).map_or("", String::as_str),
-                        width,
-                    )),
+                        room,
+                    ))
                 })
                 .collect();
             // Only where the shape keeps a line for it: a caption drawn in
@@ -254,7 +260,9 @@ impl imp::ItemView {
                 .as_deref()
                 .filter(|_| geometry.subtitle)
                 .map(|text| {
-                    draw::subtitle_layout(&probes.caption_context(), &geometry, text, words.width())
+                    let width =
+                        draw::caption_width(&geometry, words.width(), entry.content.controls.len());
+                    draw::subtitle_layout(&probes.caption_context(), &geometry, text, width)
                 });
             entry.layouts_for = layouts_for;
         }
@@ -351,6 +359,17 @@ impl imp::ItemView {
             .entries
             .get(&(item.as_ptr() as usize))
             .map(|entry| read(&entry.content))
+    }
+
+    /// The words the column `index` of `item` was last drawn with.
+    pub(crate) fn drawn_cell(&self, item: &glib::Object, index: usize) -> Option<pango::Layout> {
+        self.cache
+            .borrow()
+            .entries
+            .get(&(item.as_ptr() as usize))?
+            .cells
+            .get(index)?
+            .clone()
     }
 
     fn icon_arrived(&self, key: IconKey, state: IconState) {

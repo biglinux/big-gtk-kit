@@ -1,0 +1,13 @@
+id: modifier-key
+language: Rust
+severity: error
+message: Ask big_relm4_components::input::shortcut_editor::is_modifier_key whether a key only modifies another
+note: One list of modifier keys (the locks, AltGr, Hyper and Level5 included) decides for a shortcut capture, a typed command and a dismissed notice alike.
+# The owners live in the shared crates; the kit's own crates sit below them.
+files:
+  - shared/**
+rule:
+  kind: macro_invocation
+  regex: '^matches!\s*\([\s\S]*\bShift_L\b[\s\S]*\bControl_L\b|^matches!\s*\([\s\S]*\bControl_L\b[\s\S]*\bShift_L\b'
+ignores:
+  - shared/big-relm4-components/src/input/shortcut_editor.rs

@@ -7,6 +7,7 @@
 //! Matches go into a `GtkListView`, which builds widgets only for the rows on
 //! screen, and a query shows at most [`MAX_ROWS`] of them.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -16,7 +17,7 @@ use gtk::{gio, glib};
 pub const MAX_ROWS: usize = 200;
 
 /// One choice: what it says, and what the dialog hands back.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PickRow {
     /// The line the query matches against.
     pub title: String,
@@ -24,6 +25,12 @@ pub struct PickRow {
     pub subtitle: String,
     /// What the dialog hands back when this row is chosen.
     pub key: String,
+    /// A heading over this row, the first of a group; empty shows none.
+    pub group: String,
+    /// An icon before the title.
+    pub icon: Option<String>,
+    /// The keys that run it, at the row's end; empty shows none.
+    pub shortcut: String,
 }
 
 /// What the dialog says, already translated.
@@ -40,6 +47,8 @@ pub struct PickLabels {
     pub no_match: String,
     /// A line under the list, such as the keys it takes.
     pub hint: Option<String>,
+    /// A line under the list while nothing is typed, such as what typing finds.
+    pub empty_hint: Option<String>,
     /// The content's width, in pixels.
     pub width: i32,
     /// The content's height, in pixels.
@@ -59,6 +68,7 @@ impl PickLabels {
             list_label: gettext("Commands"),
             no_match: gettext("No command matches “{query}”."),
             hint: None,
+            empty_hint: None,
             width: 520,
             height: 420,
         }
@@ -148,6 +158,16 @@ pub fn present(
                 .build(),
         );
     }
+    let empty_hint = labels.empty_hint.as_ref().map(|hint| {
+        let label = gtk::Label::builder()
+            .label(hint)
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["caption", "dimmed"])
+            .build();
+        content.append(&label);
+        label
+    });
 
     // A header bar, so the dialog carries a close button.
     let framed = adw::ToolbarView::builder().content(&content).build();
@@ -176,6 +196,7 @@ pub fn present(
             empty.downgrade(),
             selection.downgrade(),
         );
+        let empty_hint = empty_hint.as_ref().map(ObjectExt::downgrade);
         let no_match = labels.no_match;
         let store = store.downgrade();
         move || {
@@ -189,6 +210,9 @@ pub fn present(
                 return;
             };
             let query = entry.text().to_string();
+            if let Some(hint) = empty_hint.as_ref().and_then(glib::WeakRef::upgrade) {
+                hint.set_visible(query.trim().is_empty());
+            }
             let found: Vec<glib::BoxedAnyObject> = rows(&query)
                 .into_iter()
                 .take(MAX_ROWS)
@@ -216,6 +240,7 @@ pub fn present(
     });
 
     let choose = Rc::new(choose);
+    let picked = Cell::new(false);
     let pick: Rc<dyn Fn(u32, Pick)> = Rc::new({
         let (dialog, window, entry, store) = (
             dialog.downgrade(),
@@ -239,6 +264,10 @@ pub fn present(
             else {
                 return;
             };
+            // The dialog still takes clicks while it closes.
+            if picked.replace(true) {
+                return;
+            }
             let query = entry.text().to_string();
             dialog.close();
             // After the dialog closes, so what the choice opens is not
@@ -335,25 +364,27 @@ fn row_factory() -> gtk::SignalListItemFactory {
             .ellipsize(gtk::pango::EllipsizeMode::Middle)
             .css_classes(["caption", "dimmed"])
             .build();
+        let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        text.set_hexpand(true);
+        text.append(&title);
+        text.append(&subtitle);
+        let icon = gtk::Image::new();
+        let shortcut = gtk::Label::builder().css_classes(["dimmed"]).build();
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        line.set_margin_top(6);
+        line.set_margin_bottom(6);
+        line.append(&icon);
+        line.append(&text);
+        line.append(&shortcut);
+        let heading = gtk::Label::builder()
+            .xalign(0.0)
+            .css_classes(["caption-heading", "dimmed"])
+            .margin_top(6)
+            .build();
         let column = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        column.set_margin_top(6);
-        column.set_margin_bottom(6);
-        column.append(&title);
-        column.append(&subtitle);
-        // One click opens a row. Not `single-click-activate`: that also makes
-        // hovering select, so Enter would pick the row under the pointer.
-        let click = gtk::GestureClick::new();
-        let weak_item = item.downgrade();
-        click.connect_released(move |gesture, presses, _, _| {
-            let (Some(item), Some(widget)) = (weak_item.upgrade(), gesture.widget()) else {
-                return;
-            };
-            if presses == 1 {
-                let _ = widget
-                    .activate_action("list.activate-item", Some(&item.position().to_variant()));
-            }
-        });
-        column.add_controller(click);
+        column.append(&heading);
+        column.append(&line);
+        big_gtk_kit::list::activate_on_one_click(item, &column);
         item.set_child(Some(&column));
     });
     factory.connect_bind(|_, item| {
@@ -367,20 +398,43 @@ fn row_factory() -> gtk::SignalListItemFactory {
             return;
         };
         let row = row.borrow::<PickRow>();
-        let (Some(title), Some(subtitle)) = (
-            column.first_child().and_downcast::<gtk::Label>(),
-            column.last_child().and_downcast::<gtk::Label>(),
+        let Some((heading, line)) = column
+            .first_child()
+            .and_downcast::<gtk::Label>()
+            .zip(column.last_child().and_downcast::<gtk::Box>())
+        else {
+            return;
+        };
+        let (Some(icon), Some(text), Some(shortcut)) = (
+            line.first_child().and_downcast::<gtk::Image>(),
+            line.first_child()
+                .and_then(|icon| icon.next_sibling())
+                .and_downcast::<gtk::Box>(),
+            line.last_child().and_downcast::<gtk::Label>(),
         ) else {
             return;
         };
+        let (Some(title), Some(subtitle)) = (
+            text.first_child().and_downcast::<gtk::Label>(),
+            text.last_child().and_downcast::<gtk::Label>(),
+        ) else {
+            return;
+        };
+        heading.set_label(&row.group);
+        heading.set_visible(!row.group.is_empty());
+        icon.set_icon_name(row.icon.as_deref());
+        icon.set_visible(row.icon.is_some());
+        shortcut.set_label(&row.shortcut);
+        shortcut.set_visible(!row.shortcut.is_empty());
         title.set_label(&row.title);
         subtitle.set_label(&row.subtitle);
         subtitle.set_visible(!row.subtitle.is_empty());
-        item.set_accessible_label(&if row.subtitle.is_empty() {
-            row.title.clone()
-        } else {
-            format!("{}, {}", row.title, row.subtitle)
-        });
+        let said: Vec<&str> = [&row.title, &row.subtitle, &row.shortcut, &row.group]
+            .into_iter()
+            .map(String::as_str)
+            .filter(|part| !part.is_empty())
+            .collect();
+        item.set_accessible_label(&said.join(", "));
     });
     factory
 }
@@ -466,6 +520,7 @@ pub fn present_actions(window: &gtk::Window, labels: PickLabels, actions: Vec<Pa
                     title: offered[index].label.clone(),
                     subtitle: offered[index].described.clone(),
                     key: index.to_string(),
+                    ..PickRow::default()
                 })
                 .collect()
         },
@@ -522,6 +577,7 @@ mod tests {
                     list_label: "Commands".to_owned(),
                     no_match: String::new(),
                     hint: None,
+                    empty_hint: None,
                     width: 400,
                     height: 300,
                 },
@@ -558,6 +614,7 @@ mod tests {
                 title: title.to_owned(),
                 subtitle: String::new(),
                 key: title.to_owned(),
+                ..PickRow::default()
             };
             present(
                 window.upcast_ref(),
@@ -620,6 +677,7 @@ mod tests {
                 title: key.to_owned(),
                 subtitle: String::new(),
                 key: key.to_owned(),
+                ..PickRow::default()
             };
             present(
                 window.upcast_ref(),

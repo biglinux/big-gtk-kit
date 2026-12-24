@@ -1,0 +1,25 @@
+id: row-markup
+language: Rust
+severity: error
+message: Say whether this row's text is markup, with use_markup(false) for words that come from a person, a file or a program
+note: An Adwaita row reads its title and subtitle as Pango markup unless told otherwise, so a name holding & or < shows as an empty line and GTK warns. A literal or a translation of one, and text handed straight to an escape, are left alone; a row that composes markup says use_markup(true).
+rule:
+  all:
+    - kind: call_expression
+    - regex: "^((adw|libadwaita)::)?(ActionRow|ButtonRow|ComboRow|EntryRow|ExpanderRow|PasswordEntryRow|SpinRow|SwitchRow)::builder\\(\\)"
+    - has: { field: function, regex: "\\.build$" }
+    - not: { regex: "use_markup\\(" }
+    - has:
+        stopBy: end
+        kind: call_expression
+        all:
+          - has: { field: function, regex: "\\.(title|subtitle)$" }
+          - has:
+              field: arguments
+              all:
+                - not: { regex: "^\\(\\s*\"(?:[^\"\\\\]|\\\\.)*\"\\s*\\)$" }
+                - not: { regex: "^\\(\\s*&?\\s*(crate::i18n::)?(d?gettext|tr)\\(\\s*(domain,\\s*)?\"(?:[^\"\\\\]|\\\\.)*\"\\s*,?\\s*\\)\\s*\\)$" }
+                - not: { regex: "^\\(\\s*&?\\s*(\\w+::)*(escape_markup|markup_escape_text)\\(" }
+ignores:
+  - "**/tests/**"
+  - "**/*tests.rs"

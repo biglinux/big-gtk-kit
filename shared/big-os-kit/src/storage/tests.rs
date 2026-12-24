@@ -1231,3 +1231,58 @@ fn try_lock_refuses_while_held() {
     assert!(BigStorageFileLock::try_acquire(&target).is_ok());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A file's `user.` attributes read back byte for byte, other namespaces left
+/// out, and a missing attribute reads as none.
+#[test]
+fn user_attributes_read_back() {
+    let dir = storage_test_dir("user-attributes");
+    let file = dir.join("nota.txt");
+    fs::write(&file, b"x").unwrap();
+    let tags = b"trabalho,caf\xe9";
+    if let Err(error) = rustix::fs::setxattr(&file, c"user.xdg.tags", tags, XattrFlags::empty()) {
+        let _ = fs::remove_dir_all(&dir);
+        panic!(
+            "the test folder keeps no user attributes ({}); set TMPDIR to one that does",
+            std::io::Error::from(error)
+        );
+    }
+    rustix::fs::setxattr(&file, c"user.seen", b"", XattrFlags::empty()).unwrap();
+    let mut found = user_attributes(&file).unwrap();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            (c"user.seen".to_owned(), Vec::new()),
+            (c"user.xdg.tags".to_owned(), tags.to_vec()),
+        ]
+    );
+    assert_eq!(
+        attribute_of(&file, c"user.xdg.tags").unwrap().as_deref(),
+        Some(&tags[..])
+    );
+    assert_eq!(attribute_of(&file, c"user.xdg.origin.url").unwrap(), None);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn known_entries_skip_unknown() {
+    #[derive(Deserialize, Debug, PartialEq)]
+    #[serde(rename_all = "kebab-case")]
+    enum Kind {
+        Ssh,
+        Smb,
+    }
+    #[derive(Deserialize, Debug)]
+    struct Document {
+        #[serde(deserialize_with = "super::known_entries")]
+        kinds: Vec<Kind>,
+    }
+    let read = |text: &str| serde_json::from_str::<Document>(text).map(|document| document.kinds);
+    assert_eq!(
+        read(r#"{"kinds":["ssh","nfs",3,"smb"]}"#).unwrap(),
+        [Kind::Ssh, Kind::Smb]
+    );
+    assert_eq!(read(r#"{"kinds":[]}"#).unwrap(), []);
+    assert!(read(r#"{"kinds":"ssh"}"#).is_err());
+}

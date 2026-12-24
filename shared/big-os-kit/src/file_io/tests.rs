@@ -462,6 +462,13 @@ fn file_predicates_tell_kinds_apart() {
         let mut permissions = fs::metadata(&executable).unwrap().permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(&executable, permissions).unwrap();
+        // The group may run it, but not its owner: exec refuses this process.
+        let group_only = dir.join("group-only");
+        fs::write(&group_only, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&group_only, fs::Permissions::from_mode(0o654)).unwrap();
+        if !rustix::process::geteuid().is_root() {
+            assert!(!is_executable_file(&group_only));
+        }
     }
 
     assert!(is_regular_file(&regular));

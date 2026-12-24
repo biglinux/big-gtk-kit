@@ -51,6 +51,15 @@ pub const BIG_COLOR_ATTRIBUTE: &str = "big-color";
 /// Other words a person might type for this item, space separated: what the
 /// menu's search matches besides the label ("zip rar" for Compress).
 pub const BIG_KEYWORDS_ATTRIBUTE: &str = "big-keywords";
+/// Small dimmed text where the row's shortcut goes, in its place: a word about
+/// the menu itself ("Type to search"). The row's own key moves to its tooltip.
+pub const BIG_HINT_ATTRIBUTE: &str = "big-hint";
+/// In an inline row, what the row says while this choice is pointed at or
+/// focused ("Open with Image Viewer"); the row's own label otherwise.
+pub const BIG_ROW_LABEL_ATTRIBUTE: &str = "big-row-label";
+/// Boolean: in an inline row, the choice the row itself runs (the default
+/// application), marked so the row and its icon read as one.
+pub const BIG_CHOSEN_ATTRIBUTE: &str = "big-chosen";
 
 /// One action row with an optional icon and a short explanation.
 #[must_use]
@@ -343,6 +352,12 @@ pub(super) fn menu_model_action_item(
     // The model's own `accel` attribute, which `GtkPopoverMenu` would show: keys
     // the application does not register (a view-bound F2 or Delete).
     item.accel = menu_item_string(menu, index, "accel");
+    item.hint = menu_item_string(menu, index, BIG_HINT_ATTRIBUTE);
+    item.row_label = menu_item_string(menu, index, BIG_ROW_LABEL_ATTRIBUTE);
+    item.chosen = menu
+        .item_attribute_value(index, BIG_CHOSEN_ATTRIBUTE, Some(glib::VariantTy::BOOLEAN))
+        .and_then(|value| value.get::<bool>())
+        .unwrap_or(false);
     Some(item)
 }
 
@@ -373,6 +388,7 @@ pub(super) fn menu_model_door_item(menu: &gio::MenuModel, index: i32) -> Option<
     door.leading_icon_name = menu_item_string(menu, index, BIG_ICON_ATTRIBUTE);
     door.subtitle = menu_item_string(menu, index, BIG_SUBTITLE_ATTRIBUTE);
     door.keywords = menu_item_string(menu, index, BIG_KEYWORDS_ATTRIBUTE);
+    door.row_label = menu_item_string(menu, index, BIG_ROW_LABEL_ATTRIBUTE);
     Some(door)
 }
 

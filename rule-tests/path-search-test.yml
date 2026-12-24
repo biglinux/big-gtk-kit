@@ -1,0 +1,14 @@
+id: path-search
+valid:
+  - |
+    fn child(spec: Spec) -> Spec { spec.env("PATH", "/usr/bin") }
+  - |
+    #[cfg(test)]
+    mod tests { fn path() -> Option<std::ffi::OsString> { std::env::var_os("PATH") } }
+invalid:
+  - |
+    fn read() -> Option<std::ffi::OsString> { std::env::var_os("PATH") }
+  - |
+    fn text() -> Option<String> { env::var("PATH").ok() }
+  - |
+    fn nested() -> usize { std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).count() }

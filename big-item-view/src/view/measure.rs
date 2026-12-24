@@ -136,9 +136,12 @@ impl imp::ItemView {
     /// name that long is ellipsized anyway.
     pub(super) fn fitted(&self, metrics: Metrics) -> Metrics {
         let metrics = self.fitted_rows(metrics);
-        if self.geometry.borrow().flow != Flow::ColumnMajor {
+        // A card is as wide as its cell whatever its words: they wrap inside it.
+        let geometry = self.geometry.borrow();
+        if geometry.flow != Flow::ColumnMajor || geometry.composition == Composition::Card {
             return metrics;
         }
+        drop(geometry);
         let Some(widths) = self.natural_widths() else {
             return metrics;
         };

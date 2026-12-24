@@ -474,8 +474,12 @@ mod tests {
     fn activity_extends_the_delay() {
         require_gtk_test(|| {
             let (window, revealer, controller) = bar_with(&gtk::Button::with_label("Next"));
+            // The window's first frame can take longer than the delay on a loaded host.
+            idle();
+            let delay = Duration::from_secs(1);
+            controller.set_idle_timeout(delay);
             controller.show_and_schedule_hide();
-            let until = Instant::now() + 3 * MIN_IDLE_TIMEOUT;
+            let until = Instant::now() + delay + MIN_IDLE_TIMEOUT;
             while Instant::now() < until {
                 controller.show_and_schedule_hide();
                 pump();

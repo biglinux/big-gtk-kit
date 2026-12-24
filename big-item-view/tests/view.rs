@@ -121,6 +121,69 @@ fn scroll_to_selects_and_focuses() {
     window.destroy();
 }
 
+/// An item asked for right after the model grew is brought on screen once
+/// the view has laid the new items out (a filter cleared, a folder reloaded).
+#[gtk::test]
+#[ignore = "needs a display"]
+fn scroll_to_after_growth() {
+    let (window, view, _, model) = shown(10);
+    let list = model.model().and_downcast::<gtk::StringList>().unwrap();
+    let names: Vec<String> = (10..5000).map(|i| format!("entry {i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    list.splice(10, 0, &refs);
+    view.scroll_to(4000, gtk::ListScrollFlags::empty());
+    assert!(
+        pump_until(|| view.visible_range().contains(&4000)),
+        "not brought on screen"
+    );
+    window.destroy();
+}
+
+/// Focus places the cursor on the first item without selecting it, and the
+/// first arrow selects that item rather than skipping it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn first_arrow_selects_first_item() {
+    let (window, view, _, model) = shown(100);
+    view.grab_focus();
+    pump();
+    assert_eq!(view.cursor(), Some(0));
+    assert!(model.selection().is_empty(), "focus alone selects nothing");
+    assert!(view.step_cursor(gtk::DirectionType::Right));
+    assert_eq!(view.cursor(), Some(0));
+    assert!(model.is_selected(0));
+    assert!(view.step_cursor(gtk::DirectionType::Right));
+    assert_eq!(view.cursor(), Some(1));
+    assert!(model.is_selected(1) && !model.is_selected(0));
+    window.destroy();
+}
+
+/// An item the consumer selected with no cursor on the view (a file shown
+/// in its folder, a listing replaced under the cursor) is where the first
+/// arrow starts, and it walks on from it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn first_arrow_leaves_selected_item() {
+    let (window, view, _, model) = shown(100);
+    view.start_over();
+    model.select_item(5, true);
+    assert!(view.step_cursor(gtk::DirectionType::Right));
+    assert_eq!(view.cursor(), Some(6));
+    assert!(model.is_selected(6) && !model.is_selected(5));
+
+    // The focus coming back puts the cursor on the selected item.
+    gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+    view.start_over();
+    model.select_item(20, true);
+    view.grab_focus();
+    pump();
+    assert_eq!(view.cursor(), Some(20));
+    assert!(view.step_cursor(gtk::DirectionType::Right));
+    assert_eq!(view.cursor(), Some(21));
+    assert!(model.is_selected(21) && !model.is_selected(20));
+    window.destroy();
+}
+
 #[gtk::test]
 #[ignore = "needs a display"]
 fn cursor_follows_its_item() {
@@ -337,6 +400,49 @@ fn hits_only_drawn_parts() {
     window.destroy();
 }
 
+/// In a list with columns and `hit_drawn_only`, a row is its picture and its
+/// name; the rest of the row and the margin beside it are background, where
+/// a rubber band starts, as in Dolphin's details view.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn row_hits_picture_and_name() {
+    let (window, view, _, _) = shown(100);
+    let column = |id, shows, expand| Column {
+        id,
+        title: String::new(),
+        shows,
+        width: 120,
+        expand,
+        xalign: 0.0,
+        sort: None,
+    };
+    view.set_geometry(Geometry {
+        columns: vec![
+            column(0, ColumnShows::Primary, true),
+            column(1, ColumnShows::Cell(0), false),
+        ],
+        margin: (2, 12),
+        hit_drawn_only: true,
+        ..Geometry::rows(22)
+    });
+    assert!(
+        pump_until(|| view.item_rect(0).is_some_and(|rect| rect.width() > 400.0)),
+        "the rows were never laid out"
+    );
+    let rect = view.item_rect(0).unwrap();
+    let (x, y) = (f64::from(rect.x()), f64::from(rect.y()));
+    let (w, h) = (f64::from(rect.width()), f64::from(rect.height()));
+    // Margin 12, padding 4: the 22 px picture spans 16 to 38, and its name
+    // ("entry 0") starts 8 past it.
+    assert_eq!(view.position_at(x + 27.0, y + h / 2.0), Some(0));
+    assert_eq!(view.position_at(x + 56.0, y + h / 2.0), Some(0));
+    // The margin, the empty rest of the name's column and the other column.
+    assert_eq!(view.position_at(x + 4.0, y + h / 2.0), None);
+    assert_eq!(view.position_at(x + w / 2.0, y + h / 2.0), None);
+    assert_eq!(view.position_at(x + w - 40.0, y + h / 2.0), None);
+    window.destroy();
+}
+
 /// Where only what an item draws is the item, finding whether a point is on
 /// an item not drawn since a refresh asks the presenter about it once.
 #[gtk::test]
@@ -385,6 +491,81 @@ fn editor_covers_edited_name() {
     view.end_editing();
     pump();
     assert!(entry.parent().is_none(), "the editor stayed in the view");
+    window.destroy();
+}
+
+/// A cover lies over the whole of its item, follows it when the list
+/// scrolls, and goes when it is taken away.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn cover_lies_over_its_item() {
+    let (window, view, _, _) = shown(1000);
+    let notice = gtk::Button::with_label("Undo");
+    view.cover(40, &notice);
+    view.scroll_to(40, gtk::ListScrollFlags::NONE);
+    assert!(
+        pump_until(|| notice.width() > 0 && view.item_rect(40).is_some()),
+        "the cover was never laid out"
+    );
+    pump();
+    let item = view.item_rect(40).expect("covered item on screen");
+    let placed = notice.compute_bounds(&view).expect("cover bounds");
+    assert!(
+        (placed.x() - item.x()).abs() < 1.0 && (placed.y() - item.y()).abs() < 1.0,
+        "cover at {placed:?}, item at {item:?}"
+    );
+    view.uncover();
+    pump();
+    assert!(notice.parent().is_none(), "the cover stayed in the view");
+    window.destroy();
+}
+
+/// The footer sits under the last row, and the scroll reaches past it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn footer_follows_last_row() {
+    let (window, view, _, _) = shown(300);
+    let footer = gtk::Button::with_label("More");
+    view.set_footer(Some(footer.upcast_ref()));
+    let last = view.model().map_or(0, |model| model.n_items()) - 1;
+    view.scroll_to(last, gtk::ListScrollFlags::NONE);
+    assert!(
+        pump_until(|| footer.width() > 0 && view.item_rect(last).is_some()),
+        "the footer was never laid out"
+    );
+    pump();
+    let row = view.item_rect(last).expect("last row on screen");
+    let placed = footer.compute_bounds(&view).expect("footer bounds");
+    assert!(
+        (placed.y() - (row.y() + row.height())).abs() < 1.0,
+        "footer at {placed:?}, last row at {row:?}"
+    );
+    let adjustment = view.vadjustment().expect("scrolled");
+    assert!(
+        adjustment.upper()
+            >= f64::from(row.y() + row.height() + placed.height()) + adjustment.value() - 1.0,
+        "the scroll stops before the footer"
+    );
+    view.set_footer(None);
+    pump();
+    assert!(footer.parent().is_none(), "the footer stayed in the view");
+    window.destroy();
+}
+
+/// The room after the last row lengthens the scroll by exactly its size.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn end_room_extends_scroll() {
+    let (window, view, _, _) = shown(300);
+    let adjustment = view.vadjustment().expect("scrolled");
+    assert!(pump_until(|| adjustment.upper() > adjustment.page_size()));
+    let before = adjustment.upper();
+    view.set_end_room(64);
+    assert!(
+        pump_until(|| (adjustment.upper() - before - 64.0).abs() < 0.5),
+        "upper {} after {before}",
+        adjustment.upper()
+    );
     window.destroy();
 }
 

@@ -106,7 +106,7 @@ class Steps(unittest.TestCase):
             self.assertRaises(subprocess.CalledProcessError),
         ):
             leak_sweep.run_step(
-                {"do": "command", "argv": ["false"], "settle": 0}, {}, "", Path(tmp), 1
+                {"do": "command", "argv": ["false"], "settle": 0}, {}, "", Path(tmp), []
             )
 
 

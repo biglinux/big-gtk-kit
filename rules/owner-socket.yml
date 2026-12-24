@@ -1,0 +1,32 @@
+id: owner-socket
+language: Rust
+severity: error
+message: Connect to a daemon's socket with big_os_kit::microdaemon::connect_owner_socket
+note: One check refuses a socket that is not this user's alone, and a peer of another user's, before anything is sent.
+# The owners live in the shared crates; the kit's own crates sit below them.
+files:
+  - shared/**
+rule:
+  kind: field_identifier
+  regex: '^is_socket$'
+  inside:
+    kind: field_expression
+  not:
+    inside:
+      stopBy: end
+      kind: mod_item
+      follows:
+        kind: attribute_item
+        regex: 'cfg\(\s*(all\(\s*(([^()]|\([^()]*\))*,\s*)?)?test\b'
+        stopBy:
+          not:
+            any:
+              - kind: attribute_item
+              - kind: line_comment
+              - kind: block_comment
+ignores:
+  - "**/tests/**"
+  - "**/*tests.rs"
+  - shared/big-os-kit/src/microdaemon/socket.rs
+  # kept: tells a pressure transport (PSI file, FIFO or socket) apart; no daemon of the user's.
+  - shared/big-os-kit/src/pressure_protocol.rs

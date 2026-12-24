@@ -52,6 +52,26 @@ pub fn copy_all_button(label: &str, lines: BigDetailLines) -> gtk::Button {
     button
 }
 
+/// A button that puts `value` on the clipboard, named `copy_label`; once
+/// clicked it shows a check and a screen reader hears `copied_label`.
+#[must_use]
+pub fn copy_value_button(value: String, copy_label: &str, copied_label: String) -> gtk::Button {
+    let button = big_gtk_kit::tooltip::icon_button("edit-copy-symbolic", copy_label, &["flat"]);
+    button.set_valign(gtk::Align::Center);
+    // Said where the click was, with a check in place of the copy icon: a
+    // notice of the window may sit under the dialog this button is in.
+    button.connect_clicked(move |button| {
+        button.clipboard().set_text(&value);
+        button.set_icon_name("object-select-symbolic");
+        crate::feedback::announce::announce(
+            button,
+            &copied_label,
+            gtk::AccessibleAnnouncementPriority::Medium,
+        );
+    });
+    button
+}
+
 /// Display-free specification for one copyable detail row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BigCopyableDetailRowSpec {
@@ -61,6 +81,8 @@ pub struct BigCopyableDetailRowSpec {
     pub value: String,
     /// Copy button tooltip and accessible label.
     pub copy_label: String,
+    /// What a screen reader hears once the value is on the clipboard.
+    pub copied_label: String,
 }
 
 impl BigCopyableDetailRowSpec {
@@ -70,11 +92,13 @@ impl BigCopyableDetailRowSpec {
         title: impl Into<String>,
         value: impl Into<String>,
         copy_label: impl Into<String>,
+        copied_label: impl Into<String>,
     ) -> Self {
         Self {
             title: title.into(),
             value: value.into(),
             copy_label: copy_label.into(),
+            copied_label: copied_label.into(),
         }
     }
 }
@@ -105,18 +129,9 @@ impl BigCopyableDetailRow {
             .use_markup(false)
             .title(&spec.title)
             .subtitle(&spec.value)
-            .selectable(true)
+            .subtitle_selectable(true)
             .build();
-        let copy_button = big_gtk_kit::tooltip::icon_button(
-            "edit-copy-symbolic",
-            &spec.copy_label,
-            &["image-button"],
-        );
-        copy_button.set_valign(gtk::Align::Center);
-        let value = spec.value;
-        copy_button.connect_clicked(move |button| {
-            button.clipboard().set_text(&value);
-        });
+        let copy_button = copy_value_button(spec.value, &spec.copy_label, spec.copied_label);
         row.add_suffix(&copy_button);
 
         Self { row }
@@ -160,6 +175,7 @@ mod tests {
                     "Title",
                     "<a href=\"https://evil.example\">support</a>",
                     "Copy",
+                    "Copied",
                 ),
                 None,
             );
@@ -177,10 +193,33 @@ mod tests {
     }
 
     #[test]
+    fn copy_shows_it_copied() {
+        big_testkit::harness::require_gtk_test(|| {
+            let row = BigCopyableDetailRow::new(
+                BigCopyableDetailRowSpec::new("Codec", "H.264", "Copy codec", "Copied"),
+                None,
+            )
+            .into_row();
+            let copy = big_gtk_kit::widget_tree::subtree(row.upcast_ref::<gtk::Widget>())
+                .find_map(|widget| widget.downcast::<gtk::Button>().ok())
+                .expect("the copy button");
+            copy.emit_clicked();
+            assert!(big_testkit::harness::pump_until(|| {
+                gtk::glib::MainContext::default()
+                    .block_on(copy.clipboard().read_text_future())
+                    .ok()
+                    .flatten()
+                    .is_some_and(|text| text == "H.264")
+            }));
+            assert_eq!(copy.icon_name().as_deref(), Some("object-select-symbolic"));
+        });
+    }
+
+    #[test]
     fn copy_button_is_named() {
         big_testkit::harness::require_gtk_test(|| {
             let row = BigCopyableDetailRow::new(
-                BigCopyableDetailRowSpec::new("Codec", "H.264", "Copy codec"),
+                BigCopyableDetailRowSpec::new("Codec", "H.264", "Copy codec", "Copied"),
                 None,
             )
             .into_row();
