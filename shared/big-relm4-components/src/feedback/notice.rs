@@ -640,11 +640,11 @@ mod tests {
             let other = gtk::Window::new();
             other.present();
             assert!(pump_until(|| other.is_active() && !window.is_active()));
-            wait(NOTICE_LINGER + NOTICE_LINGER / 4);
+            wait(NOTICE_OFFER_LINGER + NOTICE_LINGER / 4);
             assert!(banner.is_revealed(), "kept while its button has focus");
             other.destroy();
             gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
-            wait(NOTICE_LINGER + NOTICE_LINGER / 4);
+            wait(NOTICE_OFFER_LINGER + NOTICE_LINGER / 4);
             assert!(!banner.is_revealed(), "gone once the focus left");
             window.destroy();
         });
