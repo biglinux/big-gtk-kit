@@ -234,18 +234,22 @@ impl imp::ItemView {
                 .columns
                 .iter()
                 .zip(draw::column_spans(&geometry, size.0, rtl))
-                .map(|(column, (_, width))| match column.shows {
-                    crate::ColumnShows::Primary
-                    | crate::ColumnShows::Stars(_)
-                    | crate::ColumnShows::Button(_) => None,
-                    crate::ColumnShows::Cell(index) | crate::ColumnShows::CellButton(index) => {
-                        Some(draw::cell_layout(
-                            &probes.title_context(),
-                            &geometry,
-                            entry.content.cells.get(index).map_or("", String::as_str),
-                            width,
-                        ))
-                    }
+                .map(|(column, (_, width))| {
+                    let (index, room) = match column.shows {
+                        crate::ColumnShows::Primary
+                        | crate::ColumnShows::Stars(_)
+                        | crate::ColumnShows::Button(_) => return None,
+                        crate::ColumnShows::Cell(index) => (index, width),
+                        crate::ColumnShows::CellButton(index) => {
+                            (index, width - 2.0 * draw::CELL_BUTTON_PAD.0)
+                        }
+                    };
+                    Some(draw::cell_layout(
+                        &probes.title_context(),
+                        &geometry,
+                        entry.content.cells.get(index).map_or("", String::as_str),
+                        room,
+                    ))
                 })
                 .collect();
             // Only where the shape keeps a line for it: a caption drawn in

@@ -849,7 +849,7 @@ pub(crate) fn cell_layout(
 }
 
 /// How far a cell button's words sit from its edge, across and down.
-const CELL_BUTTON_PAD: (f32, f32) = (12.0, 6.0);
+pub(crate) const CELL_BUTTON_PAD: (f32, f32) = (12.0, 6.0);
 
 /// A [`ColumnShows::CellButton`]: its words on the toolkit's button fill,
 /// the text color at a tenth, placed in the column by its `xalign`.

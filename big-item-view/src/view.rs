@@ -285,21 +285,27 @@ impl ItemView {
         ))
     }
 
-    /// The item under `(x, y)` in the view's coordinates, if any.
+    /// The item under `(x, y)` in the view's coordinates, if any: none where
+    /// its cover ([`Self::cover`]) stands instead.
     #[must_use]
     pub fn position_at(&self, x: f64, y: f64) -> Option<u32> {
         let imp = self.imp();
         let scroll = imp.scroll();
         let position =
             imp.with_runs(|runs| runs.position_at(x as f32 + scroll.0, y as f32 + scroll.1))?;
+        if self.covered() == Some(position) {
+            return None;
+        }
         if !self.hits_drawn_only() {
             return Some(position);
         }
         let point = graphene::Point::new(x as f32, y as f32);
-        self.drawn_areas(position)?
+        let drawn = self
+            .drawn_areas(position)?
             .iter()
-            .any(|area| area.contains_point(&point))
-            .then_some(position)
+            .any(|area| area.contains_point(&point));
+        // An expander and the cells that act are drawn outside the card.
+        (drawn || crate::input::row_control_at(self, position, x, y).is_some()).then_some(position)
     }
 
     /// Where the item at `position`, `size` big, draws its picture and name:
@@ -394,16 +400,6 @@ impl ItemView {
             draw::card(&geometry, primary, rtl, frame, &title, subtitle.as_ref())
                 .offset_r(offset, 0.0),
         );
-        // A word button is drawn in its column, outside the card.
-        for (column, (x, width)) in geometry
-            .columns
-            .iter()
-            .zip(draw::column_spans(&geometry, size.0, rtl))
-        {
-            if matches!(column.shows, crate::ColumnShows::CellButton(_)) {
-                areas.push(graphene::Rect::new(x, 0.0, width, size.1));
-            }
-        }
         // Item controls need no area of their own: they lie on the part of
         // the picture inside the background (`draw::control_boxes`), which
         // the card covers.
@@ -647,6 +643,25 @@ impl ItemView {
             ),
             -1,
         );
+    }
+
+    /// Whether `(x, y)` is on the cover or the footer, whose own widgets take
+    /// what happens there.
+    pub(crate) fn on_laid_widget(&self, x: f64, y: f64) -> bool {
+        let imp = self.imp();
+        let cover = imp
+            .cover
+            .borrow()
+            .as_ref()
+            .map(|(_, _, cover)| cover.clone());
+        let footer = imp.footer.borrow().clone();
+        let point = graphene::Point::new(x as f32, y as f32);
+        cover.into_iter().chain(footer).any(|widget| {
+            widget.is_child_visible()
+                && widget
+                    .compute_bounds(self)
+                    .is_some_and(|bounds| bounds.contains_point(&point))
+        })
     }
 
     /// The position the cover stands on, which is drawn empty.

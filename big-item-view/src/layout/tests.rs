@@ -522,3 +522,29 @@ fn positions_follow_a_model_change() {
         "a reload replaces everything"
     );
 }
+
+/// From right to left the first column stands at the right end, the room after
+/// the last one at the left, and what is on screen follows the scroll.
+#[test]
+fn rtl_columns_leave_room_at_left() {
+    let metrics = Metrics::compute(Flow::ColumnMajor, (100.0, 30.0), 6, (200.0, 60.0), true)
+        .with_room_after(50.0);
+    assert_eq!(metrics.content_size().0, 300.0);
+    let lefts: Vec<f32> = [0, 2, 4]
+        .into_iter()
+        .filter_map(|position| metrics.rect(position))
+        .map(|rect| rect.x)
+        .collect();
+    assert_eq!(lefts, [250.0, 150.0, 50.0]);
+    assert_eq!(metrics.position_at(255.0, 0.0), Some(0));
+    assert_eq!(metrics.position_at(25.0, 0.0), None);
+    assert_eq!(metrics.visible_range((150.0, 0.0)), 0..4);
+    assert_eq!(metrics.visible_range((0.0, 0.0)), 2..6);
+    let band = Rect {
+        x: 60.0,
+        y: 0.0,
+        width: 20.0,
+        height: 60.0,
+    };
+    assert_eq!(metrics.positions_in(&band), [4, 5]);
+}

@@ -421,10 +421,14 @@ impl WidgetImpl for ItemView {
             (width as f32, height as f32),
             rtl,
         ));
+        let flow = self.geometry.borrow().flow;
+        let metrics = match flow {
+            Flow::RowMajor { .. } => metrics,
+            Flow::ColumnMajor => metrics.with_room_after(self.footer_extent(flow, height as f32)),
+        };
         self.metrics.replace(metrics.clone());
         let (mut content_w, mut content_h) = self.sections.borrow().over(&metrics).content_size();
-        let flow = self.geometry.borrow().flow;
-        let footer_at = (content_w, content_h);
+        let footer_at = (if rtl { 0.0 } else { content_w }, content_h);
         match flow {
             Flow::RowMajor { .. } => content_h += self.footer_extent(flow, width as f32),
             Flow::ColumnMajor => content_w += self.footer_extent(flow, height as f32),
@@ -653,8 +657,8 @@ impl ItemView {
         }
     }
 
-    /// Lay the footer where the items end, `items_end` being their content
-    /// size, shifted by the scroll. A footer wider than a narrow view keeps
+    /// Lay the footer where the items end, at `items_end` in their content
+    /// (a column flow's left end from right to left), shifted by the scroll. A footer wider than a narrow view keeps
     /// its minimum and is clipped.
     fn place_footer(&self, flow: Flow, items_end: (f32, f32), width: i32) {
         let Some(footer) = self

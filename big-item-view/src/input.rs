@@ -240,6 +240,10 @@ fn install_click(view: &ItemView) {
         let Some(view) = weak.upgrade() else {
             return;
         };
+        if view.on_laid_widget(x, y) {
+            gesture.set_state(gtk::EventSequenceState::Denied);
+            return;
+        }
         view.imp().keyboard_cursor.set(false);
         let position = view.position_at(x, y);
         match gesture.current_button() {
@@ -278,6 +282,10 @@ fn install_long_press(view: &ItemView) {
         let Some(view) = weak.upgrade() else {
             return;
         };
+        if view.on_laid_widget(x, y) {
+            gesture.set_state(gtk::EventSequenceState::Denied);
+            return;
+        }
         // The finger still lifts: what the press left for that is not done.
         view.imp().pending.set(None);
         gesture.set_state(gtk::EventSequenceState::Claimed);
@@ -448,13 +456,13 @@ struct Band {
 }
 
 impl Band {
-    /// A band from `(x, y)` in view coordinates; `None` on an item, or with
-    /// bands off. With Ctrl it keeps the selection and toggles what it meets,
+    /// A band from `(x, y)` in view coordinates; `None` on an item, on the
+    /// cover or the footer, or with bands off. With Ctrl it keeps the selection and toggles what it meets,
     /// in a view that toggles on a click it keeps the selection and adds, and
     /// otherwise it starts afresh.
     fn start(view: &ItemView, x: f64, y: f64, ctrl: bool) -> Option<Self> {
         let imp = view.imp();
-        if !imp.rubberband.get() || view.position_at(x, y).is_some() {
+        if !imp.rubberband.get() || view.on_laid_widget(x, y) || view.position_at(x, y).is_some() {
             return None;
         }
         let initial = match view.model() {
@@ -619,10 +627,7 @@ fn install_motion(view: &ItemView) {
         let Some(view) = weak.upgrade() else {
             return;
         };
-        // The pointer on a cover is on the widget laid there, not its item.
-        let position = x
-            .and_then(|(x, y)| view.position_at(x, y))
-            .filter(|position| view.covered() != Some(*position));
+        let position = x.and_then(|(x, y)| view.position_at(x, y));
         view.set_hover(position);
     };
     let hovered = Rc::new(hovered);
@@ -708,13 +713,18 @@ fn move_cursor(view: &ItemView, step: Step, ctrl: bool, shift: bool) -> bool {
     }
     // With no cursor the first arrow starts from the selected item, else the
     // first. Starting on an item nobody chose (no cursor, or one only the
-    // focus placed), it takes that item; from a chosen one it walks on.
+    // focus placed), it takes that item; from a chosen one it walks on, and so
+    // it does where it selects nothing, the ring being on that item already.
     let from = imp
         .cursor
         .get()
         .or_else(|| first_selected(view))
         .unwrap_or(0);
-    let lands_on_cursor = (imp.cursor.get().is_none() || imp.cursor_unvisited.get())
+    let selects = (shift || !ctrl)
+        && !view
+            .model()
+            .is_some_and(|model| model.is::<gtk::NoSelection>());
+    let lands_on_cursor = (imp.cursor.get().is_none() || (imp.cursor_unvisited.get() && selects))
         && !view.model().is_some_and(|model| model.is_selected(from))
         && matches!(step, Step::Previous | Step::Next | Step::Up | Step::Down);
     let target = if lands_on_cursor {

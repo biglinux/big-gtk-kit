@@ -94,6 +94,9 @@ pub struct Metrics {
     pitch_y: f32,
     viewport: (f32, f32),
     rtl: bool,
+    /// Room kept past a column flow's last column: from right to left that is
+    /// the content's left end, and the columns stand to its right.
+    room_after: f32,
     /// Where each line (a grid's row, a column flow's column) starts, then
     /// where the last one ends; `None` when every line is the pitch apart.
     line_starts: Option<Rc<[f32]>>,
@@ -161,7 +164,28 @@ impl Metrics {
             pitch_y,
             viewport: (width, height),
             rtl,
+            room_after: 0.0,
             line_starts: None,
+        }
+    }
+
+    /// Keep `room` past the last column of a column flow; other flows are left
+    /// as they are. [`Self::content_size`] does not count it.
+    #[must_use]
+    pub fn with_room_after(mut self, room: f32) -> Self {
+        if self.flow == Flow::ColumnMajor {
+            self.room_after = room;
+        }
+        self
+    }
+
+    /// `x` where the flow runs from left to right, measured from the right end
+    /// of the content and the room after it otherwise; its own inverse.
+    fn mirrored(&self, x: f32) -> f32 {
+        if self.rtl {
+            self.content_size().0 + self.room_after - x
+        } else {
+            x
         }
     }
 
@@ -291,7 +315,7 @@ impl Metrics {
             }
         };
         let x = if self.rtl {
-            self.content_size().0 - x - width
+            self.mirrored(x + width)
         } else {
             x
         };
@@ -306,11 +330,7 @@ impl Metrics {
     /// The item under `(x, y)`, in content coordinates, if any.
     #[must_use]
     pub fn position_at(&self, x: f32, y: f32) -> Option<u32> {
-        let x = if self.rtl {
-            self.content_size().0 - x
-        } else {
-            x
-        };
+        let x = self.mirrored(x);
         if x < 0.0 || y < 0.0 {
             return None;
         }
@@ -340,6 +360,9 @@ impl Metrics {
     pub fn visible_range(&self, scroll: (f32, f32)) -> Range<u32> {
         let (along, room) = match self.flow {
             Flow::RowMajor { .. } => (scroll.1, self.viewport.1),
+            Flow::ColumnMajor if self.rtl => {
+                (self.mirrored(scroll.0 + self.viewport.0), self.viewport.0)
+            }
             Flow::ColumnMajor => (scroll.0, self.viewport.0),
         };
         let along = along.max(0.0);
@@ -372,8 +395,15 @@ impl Metrics {
                 self.pitch_x,
             ),
             Flow::ColumnMajor => (
-                self.line_at(band.x) as f32,
-                self.line_at(band.x + band.width) as f32 + 1.0,
+                self.line_at(
+                    self.mirrored(band.x)
+                        .min(self.mirrored(band.x + band.width)),
+                ) as f32,
+                self.line_at(
+                    self.mirrored(band.x)
+                        .max(self.mirrored(band.x + band.width)),
+                ) as f32
+                    + 1.0,
                 band.y,
                 band.y + band.height,
                 self.pitch_y,

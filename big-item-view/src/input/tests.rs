@@ -185,6 +185,33 @@ fn tree_toggles_and_star_rates() {
     ));
     assert!(button(3).is_none(), "b hides its button");
 
+    // What acts is on the item too where only the drawing is.
+    view.set_geometry(Geometry {
+        hit_drawn_only: true,
+        ..geometry.clone()
+    });
+    pump();
+    assert_eq!(view.position_at(x, y), Some(2), "a star");
+    let cell = view.item_rect(0).expect("a is shown");
+    let (left, top) = (f64::from(cell.x()), f64::from(cell.y()));
+    assert_eq!(
+        view.position_at(
+            left + f64::from(spot.x()) + 2.0,
+            top + f64::from(spot.y()) + 2.0
+        ),
+        Some(0),
+        "an expander"
+    );
+    let center = |position: u32| {
+        let cell = view.item_rect(position).expect("shown");
+        let (from, width) = crate::draw::column_spans(&geometry, cell.width(), false)[2];
+        view.position_at(
+            f64::from(cell.x() + from + width / 2.0),
+            f64::from(cell.y() + cell.height() / 2.0),
+        )
+    };
+    assert_eq!((center(2), center(3)), (Some(2), None), "a button");
+
     let seen = presenter.seen.borrow();
     assert!(seen.iter().any(|name| name == "a1"), "{seen:?}");
     drop(seen);
@@ -394,6 +421,54 @@ fn cover_ends_hover() {
     view.cover(1, &gtk::Button::with_label("Undo"));
     motion.emit_by_name::<()>("motion", &[&(x + 1.0), &y]);
     assert_eq!(*told.borrow(), [Some(1), None]);
+    window.destroy();
+}
+
+/// What happens on the cover or the footer belongs to the widget there: no
+/// item is under it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn laid_widgets_hide_items_from_input() {
+    let (view, _selection, window) = shown_view();
+    let (x, y) = middle(&view, 1);
+    assert!(!view.on_laid_widget(x, y));
+    let footer = gtk::Button::with_label("More");
+    view.set_footer(Some(footer.upcast_ref()));
+    view.cover(1, &gtk::Button::with_label("Undo"));
+    pump();
+    assert!(view.on_laid_widget(x, y));
+    assert_eq!(view.position_at(x, y), None);
+    let below = footer.compute_bounds(&view).expect("the footer is laid");
+    assert!(view.on_laid_widget(f64::from(below.x()) + 2.0, f64::from(below.y()) + 2.0));
+    let (x, y) = middle(&view, 0);
+    assert!(!view.on_laid_widget(x, y));
+    window.destroy();
+}
+
+/// Where an arrow selects nothing the first one already moves: the ring is on
+/// the first item since the focus came.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn unselecting_arrow_moves_at_once() {
+    let (view, _selection, window) = shown_view();
+    let place = |view: &ItemView| {
+        view.imp().set_cursor(Some(0));
+        view.imp().cursor_unvisited.set(true);
+    };
+    place(&view);
+    move_cursor(&view, Step::Down, false, false);
+    assert_eq!(view.cursor(), Some(0), "the arrow selects the first item");
+    view.model().expect("a model").unselect_all();
+    place(&view);
+    move_cursor(&view, Step::Down, true, false);
+    assert_eq!(view.cursor(), Some(1), "with Ctrl");
+    view.set_model(Some(&gtk::NoSelection::new(Some(gtk::StringList::new(&[
+        "a", "b",
+    ])))));
+    pump();
+    place(&view);
+    move_cursor(&view, Step::Down, false, false);
+    assert_eq!(view.cursor(), Some(1), "without a selection");
     window.destroy();
 }
 
@@ -1224,12 +1299,13 @@ fn cell_button_needs_its_words() {
             f64::from(cell.x() + x + width / 2.0),
             f64::from(cell.y() + cell.height() / 2.0),
         );
+        let control = row_control_at(&view, position, x, y);
         assert_eq!(
             view.position_at(x, y),
-            Some(position),
-            "the press reaches the row"
+            control.is_some().then_some(position),
+            "only the button is the row there"
         );
-        row_control_at(&view, position, x, y)
+        control
     };
     assert!(matches!(
         press(0),
