@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -24,13 +24,13 @@ pub fn preview_in_viewer(operation: &gtk::PrintOperation, failed: impl Fn(&str) 
             Err(reason) => return failed(&reason),
         };
         let failed = Rc::clone(&failed);
-        gtk::FileLauncher::new(Some(&gio::File::for_path(path))).launch(
+        gtk::FileLauncher::new(Some(&gio::File::for_path(&path))).launch(
             parent,
             gio::Cancellable::NONE,
             move |opened| {
-                if let Err(error) = opened
-                    && !error.matches(gtk::DialogError::Dismissed)
-                {
+                let Err(error) = opened else { return };
+                remove(&path);
+                if !error.matches(gtk::DialogError::Dismissed) {
                     failed(error.message());
                 }
             },
@@ -115,6 +115,13 @@ fn draw_preview(
     });
 }
 
+/// Remove the pages of a preview nobody will read.
+fn remove(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path) {
+        log::warn!("print preview: {}: {error}", path.display());
+    }
+}
+
 /// Finish `pages` and keep them in a file only the person reads.
 async fn kept(pages: &cairo::PdfSurface) -> Result<PathBuf, String> {
     let pdf = pages
@@ -126,10 +133,13 @@ async fn kept(pages: &cairo::PdfSurface) -> Result<PathBuf, String> {
     gio::spawn_blocking(move || {
         let (file, path) =
             glib::file_open_tmp(Some("XXXXXX.pdf")).map_err(|error| error.to_string())?;
-        std::fs::File::from(file)
-            .write_all(&pdf)
-            .map_err(|error| error.to_string())?;
-        Ok(path)
+        match std::fs::File::from(file).write_all(&pdf) {
+            Ok(()) => Ok(path),
+            Err(error) => {
+                remove(&path);
+                Err(error.to_string())
+            }
+        }
     })
     .await
     .unwrap_or_else(|_| Err("the file was not written".to_owned()))
