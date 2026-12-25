@@ -16,7 +16,8 @@ use gtk::{cairo, gio, glib};
 ///
 /// The preview has one page a sheet, in reading order, whatever the dialog's pages
 /// per side, reverse and odd or even sheets. The PDF a viewer opened stays in the
-/// temporary directory.
+/// temporary directory. Pages whose drawing `draw-page` defers are not waited for:
+/// GTK does not tell a preview when they end.
 ///
 /// GTK 4.24's own preview releases its surface twice when the operation runs
 /// without blocking, which aborts the program.
@@ -75,10 +76,12 @@ fn draw_preview(
             };
             context.set_cairo_context(&cairo, 72.0, 72.0);
             // `render_page` draws every page in the first place of the first sheet
-            // when a sheet has several. GTK reads the settings after this handler.
+            // when a sheet has several, and a document of one sheet has no even one
+            // to start from. GTK reads the settings after this handler.
             if let Some(settings) = operation.print_settings() {
                 let single = settings.copy();
                 single.set_number_up(1);
+                single.set_page_set(gtk::PageSet::All);
                 operation.set_print_settings(Some(&single));
                 asked.replace(Some(settings));
             }
@@ -246,6 +249,19 @@ mod tests {
             .filter_map(|word| word.parse().ok())
             .collect();
         assert!(size[0] > size[1], "a page on its side: {size:?}");
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn even_sheets_show_only_page() {
+        init();
+        let operation = gtk::PrintOperation::new();
+        operation.set_n_pages(1);
+        let settings = gtk::PrintSettings::new();
+        settings.set_page_set(gtk::PageSet::Even);
+        operation.set_print_settings(Some(&settings));
+        let path = previewed(&operation).expect("the page was drawn");
+        std::fs::remove_file(path.expect("a file")).expect("the file is ours");
     }
 
     #[gtk::test]
