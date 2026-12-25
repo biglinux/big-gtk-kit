@@ -3,8 +3,14 @@
 
 //! Breakpoints that go when their window or dialog goes.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use adw::prelude::*;
 use gtk::glib;
+
+/// Set on an owner whose focus is already kept across its breakpoints.
+const FOCUS_KEPT_KEY: &str = "big-gtk-kit-breakpoint-focus-kept";
 
 /// Add `breakpoint` to `owner` (an `AdwWindow`, `AdwApplicationWindow`,
 /// `AdwDialog` or `AdwBreakpointBin`) and let go of it when `owner` is
@@ -102,7 +108,15 @@ pub fn add(owner: &impl IsA<gtk::Widget>, breakpoint: adw::Breakpoint) {
 /// it (`adw_breakpoint_bin_size_allocate`): nothing focuses the widget again, and
 /// one that outlives the bin clears that pointer in freed memory.
 fn keep_focus(owner: &gtk::Widget) {
-    owner.connect_notify_local(Some("current-breakpoint"), |owner, _| {
+    // SAFETY: this module alone uses the key, always with a `bool`.
+    unsafe {
+        if owner.data::<bool>(FOCUS_KEPT_KEY).is_some() {
+            return;
+        }
+        owner.set_data(FOCUS_KEPT_KEY, true);
+    }
+    let pointed_at = PointedAt::default();
+    owner.connect_notify_local(Some("current-breakpoint"), move |owner, _| {
         let Some(focus) = owner.root().and_then(|root| root.focus()) else {
             return;
         };
@@ -113,22 +127,13 @@ fn keep_focus(owner: &gtk::Widget) {
         if bin.child().is_none_or(|content| content.is_child_visible()) {
             return;
         }
-        let kept = focus.downgrade();
-        bin.connect_destroy(move |bin| {
-            if let Some(focus) = kept.upgrade() {
-                let bin = bin.clone();
-                // Later, as the pointer may be cleared after this runs.
-                focus.add_weak_ref_notify_local(move || {
-                    glib::idle_add_local_once(move || drop(bin));
-                });
-            }
-        });
+        outlive(&bin, &focus, &pointed_at);
         let caret = focus
             .downcast_ref::<gtk::Text>()
             .map(|text| (text.selection_bound(), text.position()));
-        let focus = focus.downgrade();
+        let (bin, focus) = (bin.downgrade(), focus.downgrade());
         owner.add_tick_callback(move |_, _| {
-            let Some(focus) = focus.upgrade() else {
+            let (Some(bin), Some(focus)) = (bin.upgrade(), focus.upgrade()) else {
                 return glib::ControlFlow::Break;
             };
             if bin
@@ -151,6 +156,34 @@ fn keep_focus(owner: &gtk::Widget) {
             glib::ControlFlow::Break
         });
     });
+}
+
+/// The widgets a bin was left with a pointer to.
+type PointedAt = Rc<RefCell<Vec<glib::WeakRef<gtk::Widget>>>>;
+
+/// Keep `bin`, once destroyed, until `focus` is gone too; `pointed_at` holds the
+/// widgets it already waits for.
+fn outlive(bin: &adw::BreakpointBin, focus: &gtk::Widget, pointed_at: &PointedAt) {
+    let mut widgets = pointed_at.borrow_mut();
+    // Never empty again after the first widget: the handler is connected once.
+    if widgets.is_empty() {
+        let pointed_at = Rc::clone(pointed_at);
+        bin.connect_destroy(move |bin| {
+            for focus in pointed_at
+                .borrow()
+                .iter()
+                .filter_map(glib::WeakRef::upgrade)
+            {
+                let bin = bin.clone();
+                // Later, as the pointer may be cleared after this runs.
+                focus.add_weak_ref_notify_local(move || {
+                    glib::idle_add_local_once(move || drop(bin));
+                });
+            }
+        });
+    }
+    widgets.retain(|it| it.upgrade().is_some_and(|it| it != *focus));
+    widgets.push(focus.downgrade());
 }
 
 /// The bin whose breakpoints `owner` changes: the outermost one that holds `focus`.
@@ -406,5 +439,57 @@ mod tests {
         drop(text);
         pump();
         assert_eq!(finalized.get(), 1, "kept for good");
+    }
+
+    /// The focus waits for the next frame, which a bin taken out never draws.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn bin_taken_out_mid_change_goes() {
+        init();
+        let finalized = Rc::new(Cell::new(0));
+        let text = gtk::Text::new();
+        let bin = adw::BreakpointBin::builder()
+            .child(&text)
+            .width_request(100)
+            .height_request(100)
+            .build();
+        watch(&bin, &finalized);
+        let condition = adw::BreakpointCondition::parse("max-width: 500px").expect("valid");
+        add(&bin, adw::Breakpoint::new(condition));
+        let window = adw::Window::builder()
+            .content(&bin)
+            .default_width(700)
+            .default_height(300)
+            .build();
+        let changed = Rc::new(Cell::new(false));
+        bin.connect_current_breakpoint_notify({
+            let (window, changed) = (window.downgrade(), Rc::clone(&changed));
+            move |_| {
+                let (window, changed) = (window.clone(), Rc::clone(&changed));
+                glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                    if let Some(window) = window.upgrade() {
+                        window.set_content(None::<&gtk::Widget>);
+                    }
+                    changed.set(true);
+                    glib::ControlFlow::Break
+                });
+            }
+        });
+        drop(bin);
+        window.present();
+        pump();
+        text.grab_focus();
+        drop(text);
+        window.set_default_size(400, 300);
+        for _ in 0..200 {
+            pump();
+            if changed.get() {
+                break;
+            }
+        }
+        pump();
+        assert!(changed.get(), "the breakpoint never changed");
+        assert_eq!(finalized.get(), 1, "the bin holds itself");
+        window.destroy();
     }
 }
