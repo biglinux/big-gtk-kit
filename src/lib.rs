@@ -29,6 +29,7 @@ pub mod notice;
 pub mod painted_side;
 pub mod password;
 pub mod popover;
+pub mod print;
 mod shadow;
 pub mod side_card;
 pub mod slider;
