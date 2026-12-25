@@ -133,46 +133,33 @@ impl imp::ItemView {
     }
 
     /// What follows the pointer while `count` items are dragged by the one at
-    /// `position`: its picture, with its name where the two share a line, and
-    /// how many go with it. The rectangle is where that lies in the view.
+    /// `position`: the card it is drawn on ([`draw::card`]), with how many go
+    /// with it, and where that card is in the view.
     pub(crate) fn drag_picture(
         &self,
         position: u32,
         count: usize,
     ) -> Option<(gdk::Paintable, graphene::Rect)> {
-        let rect = self.obj().item_rect(position)?;
-        let size = (rect.width(), rect.height());
-        let node = self.item_node(position, size)?;
-        let rtl = self.obj().direction() == gtk::TextDirection::Rtl;
-        let geometry = self.geometry.borrow();
-        let (x, primary) = self.obj().primary_of(position, &geometry, size);
-        let item = self.model()?.item(position)?;
-        let frame = self.drawn(&item, |content| content.frame)?;
-        let mut shown = draw::picture_box(&geometry, frame, primary, rtl);
-        if geometry.composition == crate::Composition::Inline {
-            shown = shown.union(&draw::text_box(&geometry, primary, rtl));
-        }
-        let shown = shown.offset_r(x, 0.0);
+        let obj = self.obj();
+        let item = obj.item_rect(position)?;
+        let node = self.item_node(position, (item.width(), item.height()))?;
+        let card = obj.drawn_areas(position)?.pop()?;
         let snapshot = gtk::Snapshot::new();
-        snapshot.push_clip(&shown);
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(
+            item.x() - card.x(),
+            item.y() - card.y(),
+        ));
         snapshot.append_node(&node);
-        snapshot.pop();
-        // The same size with a count and without, unless a long one needs more.
-        let edge = draw::DRAG_COUNT / 2.0;
-        let mut area = shown.inset_r(-edge, -edge);
+        snapshot.restore();
         if count > 1 {
             let context = self.probes.borrow().as_ref()?.title_context();
+            let rtl = obj.direction() == gtk::TextDirection::Rtl;
             let palette = self.palette.borrow();
-            let pill = draw::drag_count(&snapshot, &context, &palette, &shown, count, rtl);
-            area = area.union(&pill);
+            draw::drag_count(&snapshot, &context, &palette, card.width(), count, rtl);
         }
-        let drawn = snapshot.to_node()?;
-        let placed = gtk::Snapshot::new();
-        placed.translate(&graphene::Point::new(-area.x(), -area.y()));
-        placed.append_node(&drawn);
-        let paintable =
-            placed.to_paintable(Some(&graphene::Size::new(area.width(), area.height())))?;
-        Some((paintable, area.offset_r(rect.x(), rect.y())))
+        let size = graphene::Size::new(card.width(), card.height());
+        Some((snapshot.to_paintable(Some(&size))?, card))
     }
 
     /// The item's node, from the cache or drawn now.
