@@ -966,6 +966,8 @@ fn install_drag_source(view: &ItemView) {
             view.imp().pending.set(None);
         }
     });
+    // Drawn again at each drag, so not kept between them.
+    source.connect_drag_end(|source, _, _| source.set_icon(None::<&gdk::Paintable>, 0, 0));
     view.add_controller(source);
 }
 
