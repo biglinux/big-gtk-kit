@@ -3,7 +3,7 @@
 
 //! Breakpoints that go when their window or dialog goes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -115,15 +115,11 @@ fn keep_focus(owner: &gtk::Widget) {
         }
         owner.set_data(FOCUS_KEPT_KEY, true);
     }
-    let pointed_at = PointedAt::default();
+    follow_pointed_at(owner);
     let changed = glib::closure_local!(move |owner: gtk::Widget, _: glib::ParamSpec| {
-        let Some(focus) = owner.root().and_then(|root| root.focus()) else {
+        let Some((bin, focus)) = hidden_focus(&owner) else {
             return;
         };
-        let Some(bin) = changed_bin(&owner, &focus) else {
-            return;
-        };
-        outlive(&bin, &focus, &pointed_at);
         let caret = focus
             .downcast_ref::<gtk::Text>()
             .map(|text| (text.selection_bound(), text.position()));
@@ -157,6 +153,59 @@ fn keep_focus(owner: &gtk::Widget) {
     owner.connect_closure("notify::current-breakpoint", true, changed);
 }
 
+/// Keep the bin of `owner` for the widgets it is left with a pointer to.
+///
+/// The bin hides its content right after it takes the pointer and before the
+/// setters and handlers of the breakpoint, any of which may move the focus.
+fn follow_pointed_at(owner: &gtk::Widget) {
+    let pointed_at = PointedAt::default();
+    let followed = Cell::new(None::<(glib::WeakRef<gtk::Widget>, glib::SignalHandlerId)>);
+    let follow = move |owner: &gtk::Widget| {
+        if let Some((content, handler)) = followed.take()
+            && let Some(content) = content.upgrade()
+        {
+            content.disconnect(handler);
+        }
+        let Some(content) = content(owner) else {
+            return;
+        };
+        let (owner, pointed_at) = (owner.downgrade(), Rc::clone(&pointed_at));
+        let handler = content.connect_unmap(move |_| {
+            if let Some((bin, focus)) = owner.upgrade().and_then(|owner| hidden_focus(&owner)) {
+                outlive(&bin, &focus, &pointed_at);
+            }
+        });
+        followed.set(Some((content.downgrade(), handler)));
+    };
+    follow(owner);
+    owner.connect_notify_local(Some(content_property(owner)), move |owner, _| follow(owner));
+}
+
+/// The property of `owner` that holds what its breakpoints lay out.
+fn content_property(owner: &gtk::Widget) -> &'static str {
+    if owner.is::<adw::ApplicationWindow>() || owner.is::<adw::Window>() {
+        "content"
+    } else {
+        "child"
+    }
+}
+
+fn content(owner: &gtk::Widget) -> Option<gtk::Widget> {
+    owner.property(content_property(owner))
+}
+
+/// The bin `owner` puts around its content and the focus inside it, while a change
+/// of breakpoint hides that content; the first size of a window hides nothing.
+fn hidden_focus(owner: &gtk::Widget) -> Option<(adw::BreakpointBin, gtk::Widget)> {
+    let bin = content(owner)?
+        .parent()?
+        .ancestor(adw::BreakpointBin::static_type())
+        .and_downcast::<adw::BreakpointBin>()?;
+    let focus = owner.root()?.focus()?;
+    let hidden = bin.child().is_some_and(|it| !it.is_child_visible());
+    (hidden && focus.is_ancestor(&bin)).then_some((bin, focus))
+}
+
 /// The widgets a bin was left with a pointer to.
 type PointedAt = Rc<RefCell<Vec<glib::WeakRef<gtk::Widget>>>>;
 
@@ -183,28 +232,6 @@ fn outlive(bin: &adw::BreakpointBin, focus: &gtk::Widget, pointed_at: &PointedAt
     }
     widgets.retain(|it| it.upgrade().is_some_and(|it| it != *focus));
     widgets.push(focus.downgrade());
-}
-
-/// The bin whose change `owner` tells of: the outermost one around `focus` that
-/// hid its content. A dialog shown in a window has its own inside another of
-/// libadwaita's; the first size of a window hides nothing.
-fn changed_bin(owner: &gtk::Widget, focus: &gtk::Widget) -> Option<adw::BreakpointBin> {
-    let mut changed = None;
-    let mut widget = Some(focus.clone());
-    while let Some(at) = widget {
-        if let Some(bin) = at.downcast_ref::<adw::BreakpointBin>()
-            && bin
-                .child()
-                .is_some_and(|content| !content.is_child_visible())
-        {
-            changed = Some(bin.clone());
-        }
-        if at == *owner {
-            return changed;
-        }
-        widget = at.parent();
-    }
-    None
 }
 
 /// The first unblocked `notify::condition` handler of `breakpoint`, 0 for none.
@@ -271,9 +298,6 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
     use super::*;
     use crate::testing::{init, pump, watch};
 
@@ -501,6 +525,40 @@ mod tests {
         init();
         let (window, text) = narrowing_window(2);
         resize(&window, 400);
+        let finalized = Rc::new(Cell::new(0));
+        let bin = text
+            .ancestor(adw::BreakpointBin::static_type())
+            .expect("the window's bin");
+        watch(&bin, &finalized);
+        drop(bin);
+        window.destroy();
+        drop(window);
+        pump();
+        assert_eq!(finalized.get(), 0, "freed under a pointer into it");
+        drop(text);
+        pump();
+        assert_eq!(finalized.get(), 1, "kept for good");
+    }
+
+    /// The bin points at the text that had the focus, not at the one it went to.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn bin_outlives_widget_focus_left() {
+        init();
+        let (window, text) = narrowing_window(1);
+        let other = text.prev_sibling().expect("the text before");
+        let condition = adw::BreakpointCondition::parse("max-width: 450px").expect("valid");
+        let breakpoint = adw::Breakpoint::new(condition);
+        breakpoint.connect_apply(move |_| {
+            other.grab_focus();
+        });
+        add(&window, breakpoint);
+        resize(&window, 400);
+        assert_ne!(
+            gtk::prelude::RootExt::focus(&window).as_ref(),
+            Some(text.upcast_ref()),
+            "the program moved the focus"
+        );
         let finalized = Rc::new(Cell::new(0));
         let bin = text
             .ancestor(adw::BreakpointBin::static_type())
