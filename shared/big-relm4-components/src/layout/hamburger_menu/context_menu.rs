@@ -876,7 +876,7 @@ mod tests {
                 model.append(Some(&format!("Action {row}")), Some("win.rename"));
             }
             let content = BigContextMenuContent::new(model, content().labels);
-            for (y, kept) in [(490, true), (host.height() / 2, false)] {
+            for (y, kept) in [(host.height() - 10, true), (host.height() / 2, false)] {
                 menu.popup(&host, 40.0, f64::from(y), &content);
                 assert!(pump_until(|| menu.popover().height() > 0));
                 let height = menu.popover().height();

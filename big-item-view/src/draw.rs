@@ -1309,14 +1309,16 @@ fn draw_badge(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect, 
 /// How tall the count of dragged items is.
 pub(crate) const DRAG_COUNT: f32 = 20.0;
 
-/// How many items are dragged, on the top end corner of `shown`.
+/// How many items are dragged, on the top end corner of `shown`. Returns where
+/// it is drawn, which a long number takes past the start of a small `shown`.
 pub(crate) fn drag_count(
     snapshot: &gtk::Snapshot,
     context: &pango::Context,
     palette: &Palette,
     shown: &graphene::Rect,
     count: usize,
-) {
+    rtl: bool,
+) -> graphene::Rect {
     let layout = pango::Layout::new(context);
     let mut font = context.font_description().unwrap_or_default();
     font.set_weight(pango::Weight::Bold);
@@ -1325,13 +1327,12 @@ pub(crate) fn drag_count(
     layout.set_text(&count.to_string());
     let (_, words) = layout.pixel_extents();
     let width = (words.width() as f32 + DRAG_COUNT * 0.6).max(DRAG_COUNT);
-    // Inside the picture sideways, however long the number is.
-    let pill = graphene::Rect::new(
-        shown.x() + shown.width() + DRAG_COUNT / 2.0 - width,
-        shown.y() - DRAG_COUNT / 2.0,
-        width,
-        DRAG_COUNT,
-    );
+    let x = if rtl {
+        shown.x() - DRAG_COUNT / 2.0
+    } else {
+        shown.x() + shown.width() + DRAG_COUNT / 2.0 - width
+    };
+    let pill = graphene::Rect::new(x, shown.y() - DRAG_COUNT / 2.0, width, DRAG_COUNT);
     snapshot.push_rounded_clip(&rounded(&pill, DRAG_COUNT / 2.0));
     snapshot.append_color(&palette.get(Role::Accent), &pill);
     snapshot.pop();
@@ -1349,6 +1350,7 @@ pub(crate) fn drag_count(
     ));
     snapshot.append_layout(&layout, &gdk::RGBA::WHITE);
     snapshot.restore();
+    pill
 }
 
 fn draw_control(
