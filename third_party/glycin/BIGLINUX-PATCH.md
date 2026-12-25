@@ -69,6 +69,10 @@ decoding under big-image), with these changes:
   floor is 6.1.1, the oldest release checked for the shared transform, with
   the lcms2-sys release it needs. `icc::chunked_matches_whole` and
   `icc::partial_pixel_left_alone` check it.
+- An EXIF block that starts with JPEG's `Exif\0\0` in a WebP or PNG turns the
+  picture as its Orientation says (`src/api_loader.rs`). Upstream hands the
+  prefix to its EXIF parser, which refuses the block, and shows the picture
+  unturned. big-image's tests check it (`prefixed_exif_turns_the_picture`).
 
 `Cargo.toml.orig`, `Cargo.lock` and the registry's bookkeeping files were left
 out.
@@ -77,5 +81,5 @@ Remove this directory and the `[patch.crates-io]` entry in the workspace
 `Cargo.toml` when upstream lets a pool or a loader choose its processes'
 priority, releases idle loaders within the retention time and lets a caller
 choose the memory format by the frame's colors, confines a loader without
-user namespaces, converts a small frame's colors on one thread, and leaves a
-partial pixel out of the conversion.
+user namespaces, converts a small frame's colors on one thread, leaves a
+partial pixel out of the conversion, and reads an EXIF block with JPEG's prefix.
