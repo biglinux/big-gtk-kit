@@ -19,6 +19,7 @@ pub mod dialog_page;
 pub mod directory;
 pub mod dropdown;
 pub mod file_dialog;
+pub mod floating;
 pub mod focus;
 pub mod hover_card;
 pub mod immersion;

@@ -1,0 +1,28 @@
+/* SPDX-FileCopyrightText: 2026 BigLinux contributors
+   SPDX-License-Identifier: MIT */
+
+/* Above the desktop's theme, which gives header bars a plate, room and a
+   relief for their buttons, `.flat` ones included. */
+
+headerbar.big-float-header,
+headerbar.big-float-header:backdrop {
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+}
+
+headerbar.big-float-header button.flat:not(.big-media-window-control),
+headerbar.big-float-header menubutton.flat > button {
+  border-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+/* Such a theme draws the focus as a shadow in place of the outline. */
+headerbar.big-float-header button.flat:not(.big-media-window-control):focus-visible,
+headerbar.big-float-header menubutton.flat > button:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}
