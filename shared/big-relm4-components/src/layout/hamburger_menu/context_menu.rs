@@ -165,8 +165,7 @@ impl BigContextMenu {
         let popover = super::popover_menu(None);
         popover.set_has_arrow(false);
         // A corner at the point asked about, as menus open everywhere else; a
-        // popover is centered on it otherwise. Flipped above it where there is
-        // no room below.
+        // popover is centered on it otherwise.
         popover.set_halign(gtk::Align::Start);
         popover.set_parent(host);
         unparent_popover_on_parent_teardown(host, &popover);
@@ -240,20 +239,21 @@ impl BigContextMenu {
             1,
             1,
         );
+        self.popover.set_position(gtk::PositionType::Bottom);
         self.popover.set_pointing_to(Some(&point));
         self.popover.popup();
-        // Where the menu fits on one side of the pointer the compositor finds
-        // it. Fitting on neither, its last rows would sit past the bottom of
-        // the window with no way to reach them, so it opens higher up.
+        // The compositor flips a menu at the edge of the screen, so the side
+        // that keeps it inside the window is chosen here.
         let height = self.popover.measure(gtk::Orientation::Vertical, -1).1;
-        let highest_top = (host.height() - height - EDGE_ROOM).max(1);
-        if point.y() > highest_top && point.y() < height {
-            self.popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
-                point.x(),
-                highest_top,
-                1,
-                1,
-            )));
+        let lowest = (host.height() - height - EDGE_ROOM).max(1);
+        if point.y() <= lowest {
+            return;
+        }
+        if point.y() >= height {
+            self.popover.set_position(gtk::PositionType::Top);
+        } else {
+            self.popover
+                .set_pointing_to(Some(&gtk::gdk::Rectangle::new(point.x(), lowest, 1, 1)));
         }
     }
 
@@ -856,14 +856,13 @@ mod tests {
         });
     }
 
-    /// A menu that fits over the pointer keeps to it; one that fits on
-    /// neither side opens as low as shows all of it.
+    /// The window is small enough for the screen to hold the menu below it.
     #[test]
-    fn menu_keeps_to_the_pointer() {
+    fn menu_stays_inside_the_window() {
         require_gtk_test(|| {
             let window = gtk::Window::builder()
-                .default_width(600)
-                .default_height(500)
+                .default_width(400)
+                .default_height(300)
                 .build();
             let host = gtk::Box::new(gtk::Orientation::Vertical, 0);
             window.set_child(Some(&host));
@@ -872,20 +871,30 @@ mod tests {
 
             let menu = BigContextMenu::new(&host);
             let model = gio::Menu::new();
-            for row in 0..8 {
+            for row in 0..4 {
                 model.append(Some(&format!("Action {row}")), Some("win.rename"));
             }
             let content = BigContextMenuContent::new(model, content().labels);
-            for (y, kept) in [(host.height() - 10, true), (host.height() / 2, false)] {
+            let bottom = host.height();
+            for (y, keeps) in [(bottom - 5, true), (bottom / 2, false), (5, true)] {
                 menu.popup(&host, 40.0, f64::from(y), &content);
-                assert!(pump_until(|| menu.popover().height() > 0));
-                let height = menu.popover().height();
-                assert!((host.height() / 2..host.height()).contains(&height));
-                let (_, at) = menu.popover().pointing_to();
-                assert_eq!(at.y() == y, kept, "at {}, asked at {y}", at.y());
-                assert!(kept || at.y() + height < host.height());
+                let popover = menu.popover();
+                assert!(pump_until(|| popover.height() > 0));
+                assert!((bottom / 2..bottom - EDGE_ROOM).contains(&popover.height()));
+                let landed = || {
+                    let popup = popover.surface().and_downcast::<gtk::gdk::Popup>();
+                    let (_, shadow) = window.surface_transform();
+                    let top = popup.expect("shown").position_y() - shadow as i32;
+                    (top, top + popover.height())
+                };
+                assert!(
+                    pump_until(|| landed().0 >= 0 && landed().1 <= window.height()),
+                    "asked at {y}, landed at {:?}",
+                    landed()
+                );
+                assert_eq!(popover.pointing_to().1.y() == y, keeps, "asked at {y}");
                 menu.popdown();
-                assert!(pump_until(|| !menu.popover().is_mapped()));
+                assert!(pump_until(|| !popover.is_mapped()));
             }
             window.destroy();
         });
