@@ -23,8 +23,8 @@
 //! A button in an island or a dock takes the `flat` class: a desktop theme
 //! that raises buttons leaves flat ones alone. A window button the program
 //! draws itself adds `big-media-window-control` and keeps the theme's finish,
-//! as every window's do. The header bar's buttons are its children, or in a
-//! box or a menu button that is: deeper ones keep the theme's look.
+//! as every window's do. The header bar's buttons may sit up to three boxes
+//! deep in its start or end; deeper ones keep the theme's look.
 
 /// The distance in pixels between the window's edge and what floats in it.
 pub const EDGE_PX: i32 = 12;
@@ -114,6 +114,30 @@ mod tests {
     }
 
     #[test]
+    fn floating_button_answers_the_pointer() {
+        big_testkit::harness::require_gtk_test(|| {
+            let button = gtk::Button::builder()
+                .css_classes(["big-float"])
+                .width_request(80)
+                .height_request(40)
+                .build();
+            let window = shown(&button);
+            let rest = pixel(&button, 40, 20);
+            assert_eq!(rest, [0, 0, 255, 255]);
+            button.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+            assert!(big_testkit::harness::pump_until(
+                || pixel(&button, 40, 20) != rest
+            ));
+            let hovered = pixel(&button, 40, 20);
+            button.set_state_flags(gtk::StateFlags::ACTIVE, false);
+            assert!(big_testkit::harness::pump_until(|| pixel(&button, 40, 20)
+                [1]
+                > hovered[1]));
+            window.destroy();
+        });
+    }
+
+    #[test]
     fn header_sheds_theme_relief_and_keeps_focus() {
         big_testkit::harness::require_gtk_test(|| {
             crate::css::install(RELIEF, gtk::STYLE_PROVIDER_PRIORITY_USER);
@@ -129,7 +153,14 @@ mod tests {
                     .show_title(false)
                     .css_classes(["big-float-header"]),
             );
-            header.pack_start(&button);
+            let mut slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            slot.append(&button);
+            for _ in 0..2 {
+                let outer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                outer.append(&slot);
+                slot = outer;
+            }
+            header.pack_start(&slot);
             let window = shown(&header);
             assert_eq!(pixel(&header, 60, 1)[3], 0);
             assert_eq!(pixel(&button, 20, 20)[3], 0);
@@ -148,7 +179,7 @@ mod tests {
             );
 
             header.add_css_class("big-float-islands");
-            let island = button.parent().expect("the start of the bar");
+            let island = slot.parent().expect("the start of the bar");
             assert!(big_testkit::harness::pump_until(
                 || pixel(&island, 24, 2) == [0, 0, 255, 255]
             ));

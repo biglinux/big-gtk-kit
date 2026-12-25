@@ -13,12 +13,17 @@ headerbar.big-float-header:backdrop {
   box-shadow: none;
 }
 
-/* Child by child: a popover opened from the bar is inside it too, and its
-   buttons keep the theme's finish. */
+/* Down to three boxes in the start or the end of the bar, step by step: a
+   popover opened from the bar is inside it too, and its buttons keep the
+   theme's finish. */
 headerbar.big-float-header > windowhandle > box > widget > box > button.flat:not(.big-media-window-control),
-headerbar.big-float-header > windowhandle > box > widget > box > box > button.flat:not(.big-media-window-control),
 headerbar.big-float-header > windowhandle > box > widget > box > menubutton.flat > button,
-headerbar.big-float-header > windowhandle > box > widget > box > box > menubutton.flat > button {
+headerbar.big-float-header > windowhandle > box > widget > box > box > button.flat:not(.big-media-window-control),
+headerbar.big-float-header > windowhandle > box > widget > box > box > menubutton.flat > button,
+headerbar.big-float-header > windowhandle > box > widget > box > box > box > button.flat:not(.big-media-window-control),
+headerbar.big-float-header > windowhandle > box > widget > box > box > box > menubutton.flat > button,
+headerbar.big-float-header > windowhandle > box > widget > box > box > box > box > button.flat:not(.big-media-window-control),
+headerbar.big-float-header > windowhandle > box > widget > box > box > box > box > menubutton.flat > button {
   border-color: transparent;
   background-image: none;
   box-shadow: none;
@@ -26,9 +31,13 @@ headerbar.big-float-header > windowhandle > box > widget > box > box > menubutto
 
 /* Such a theme draws the focus as a shadow in place of the outline. */
 headerbar.big-float-header > windowhandle > box > widget > box > button.flat:not(.big-media-window-control):focus-visible,
-headerbar.big-float-header > windowhandle > box > widget > box > box > button.flat:not(.big-media-window-control):focus-visible,
 headerbar.big-float-header > windowhandle > box > widget > box > menubutton.flat > button:focus-visible,
-headerbar.big-float-header > windowhandle > box > widget > box > box > menubutton.flat > button:focus-visible {
+headerbar.big-float-header > windowhandle > box > widget > box > box > button.flat:not(.big-media-window-control):focus-visible,
+headerbar.big-float-header > windowhandle > box > widget > box > box > menubutton.flat > button:focus-visible,
+headerbar.big-float-header > windowhandle > box > widget > box > box > box > button.flat:not(.big-media-window-control):focus-visible,
+headerbar.big-float-header > windowhandle > box > widget > box > box > box > menubutton.flat > button:focus-visible,
+headerbar.big-float-header > windowhandle > box > widget > box > box > box > box > button.flat:not(.big-media-window-control):focus-visible,
+headerbar.big-float-header > windowhandle > box > widget > box > box > box > box > menubutton.flat > button:focus-visible {
   outline: 2px solid var(--accent-color);
   outline-offset: -2px;
 }

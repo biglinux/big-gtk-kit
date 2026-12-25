@@ -42,10 +42,24 @@ headerbar.big-float-islands > windowhandle > box {
 }
 
 headerbar.big-float-islands > windowhandle > box > widget > box > button,
-headerbar.big-float-islands > windowhandle > box > widget > box > box > button,
 headerbar.big-float-islands > windowhandle > box > widget > box > menubutton > button,
-headerbar.big-float-islands > windowhandle > box > widget > box > box > menubutton > button {
+headerbar.big-float-islands > windowhandle > box > widget > box > box > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > menubutton > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > box > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > box > menubutton > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > box > box > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > box > box > menubutton > button {
   border-radius: 9999px;
+}
+
+/* The plate covers the theme's own feedback on a button that floats alone. */
+button.big-float:hover {
+  background-image: image(color-mix(in srgb, currentColor 10%, transparent));
+}
+
+button.big-float:active,
+button.big-float:checked {
+  background-image: image(color-mix(in srgb, currentColor 20%, transparent));
 }
 
 .big-float-dock {
