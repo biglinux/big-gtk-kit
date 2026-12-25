@@ -2,17 +2,22 @@
    SPDX-License-Identifier: MIT */
 
 /* Controls floating over a picture, documented in `floating.rs`. The program
-   gives the colors; this sheet sits below the program's own. */
+   gives the opacity alone; this sheet sits below the program's own. */
 
 .big-float,
-popover.big-float > contents,
 headerbar.big-float-islands > windowhandle > box > widget > box.start,
 headerbar.big-float-islands > windowhandle > box > widget > box.end,
 headerbar.big-float-islands > windowhandle > box > widget > .title,
 headerbar.big-float-islands > windowhandle > box > widget > windowtitle {
-  color: var(--big-float-ink, var(--window-fg-color));
-  background-color: color-mix(in srgb, var(--big-float-color, var(--window-bg-color)) var(--big-float-opacity, 92%), transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--big-float-ink, var(--window-fg-color)) 12%, transparent);
+  color: var(--window-fg-color);
+  background-color: color-mix(in srgb, var(--window-bg-color) var(--big-float-opacity, 92%), transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
+}
+
+popover.big-float > contents {
+  color: var(--popover-fg-color);
+  background-color: color-mix(in srgb, var(--popover-bg-color) var(--big-float-opacity, 92%), transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
 }
 
 /* The popover's own node would draw a second plate behind its contents. */
@@ -53,12 +58,16 @@ headerbar.big-float-islands button {
 
 @media (prefers-contrast: more) {
   .big-float,
-  popover.big-float > contents,
   headerbar.big-float-islands > windowhandle > box > widget > box.start,
   headerbar.big-float-islands > windowhandle > box > widget > box.end,
   headerbar.big-float-islands > windowhandle > box > widget > .title,
   headerbar.big-float-islands > windowhandle > box > widget > windowtitle {
-    background-color: var(--big-float-color, var(--window-bg-color));
-    box-shadow: inset 0 0 0 2px var(--big-float-ink, var(--window-fg-color));
+    background-color: var(--window-bg-color);
+    box-shadow: inset 0 0 0 2px currentColor;
+  }
+
+  popover.big-float > contents {
+    background-color: var(--popover-bg-color);
+    box-shadow: inset 0 0 0 2px currentColor;
   }
 }

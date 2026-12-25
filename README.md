@@ -242,10 +242,11 @@ hardware plane.
 `floating::install()` gives those bars their look by style class: `big-float`
 (the plate and its edge, on a popover too), `big-float-island` and
 `big-float-dock` (the shapes), `big-float-header` on a header bar over the
-picture and `big-float-islands` to split that header into islands. The program
-gives the colors (`--big-float-color`, `--big-float-ink`,
-`--big-float-opacity`), keeps `floating::EDGE_PX` from the window's edge and
-puts `flat` on the buttons, which then take no relief from the desktop's theme.
+picture and `big-float-islands` to split that header into islands. The colors
+are the theme's; the program picks at most a color scheme or a palette for its
+whole window, and the opacity (`--big-float-opacity`). It keeps
+`floating::EDGE_PX` from the window's edge and puts `flat` on the buttons,
+which then take no relief from the desktop's theme.
 
 ## Checks
 

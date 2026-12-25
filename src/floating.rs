@@ -13,10 +13,12 @@
 //! - `big-float-islands`, added to that header bar: its start, title and end
 //!   each become an island, except an end that holds nothing.
 //!
-//! The program gives the colors, on its window or any ancestor, and they
-//! default to the window's: `--big-float-color` for the plate,
-//! `--big-float-ink` for the text and the edge, and `--big-float-opacity`
-//! (92%). Under high contrast the plate is opaque and its edge the full ink.
+//! The colors are the theme's, the window's and for a popover the popover's,
+//! so what floats follows the desktop. A program that wants others picks a
+//! color scheme (`adw::StyleManager`) or gives its window another palette,
+//! never this material alone. It may set `--big-float-opacity` (92%) on the
+//! window or any ancestor; under high contrast the plate is opaque and its
+//! edge the full text color.
 //!
 //! A button in an island or a dock takes the `flat` class: a desktop theme
 //! that raises buttons leaves flat ones alone. A window button the program
@@ -60,8 +62,8 @@ mod tests {
         }
         headerbar button:not(.circular):not(.osd):focus-visible { outline: none; }";
     const COLORS: &str = "window.float-probe {
-        --big-float-color: rgb(0, 0, 255);
-        --big-float-ink: rgb(0, 255, 0);
+        --window-bg-color: rgb(0, 0, 255);
+        --window-fg-color: rgb(0, 255, 0);
         --big-float-opacity: 100%;
     }";
 
@@ -86,7 +88,7 @@ mod tests {
     }
 
     #[test]
-    fn plate_takes_program_colors_and_contrast() {
+    fn plate_takes_window_colors_and_contrast() {
         big_testkit::harness::require_gtk_test(|| {
             let dock = gtk::Box::builder()
                 .css_classes(["big-float", "big-float-dock"])
