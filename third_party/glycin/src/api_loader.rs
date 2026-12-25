@@ -17,6 +17,10 @@ use crate::pool::{Pool, PooledProcess, UsageTracker};
 use crate::util::spawn_detached;
 use crate::{ErrorCtx, config};
 
+/// What JPEG puts before the TIFF block, and some programs before it in a WebP
+/// or PNG chunk too.
+const EXIF_PREFIX: &[u8] = b"Exif\0\0";
+
 /// Image request builder
 #[derive(Debug)]
 pub struct Loader {
@@ -346,6 +350,12 @@ impl Image {
                 .metadata_exif
                 .as_ref()
                 .and_then(|x| x.get_full().ok())
+                .map(|mut x| {
+                    if x.starts_with(EXIF_PREFIX) {
+                        x.drain(..EXIF_PREFIX.len());
+                    }
+                    x
+                })
                 .and_then(|x| match gufo_exif::Exif::new(x) {
                     Err(err) => {
                         tracing::warn!("exif: Failed to parse data: {err:?}");

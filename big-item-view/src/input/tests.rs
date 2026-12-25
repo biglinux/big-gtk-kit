@@ -338,6 +338,113 @@ fn drag_offers_set_actions() {
     window.destroy();
 }
 
+/// The count takes no room of its own.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn dragged_items_show_a_picture() {
+    let (view, _selection, window) = shown_view();
+    let item = view.item_rect(1).expect("laid out");
+    let (one, shown) = view.imp().drag_picture(1, 1).expect("drawn");
+    let (many, _) = view.imp().drag_picture(1, 63).expect("drawn");
+    assert_eq!(one.intrinsic_width(), many.intrinsic_width());
+    assert_eq!(one.intrinsic_width(), shown.width().ceil() as i32);
+    assert!(shown.width() > 0.0 && shown.width() <= item.width());
+    let drawn = |picture: &gdk::Paintable| {
+        let snapshot = gtk::Snapshot::new();
+        picture.snapshot(&snapshot, 64.0, 64.0);
+        snapshot.to_node().expect("something is drawn").serialize()
+    };
+    assert_ne!(drawn(&one), drawn(&many), "the count is drawn");
+    window.destroy();
+}
+
+/// Pictures with a mark on their bottom end corner.
+struct Marked;
+
+impl ItemPresenter for Marked {
+    fn content(&self, _position: u32, _item: &glib::Object, out: &mut ItemContent) {
+        out.frame = crate::IconFrame::Cover;
+        out.title = "b".into();
+        out.badges = vec![crate::Badge {
+            corner: crate::Corner::BottomEnd,
+            fill: gdk::RGBA::RED,
+            glyph: crate::Glyph::Text("M".into()),
+        }];
+    }
+}
+
+/// Oracle: the margins, paddings and gaps [`Geometry::rows`] and
+/// [`Geometry::grid`] name.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn drag_picture_is_the_card() {
+    use gtk::TextDirection::{Ltr, Rtl};
+    for (geometry, direction) in [(Geometry::rows(16), Ltr), (Geometry::grid(100, 48), Rtl)] {
+        let grid = direction == Rtl;
+        let view = ItemView::new(Rc::new(Marked), geometry);
+        view.set_direction(direction);
+        let items = gtk::StringList::new(&["a", "b"]);
+        view.set_model(Some(&gtk::MultiSelection::new(Some(items))));
+        let window = gtk::Window::builder()
+            .default_width(400)
+            .default_height(300)
+            .child(&view)
+            .build();
+        window.present();
+        pump();
+
+        let item = view.item_rect(1).expect("laid out");
+        let (picture, shown) = view.imp().drag_picture(1, 2).expect("drawn");
+        let (name, line) = view.create_pango_layout(Some("b")).pixel_size();
+        let card = if grid {
+            let height = 6.0 + 48.0 + 4.0 + line as f32 + 6.0;
+            graphene::Rect::new(item.x() + 3.0, item.y() + 6.0, item.width() - 6.0, height)
+        } else {
+            let width = 4.0 + 16.0 + 8.0 + name as f32 + 4.0;
+            graphene::Rect::new(item.x() + 2.0, item.y(), width, item.height())
+        };
+        assert_eq!(shown, card);
+
+        let snapshot = gtk::Snapshot::new();
+        picture.snapshot(&snapshot, shown.width().into(), shown.height().into());
+        let node = snapshot.to_node().expect("something is drawn");
+        let count = if grid { 0.0 } else { shown.width() - 20.0 };
+        let drawn = String::from_utf8_lossy(&node.serialize()).into_owned();
+        assert!(
+            drawn.contains(&format!("outline: {count} 0 20 20 / 10;")),
+            "no count in the top end corner: {drawn}"
+        );
+        window.destroy();
+    }
+}
+
+/// An item that draws nothing is not dragged under an earlier item's picture.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn blank_item_clears_drag_picture() {
+    struct Blank;
+    impl ItemPresenter for Blank {
+        fn content(&self, _position: u32, _item: &glib::Object, _out: &mut ItemContent) {}
+
+        fn drag_content(&self, positions: &[u32]) -> Option<gdk::ContentProvider> {
+            Draggable.drag_content(positions)
+        }
+    }
+
+    let (view, _selection, window) = shown_view_of(Rc::new(Blank));
+    let source: gtk::DragSource = controller(&view);
+    let picture = gdk::Paintable::new_empty(8, 8);
+    source.set_icon(Some(&picture), 0, 0);
+    let earlier = picture.downgrade();
+    drop(picture);
+    assert!(earlier.upgrade().is_some());
+    let (x, y) = middle(&view, 1);
+    let content = source.emit_by_name::<Option<gdk::ContentProvider>>("prepare", &[&x, &y]);
+    assert!(content.is_some(), "the item can be dragged");
+    assert!(earlier.upgrade().is_none(), "an earlier picture is kept");
+    window.destroy();
+}
+
 /// Oracle: GTK's list widgets activate on a second press only when single
 /// click activation is off (`gtklistfactorywidget.c`).
 #[gtk::test]

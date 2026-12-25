@@ -924,7 +924,7 @@ fn install_drag_source(view: &ItemView) {
     let source = view.imp().drag_source.clone();
     source.set_actions(gdk::DragAction::COPY | gdk::DragAction::MOVE);
     let weak = view.downgrade();
-    source.connect_prepare(move |_, x, y| {
+    source.connect_prepare(move |source, x, y| {
         let view = weak.upgrade()?;
         let position = view.position_at(x, y)?;
         let model = view.model()?;
@@ -942,7 +942,22 @@ fn install_drag_source(view: &ItemView) {
             vec![position]
         };
         let presenter = view.imp().presenter.borrow().clone()?;
-        presenter.drag_content(&positions)
+        let content = presenter.drag_content(&positions)?;
+        match view.imp().drag_picture(position, positions.len()) {
+            Some((picture, shown)) => {
+                // Held by the spot that was pressed.
+                let hot = |at: f64, start: f32, length: f32| {
+                    (at as f32 - start).clamp(0.0, length).round() as i32
+                };
+                source.set_icon(
+                    Some(&picture),
+                    hot(x, shown.x(), shown.width()),
+                    hot(y, shown.y(), shown.height()),
+                );
+            }
+            None => source.set_icon(None::<&gdk::Paintable>, 0, 0),
+        }
+        Some(content)
     });
     let weak = view.downgrade();
     source.connect_drag_begin(move |_, _| {
@@ -951,6 +966,8 @@ fn install_drag_source(view: &ItemView) {
             view.imp().pending.set(None);
         }
     });
+    // Drawn again at each drag, so not kept between them.
+    source.connect_drag_end(|source, _, _| source.set_icon(None::<&gdk::Paintable>, 0, 0));
     view.add_controller(source);
 }
 

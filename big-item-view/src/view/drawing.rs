@@ -132,6 +132,37 @@ impl imp::ItemView {
         }
     }
 
+    /// What follows the pointer while `count` items are dragged by the one at
+    /// `position`: the card it is drawn on ([`draw::card`]), with how many go
+    /// with it, and where that card is in the view.
+    pub(crate) fn drag_picture(
+        &self,
+        position: u32,
+        count: usize,
+    ) -> Option<(gdk::Paintable, graphene::Rect)> {
+        let obj = self.obj();
+        let item = obj.item_rect(position)?;
+        let node = self.item_node(position, (item.width(), item.height()))?;
+        let card = obj.drawn_areas(position)?.pop()?;
+        let snapshot = gtk::Snapshot::new();
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(
+            item.x() - card.x(),
+            item.y() - card.y(),
+        ));
+        snapshot.append_node(&node);
+        snapshot.restore();
+        if count > 1 {
+            let context = self.probes.borrow().as_ref()?.title_context();
+            let rtl = obj.direction() == gtk::TextDirection::Rtl;
+            let palette = self.palette.borrow();
+            let shown = (card.width(), card.height());
+            draw::drag_count(&snapshot, &context, &palette, shown, count, rtl);
+        }
+        let size = graphene::Size::new(card.width(), card.height());
+        Some((snapshot.to_paintable(Some(&size))?, card))
+    }
+
     /// The item's node, from the cache or drawn now.
     pub(super) fn item_node(&self, position: u32, size: (f32, f32)) -> Option<gsk::RenderNode> {
         let model = self.model()?;

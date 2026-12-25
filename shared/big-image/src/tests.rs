@@ -358,6 +358,20 @@ fn cicp_source_reports_its_profile() {
     ));
 }
 
+/// The fixture is a 16x8 lossless WebP whose EXIF chunk starts with JPEG's
+/// `Exif\0\0` and says Orientation 6, a quarter turn.
+#[test]
+fn prefixed_exif_turns_the_picture() {
+    let path = write_temp(
+        "turned.webp",
+        include_bytes!("../tests/fixtures/turned.webp"),
+    );
+    let decoded = decode_rgba_sandboxed(&BigImageSpec::bounded(&path, 16, 16));
+    let _ = std::fs::remove_file(&path);
+    let image = decoded.expect("decodes");
+    assert_eq!((image.width, image.height), (8, 16));
+}
+
 /// A PQ picture keeps its 16 bits and its color state, at its own size and
 /// shrunk. The fixture is a 288×162 lossless 10-bit AVIF, BT.2020 and PQ:
 /// nine 32-pixel bars of the 10-bit codes in `BARS`, encoded by avifenc from
