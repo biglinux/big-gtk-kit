@@ -23,7 +23,8 @@
 //! A button in an island or a dock takes the `flat` class: a desktop theme
 //! that raises buttons leaves flat ones alone. A window button the program
 //! draws itself adds `big-media-window-control` and keeps the theme's finish,
-//! as every window's do.
+//! as every window's do. The header bar's buttons are its children, or in a
+//! box or a menu button that is: deeper ones keep the theme's look.
 
 /// The distance in pixels between the window's edge and what floats in it.
 pub const EDGE_PX: i32 = 12;
@@ -151,6 +152,42 @@ mod tests {
             assert!(big_testkit::harness::pump_until(
                 || pixel(&island, 24, 2) == [0, 0, 255, 255]
             ));
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn popover_in_header_keeps_theme_buttons() {
+        big_testkit::harness::require_gtk_test(|| {
+            crate::css::install(RELIEF, gtk::STYLE_PROVIDER_PRIORITY_USER);
+            let button = gtk::Button::builder()
+                .css_classes(["flat"])
+                .width_request(40)
+                .height_request(40)
+                .build();
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            content.append(&button);
+            let popover = gtk::Popover::builder().child(&content).build();
+            let menu = gtk::MenuButton::builder()
+                .css_classes(["flat"])
+                .popover(&popover)
+                .build();
+            let pills = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            pills.append(&menu);
+            let header = crate::window_handle::header_bar(
+                adw::HeaderBar::builder()
+                    .show_title(false)
+                    .css_classes(["big-float-header", "big-float-islands"]),
+            );
+            header.pack_end(&pills);
+            let window = shown(&header);
+            popover.popup();
+            assert!(big_testkit::harness::pump_frame(&button));
+            assert_eq!(pixel(&button, 20, 20)[3], 255, "the theme's face");
+            assert_eq!(pixel(&button, 3, 3)[3], 255, "the theme's corners");
+            let face = menu.first_child().expect("the menu button's face");
+            let middle = face.width() / 2;
+            assert_eq!(pixel(&face, middle, 1)[3], 0, "flat in the bar");
             window.destroy();
         });
     }

@@ -4,7 +4,7 @@
 /* Controls floating over a picture, documented in `floating.rs`. The program
    gives the opacity alone; this sheet sits below the program's own. */
 
-.big-float,
+.big-float:not(popover),
 headerbar.big-float-islands > windowhandle > box > widget > box.start,
 headerbar.big-float-islands > windowhandle > box > widget > box.end,
 headerbar.big-float-islands > windowhandle > box > widget > .title,
@@ -18,12 +18,6 @@ popover.big-float > contents {
   color: var(--popover-fg-color);
   background-color: color-mix(in srgb, var(--popover-bg-color) var(--big-float-opacity, 92%), transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
-}
-
-/* The popover's own node would draw a second plate behind its contents. */
-popover.big-float {
-  background: none;
-  box-shadow: none;
 }
 
 .big-float-island,
@@ -47,7 +41,10 @@ headerbar.big-float-islands > windowhandle > box {
   padding: 12px 12px 0 12px;
 }
 
-headerbar.big-float-islands button {
+headerbar.big-float-islands > windowhandle > box > widget > box > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > menubutton > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > menubutton > button {
   border-radius: 9999px;
 }
 
@@ -57,7 +54,7 @@ headerbar.big-float-islands button {
 }
 
 @media (prefers-contrast: more) {
-  .big-float,
+  .big-float:not(popover),
   headerbar.big-float-islands > windowhandle > box > widget > box.start,
   headerbar.big-float-islands > windowhandle > box > widget > box.end,
   headerbar.big-float-islands > windowhandle > box > widget > .title,
