@@ -966,8 +966,6 @@ fn install_drag_source(view: &ItemView) {
             view.imp().pending.set(None);
         }
     });
-    // The icon GTK moves back after a refused drop holds the picture itself.
-    source.connect_drag_end(|source, _, _| source.set_icon(None::<&gdk::Paintable>, 0, 0));
     view.add_controller(source);
 }
 
