@@ -359,6 +359,142 @@ fn dragged_items_show_a_picture() {
     window.destroy();
 }
 
+/// Every item stands in for a picture, framed this way.
+struct Framed(crate::IconFrame);
+
+impl ItemPresenter for Framed {
+    fn content(&self, _position: u32, _item: &glib::Object, out: &mut ItemContent) {
+        out.frame = self.0;
+        out.title = "b".into();
+    }
+}
+
+/// A count of any length is drawn whole, on the end corner of the picture.
+fn assert_count_whole(view: &ItemView, case: &str) {
+    for count in [2, 123_456] {
+        let (picture, shown) = view.imp().drag_picture(1, count).expect("drawn");
+        let snapshot = gtk::Snapshot::new();
+        picture.snapshot(&snapshot, shown.width().into(), shown.height().into());
+        let drawn = snapshot.to_node().expect("something is drawn");
+        // GTK clips a paintable whose drawing passes its size.
+        assert!(!drawn.is::<gtk::gsk::ClipNode>(), "{case}: {count} is cut");
+        let drawn = drawn.bounds();
+        let corner = if view.direction() == gtk::TextDirection::Rtl {
+            drawn.x()
+        } else {
+            shown.width() - drawn.x() - drawn.width()
+        };
+        assert_eq!(corner, 0.0, "{case}: {count} is off its corner");
+    }
+}
+
+/// The picture starts where the item draws its own, whatever pushes that in,
+/// and a count of any length is whole on its end corner.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn drag_picture_follows_the_drawing() {
+    use crate::IconFrame::{Cover, Fill};
+    use gtk::TextDirection::{Ltr, Rtl};
+    let rows = || Geometry::rows(16);
+    let small = || Geometry {
+        title_lines: 0,
+        ..Geometry::grid(40, 16)
+    };
+    // The last two: how far inside the item's left and right edges what is
+    // shown lies. A row's picture starts past its margin of 2 and padding of 4,
+    // a filling one past the margin alone, and a tree's root 16 further in; a
+    // cell 40 wide centers its picture of 16.
+    let table = [
+        ("row", Cover, rows(), false, Ltr, 6.0, 6.0),
+        ("tree row", Cover, rows(), true, Ltr, 22.0, 6.0),
+        ("mirrored tree row", Cover, rows(), true, Rtl, 6.0, 22.0),
+        ("filled row", Fill, rows(), false, Ltr, 2.0, 6.0),
+        ("small icon", Cover, small(), false, Ltr, 12.0, 12.0),
+        ("mirrored icon", Cover, small(), false, Rtl, 12.0, 12.0),
+    ];
+    let room = crate::draw::DRAG_COUNT / 2.0;
+    for (case, frame, geometry, in_tree, direction, left, right) in table {
+        let view = ItemView::new(Rc::new(Framed(frame)), geometry);
+        view.set_direction(direction);
+        let model: gtk::gio::ListModel = if in_tree {
+            tree().upcast()
+        } else {
+            gtk::StringList::new(&["a", "b"]).upcast()
+        };
+        view.set_model(Some(&gtk::MultiSelection::new(Some(model))));
+        let window = gtk::Window::builder()
+            .default_width(400)
+            .default_height(300)
+            .child(&view)
+            .build();
+        window.present();
+        pump();
+        let item = view.item_rect(1).expect("laid out");
+        let (_, shown) = view.imp().drag_picture(1, 1).expect("drawn");
+        assert_eq!(
+            (
+                shown.x() + room - item.x(),
+                item.x() + item.width() - (shown.x() + shown.width() - room),
+            ),
+            (left, right),
+            "{case}"
+        );
+        assert_count_whole(&view, case);
+        window.destroy();
+    }
+}
+
+/// The drag source keeps no picture once the drag is over, nor an earlier one
+/// for an item that draws nothing.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn drag_source_drops_its_picture() {
+    /// Draws nothing.
+    struct Blank;
+    impl ItemPresenter for Blank {
+        fn content(&self, _position: u32, _item: &glib::Object, _out: &mut ItemContent) {}
+
+        fn drag_content(&self, positions: &[u32]) -> Option<gdk::ContentProvider> {
+            Draggable.drag_content(positions)
+        }
+    }
+
+    let (view, _selection, window) = shown_view_of(Rc::new(Blank));
+    let source: gtk::DragSource = controller(&view);
+    let held = || {
+        let picture = gdk::Paintable::new_empty(8, 8);
+        source.set_icon(Some(&picture), 0, 0);
+        picture.downgrade()
+    };
+
+    let earlier = held();
+    assert!(earlier.upgrade().is_some());
+    let (x, y) = middle(&view, 1);
+    let content = source.emit_by_name::<Option<gdk::ContentProvider>>("prepare", &[&x, &y]);
+    assert!(content.is_some(), "the item can be dragged");
+    assert!(earlier.upgrade().is_none(), "an earlier picture is kept");
+
+    let dragged = held();
+    let pointer = view
+        .display()
+        .default_seat()
+        .and_then(|seat| seat.pointer())
+        .expect("the display has a pointer");
+    let drag = gdk::Drag::begin(
+        &window.surface().expect("shown"),
+        &pointer,
+        &gdk::ContentProvider::for_value(&"b".to_value()),
+        gdk::DragAction::COPY,
+        0.0,
+        0.0,
+    )
+    .expect("a drag starts");
+    source.emit_by_name::<()>("drag-end", &[&drag, &false]);
+    assert!(dragged.upgrade().is_none(), "the picture outlives the drag");
+    drag.drop_done(false);
+    window.destroy();
+}
+
 /// Oracle: GTK's list widgets activate on a second press only when single
 /// click activation is off (`gtklistfactorywidget.c`).
 #[gtk::test]

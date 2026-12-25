@@ -943,19 +943,19 @@ fn install_drag_source(view: &ItemView) {
         };
         let presenter = view.imp().presenter.borrow().clone()?;
         let content = presenter.drag_content(&positions)?;
-        if let (Some((picture, shown)), Some(item)) = (
-            view.imp().drag_picture(position, positions.len()),
-            view.item_rect(position),
-        ) {
-            // Held by the spot that was pressed.
-            let hot = |at: f64, start: f32, length: f32| {
-                (at as f32 - start).clamp(0.0, length).round() as i32
-            };
-            source.set_icon(
-                Some(&picture),
-                hot(x, item.x() + shown.x(), shown.width()),
-                hot(y, item.y() + shown.y(), shown.height()),
-            );
+        match view.imp().drag_picture(position, positions.len()) {
+            Some((picture, shown)) => {
+                // Held by the spot that was pressed.
+                let hot = |at: f64, start: f32, length: f32| {
+                    (at as f32 - start).clamp(0.0, length).round() as i32
+                };
+                source.set_icon(
+                    Some(&picture),
+                    hot(x, shown.x(), shown.width()),
+                    hot(y, shown.y(), shown.height()),
+                );
+            }
+            None => source.set_icon(None::<&gdk::Paintable>, 0, 0),
         }
         Some(content)
     });
@@ -966,6 +966,8 @@ fn install_drag_source(view: &ItemView) {
             view.imp().pending.set(None);
         }
     });
+    // The icon GTK moves back after a refused drop holds the picture itself.
+    source.connect_drag_end(|source, _, _| source.set_icon(None::<&gdk::Paintable>, 0, 0));
     view.add_controller(source);
 }
 
