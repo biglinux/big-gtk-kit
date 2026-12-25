@@ -74,6 +74,13 @@ mod tests {
         big_testkit::harness::painted_pixel_at(widget, bounds.x() as i32 + x, bounds.y() as i32 + y)
     }
 
+    /// The middle of `inner` from the corner of `outer`.
+    fn middle_of(inner: &impl IsA<gtk::Widget>, outer: &impl IsA<gtk::Widget>) -> (i32, i32) {
+        let bounds = inner.compute_bounds(outer).expect("both in one window");
+        let middle = bounds.center();
+        (middle.x() as i32, middle.y() as i32)
+    }
+
     fn shown(child: &impl IsA<gtk::Widget>) -> gtk::Window {
         adw::init().expect("libadwaita");
         big_testkit::harness::disable_animations();
@@ -179,10 +186,20 @@ mod tests {
             );
 
             header.add_css_class("big-float-islands");
+            header.set_title_widget(Some(&gtk::Box::builder().width_request(80).build()));
+            header.set_show_title(true);
+            let title = header.title_widget().expect("a title of the program's own");
+            assert!(big_testkit::harness::pump_until(
+                || pixel(&title, 24, 4) == [0, 0, 255, 255]
+            ));
             let island = slot.parent().expect("the start of the bar");
             assert!(big_testkit::harness::pump_until(
                 || pixel(&island, 24, 2) == [0, 0, 255, 255]
             ));
+            header.set_state_flags(gtk::StateFlags::BACKDROP, false);
+            let (x, y) = middle_of(&title, &header);
+            big_testkit::harness::pump_frame(&header);
+            assert_eq!(pixel(&header, x, y), [0, 0, 255, 255], "inactive");
             window.destroy();
         });
     }
