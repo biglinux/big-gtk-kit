@@ -198,7 +198,7 @@ mod tests {
             ));
             header.set_state_flags(gtk::StateFlags::BACKDROP, false);
             let (x, y) = middle_of(&title, &header);
-            big_testkit::harness::pump_frame(&header);
+            assert!(big_testkit::harness::pump_frame(&header));
             assert_eq!(pixel(&header, x, y), [0, 0, 255, 255], "inactive");
             window.destroy();
         });
