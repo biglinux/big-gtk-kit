@@ -156,7 +156,8 @@ impl imp::ItemView {
             let context = self.probes.borrow().as_ref()?.title_context();
             let rtl = obj.direction() == gtk::TextDirection::Rtl;
             let palette = self.palette.borrow();
-            draw::drag_count(&snapshot, &context, &palette, card.width(), count, rtl);
+            let shown = (card.width(), card.height());
+            draw::drag_count(&snapshot, &context, &palette, shown, count, rtl);
         }
         let size = graphene::Size::new(card.width(), card.height());
         Some((snapshot.to_paintable(Some(&size))?, card))

@@ -1309,13 +1309,13 @@ fn draw_badge(snapshot: &gtk::Snapshot, item: &Item<'_>, icon: &graphene::Rect, 
 /// How tall the count of dragged items is.
 const DRAG_COUNT: f32 = 20.0;
 
-/// How many items are dragged, in the top end corner of a picture `shown` wide,
-/// where it fits.
+/// How many items are dragged, in the top end corner of a picture of the size
+/// `shown`, where it fits.
 pub(crate) fn drag_count(
     snapshot: &gtk::Snapshot,
     context: &pango::Context,
     palette: &Palette,
-    shown: f32,
+    shown: (f32, f32),
     count: usize,
     rtl: bool,
 ) {
@@ -1327,10 +1327,10 @@ pub(crate) fn drag_count(
     layout.set_text(&count.to_string());
     let (_, words) = layout.pixel_extents();
     let width = (words.width() as f32 + DRAG_COUNT * 0.6).max(DRAG_COUNT);
-    if width > shown {
+    if width > shown.0 || DRAG_COUNT > shown.1 {
         return;
     }
-    let x = if rtl { 0.0 } else { shown - width };
+    let x = if rtl { 0.0 } else { shown.0 - width };
     let pill = graphene::Rect::new(x, 0.0, width, DRAG_COUNT);
     snapshot.push_rounded_clip(&rounded(&pill, DRAG_COUNT / 2.0));
     snapshot.append_color(&palette.get(Role::Accent), &pill);
