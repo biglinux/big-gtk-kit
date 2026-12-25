@@ -4,8 +4,8 @@ GTK4 building blocks shared by the BigLinux Rust programs, the crates those
 programs are built on (`shared/`), and the tools that check them. A piece of
 the `big-gtk-kit` crate enters only when it is GTK-generic, used by more than
 one program or backed by a measurement, and it depends on GTK, libadwaita and
-a few small crates (gdk4-wayland on Linux, futures-channel, log), never on code
-of any application.
+a few small crates (cairo-rs, gdk4-wayland on Linux, futures-channel, log),
+never on code of any application.
 
 When GTK or libadwaita gets something wrong, the kit works around it with a
 different way of doing the same thing; its code never relies on a patched
@@ -263,8 +263,9 @@ and the tools' own checks.
 `tools/headless-gate.sh` runs the tests in a private KWin session with a home
 of its own. The ignored tests take the activation, so they run one at a time;
 seven read the AT-SPI bridge, and `mount_change_is_seen` runs under
-`unshare -rm`, which needs unprivileged user namespaces. rustdoc runs the doc
-tests from `TMPDIR`, which must allow execution.
+`unshare -rm`, which needs unprivileged user namespaces. The print preview's test
+reads its pages with poppler's `pdfinfo`. rustdoc runs the doc tests from
+`TMPDIR`, which must allow execution.
 
 Three tests of big-os-kit's document storage need the machine to offer what
 they check is kept, and fail saying what is missing: the user in a second group

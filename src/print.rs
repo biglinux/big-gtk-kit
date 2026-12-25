@@ -14,6 +14,10 @@ use gtk::{cairo, gio, glib};
 /// Answer the Preview button of `operation`'s dialog with the pages as a PDF in
 /// the person's document viewer; `failed` hears why it could not be shown.
 ///
+/// The preview has one page a sheet, in reading order, whatever the dialog's pages
+/// per side, reverse and odd or even sheets. The PDF a viewer opened stays in the
+/// temporary directory.
+///
 /// GTK 4.24's own preview releases its surface twice when the operation runs
 /// without blocking, which aborts the program.
 pub fn preview_in_viewer(operation: &gtk::PrintOperation, failed: impl Fn(&str) + 'static) {
@@ -52,9 +56,10 @@ fn draw_preview(
 ) {
     let preview: Rc<RefCell<Option<Preview>>> = Rc::default();
     let drawn = Rc::new(drawn);
+    let asked: Rc<RefCell<Option<gtk::PrintSettings>>> = Rc::default();
     operation.connect_preview({
-        let preview = Rc::clone(&preview);
-        move |_, _, context, parent| {
+        let (preview, asked) = (Rc::clone(&preview), Rc::clone(&asked));
+        move |operation, _, context, parent| {
             let setup = context.page_setup();
             let pages = cairo::PdfSurface::for_stream(
                 setup.paper_width(gtk::Unit::Points),
@@ -69,6 +74,14 @@ fn draw_preview(
                 }
             };
             context.set_cairo_context(&cairo, 72.0, 72.0);
+            // `render_page` draws every page in the first place of the first sheet
+            // when a sheet has several. GTK reads the settings after this handler.
+            if let Some(settings) = operation.print_settings() {
+                let single = settings.copy();
+                single.set_number_up(1);
+                operation.set_print_settings(Some(&single));
+                asked.replace(Some(settings));
+            }
             let window = glib::WeakRef::new();
             window.set(parent);
             preview.replace(Some(Preview {
@@ -76,6 +89,19 @@ fn draw_preview(
                 parent: window,
             }));
             true
+        }
+    });
+    operation.connect_begin_print(move |operation, _| {
+        if let Some(settings) = asked.take() {
+            operation.set_print_settings(Some(&settings));
+        }
+    });
+    operation.connect_done({
+        let preview = Rc::clone(&preview);
+        move |_, result| {
+            if result != gtk::PrintOperationResult::Apply {
+                preview.take();
+            }
         }
     });
     operation.connect_got_page_size({
@@ -152,29 +178,17 @@ mod tests {
     use super::*;
     use crate::testing::init;
 
-    /// The person's print is not blocking, which is where GTK's own preview aborts.
-    #[gtk::test]
-    #[ignore = "needs a display"]
-    fn preview_draws_every_page() {
-        init();
-        let operation = gtk::PrintOperation::new();
-        operation.set_n_pages(3);
+    /// Preview `operation` without blocking, which is where GTK's own preview
+    /// aborts, until it is done.
+    fn previewed(operation: &gtk::PrintOperation) -> Option<Result<PathBuf, String>> {
         operation.set_allow_async(true);
-        let setup = gtk::PageSetup::new();
-        setup.set_orientation(gtk::PageOrientation::Landscape);
-        operation.set_default_page_setup(Some(&setup));
-        operation.connect_draw_page(|_, context, _| {
-            let cairo = context.cairo_context();
-            cairo.rectangle(0.0, 0.0, context.width(), context.height());
-            cairo.fill().expect("a page to draw on");
-        });
         let ended = Rc::new(Cell::new(false));
         operation.connect_done({
             let ended = Rc::clone(&ended);
             move |_, _| ended.set(true)
         });
         let kept = Rc::new(RefCell::new(None));
-        draw_preview(&operation, {
+        draw_preview(operation, {
             let kept = Rc::clone(&kept);
             move |drawn, _| {
                 kept.replace(Some(drawn));
@@ -185,13 +199,41 @@ mod tests {
             .expect("the preview starts");
         let context = glib::MainContext::default();
         let start = std::time::Instant::now();
-        while (kept.borrow().is_none() || !ended.get()) && start.elapsed().as_secs() < 10 {
+        while !ended.get() && start.elapsed().as_secs() < 10 {
             context.iteration(false);
         }
-        let path = kept.take().expect("the pages were drawn").expect("a file");
+        assert!(ended.get(), "the operation never ended");
+        // The file is written after the operation ends.
+        let end = std::time::Instant::now();
+        while kept.borrow().is_none() && end.elapsed().as_millis() < 1000 {
+            context.iteration(false);
+        }
+        kept.take()
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn preview_draws_every_page() {
+        init();
+        let operation = gtk::PrintOperation::new();
+        operation.set_n_pages(3);
+        let settings = gtk::PrintSettings::new();
+        settings.set_number_up(2);
+        operation.set_print_settings(Some(&settings));
+        let setup = gtk::PageSetup::new();
+        setup.set_orientation(gtk::PageOrientation::Landscape);
+        operation.set_default_page_setup(Some(&setup));
+        operation.connect_draw_page(|_, context, _| {
+            let cairo = context.cairo_context();
+            cairo.rectangle(0.0, 0.0, context.width(), context.height());
+            cairo.fill().expect("a page to draw on");
+        });
+        let path = previewed(&operation)
+            .expect("the pages were drawn")
+            .expect("a file");
+        assert_eq!(operation.print_settings(), Some(settings));
         let info = std::process::Command::new("pdfinfo").arg(&path).output();
         std::fs::remove_file(&path).expect("the file is ours");
-        assert!(ended.get(), "the operation never ended");
         let info = String::from_utf8(info.expect("poppler's pdfinfo").stdout).expect("text");
         let field = |name: &str| {
             let line = info.lines().find_map(|line| line.strip_prefix(name));
@@ -204,5 +246,15 @@ mod tests {
             .filter_map(|word| word.parse().ok())
             .collect();
         assert!(size[0] > size[1], "a page on its side: {size:?}");
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn cancelled_preview_opens_nothing() {
+        init();
+        let operation = gtk::PrintOperation::new();
+        operation.set_n_pages(3);
+        operation.connect_draw_page(|operation, _, _| operation.cancel());
+        assert_eq!(previewed(&operation), None);
     }
 }
