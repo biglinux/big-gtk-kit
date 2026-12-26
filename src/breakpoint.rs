@@ -110,7 +110,11 @@ const DRAWN_FOR_POINTS: f64 = 11.0;
 /// Keep the `sp` lengths of `breakpoint`'s condition in step with the size of
 /// the interface font while `owner` lives.
 fn follow_font_size(owner: &gtk::Widget, breakpoint: &adw::Breakpoint) {
-    let Some(condition) = breakpoint.condition().map(|it| it.to_str()) else {
+    let Some(condition) = breakpoint
+        .condition()
+        .map(|it| it.to_str())
+        .filter(|it| with_grown_lengths(it, 2.0) != it.as_str())
+    else {
         return;
     };
     let fit = move |breakpoint: &adw::Breakpoint, settings: &gtk::Settings| {
