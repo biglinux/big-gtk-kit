@@ -191,7 +191,7 @@ mod imp {
     use gtk::glib;
 
     #[derive(Default)]
-    pub struct PassedRow;
+    pub(super) struct PassedRow;
 
     #[glib::object_subclass]
     impl ObjectSubclass for PassedRow {
@@ -211,7 +211,7 @@ mod imp {
                 _ => None,
             };
             std::iter::successors(after(self.obj().upcast_ref()), after)
-                .any(|row| row.is_visible() && row.child_focus(direction))
+                .any(|row| row.child_focus(direction))
         }
     }
     impl ListBoxRowImpl for PassedRow {}
@@ -220,7 +220,7 @@ mod imp {
 
 gtk::glib::wrapper! {
     /// A list row there to read, which the keyboard passes.
-    pub struct PassedRow(ObjectSubclass<imp::PassedRow>)
+    struct PassedRow(ObjectSubclass<imp::PassedRow>)
         @extends adw::PreferencesRow, gtk::ListBoxRow, gtk::Widget,
         @implements gtk::Accessible, gtk::Actionable, gtk::Buildable, gtk::ConstraintTarget;
 }
