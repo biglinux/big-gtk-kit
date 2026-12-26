@@ -1173,17 +1173,17 @@ fn opened_by(
     opened.take()
 }
 
-/// With no change to the model, a press that slipped a few pixels onto the
-/// next item opens that one.
+/// A press that slipped a few pixels onto the next item opens the one it
+/// pressed and selected.
 #[gtk::test]
 #[ignore = "needs a display"]
-fn slipped_press_opens_item_under_release() {
+fn slipped_press_opens_pressed_item() {
     let border = |view: &ItemView| {
         let next = view.item_rect(2).expect("the next item");
         let (x, top) = (f64::from(next.x()) + 40.0, f64::from(next.y()));
         ((x, top - 2.0), (x, top + 2.0))
     };
-    assert_eq!(opened_by(false, |_, _| {}, border), [2]);
+    assert_eq!(opened_by(false, |_, _| {}, border), [1]);
 }
 
 /// A press dragged onto another item is given up, as on a button.

@@ -312,6 +312,7 @@ fn primary_pressed(
     imp.pending.set(None);
     let pressed = position.and_then(|position| view.model()?.item(position));
     imp.press_item.set(pressed.as_ref());
+    imp.press_position.set(position);
     imp.press_point.set((x, y));
     imp.press_disturbed.set(false);
     let Some(position) = position else {
@@ -418,24 +419,23 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
     disturbed |= imp.press_disturbed.replace(false);
     let pressed = imp.press_item.upgrade();
     imp.press_item.set(None);
-    // A hand's tremor may slip onto the next item; a press dragged further
-    // than that opens nothing but the item it landed on.
+    // A hand's tremor may slip off the item it pressed, which opens all the
+    // same; a press dragged further opens it only when released over it.
     let (press_x, press_y) = imp.press_point.get();
     let dragged = view.drag_check_threshold(press_x as i32, press_y as i32, x as i32, y as i32);
-    let opens = |position: u32| {
-        (!disturbed && !dragged)
-            || pressed.as_ref().is_some_and(|pressed| {
-                view.model().and_then(|model| model.item(position)).as_ref() == Some(pressed)
-            })
-    };
+    let opened = view
+        .position_at(x, y)
+        .filter(|position| {
+            pressed.is_some() && view.model().and_then(|model| model.item(*position)) == pressed
+        })
+        .or_else(|| imp.press_position.get().filter(|_| !disturbed && !dragged));
     let (ctrl, shift) = modifiers(gesture);
     if imp.single_click.get()
         && !imp.toggle_selection.get()
         && n_press == 1
         && !ctrl
         && !shift
-        && let Some(position) = view.position_at(x, y)
-        && opens(position)
+        && let Some(position) = opened
         && !on_tick(view, position, x, y)
         && row_control_at(view, position, x, y).is_none()
         && item_control_at(view, position, x, y).is_none()

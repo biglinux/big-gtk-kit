@@ -73,10 +73,11 @@ pub struct ItemView {
     pub(crate) offset_after_layout: Cell<Option<f64>>,
     pub(crate) band: Cell<Option<layout::Rect>>,
     pub(crate) pending: Cell<Option<Pending>>,
-    /// The item the last primary press landed on, where in the view, and
-    /// whether the model changed since, after which a release opens only that
-    /// same item.
+    /// The item the last primary press landed on, its position then, where in
+    /// the view, and whether the model changed since, after which a release
+    /// opens only that same item.
     pub(crate) press_item: glib::WeakRef<glib::Object>,
+    pub(crate) press_position: Cell<Option<u32>>,
     pub(crate) press_point: Cell<(f64, f64)>,
     pub(crate) press_disturbed: Cell<bool>,
     pub(crate) single_click: Cell<bool>,
@@ -170,6 +171,7 @@ impl Default for ItemView {
             band: Cell::new(None),
             pending: Cell::new(None),
             press_item: glib::WeakRef::new(),
+            press_position: Cell::new(None),
             press_point: Cell::default(),
             press_disturbed: Cell::new(false),
             single_click: Cell::new(false),
