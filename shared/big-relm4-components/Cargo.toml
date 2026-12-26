@@ -28,7 +28,7 @@ gtk.workspace = true
 relm4.workspace = true
 # Icons and illustrations decoded in the image sandbox.
 big-image = { workspace = true }
-big-os-kit = { workspace = true }
+big-os-kit = { workspace = true, features = ["text-fold"] }
 
 [dev-dependencies]
 big-testkit = { workspace = true }

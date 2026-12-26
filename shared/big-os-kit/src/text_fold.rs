@@ -19,6 +19,10 @@ pub fn fold(text: &str) -> String {
 /// `text` with its accents taken off and its case kept: "Cássia" is "Cassia".
 #[must_use]
 pub fn without_accents(text: &str) -> String {
+    // A search folds every name of a list at each key.
+    if text.is_ascii() {
+        return text.to_owned();
+    }
     // `Default` is canonical decomposition (NFD): "ç" becomes "c" and a
     // combining cedilla, which is dropped below.
     glib::normalize(text, glib::NormalizeMode::Default)
