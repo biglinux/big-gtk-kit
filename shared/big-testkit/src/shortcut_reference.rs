@@ -158,6 +158,8 @@ struct Language {
     action: &'static str,
     keys: &'static str,
     or: &'static str,
+    /// Keys with a name of their own; the others read as keyboards print them.
+    names: &'static [(&'static str, &'static str)],
 }
 
 const LANGUAGES: [Language; 2] = [
@@ -167,6 +169,7 @@ const LANGUAGES: [Language; 2] = [
         action: "Action",
         keys: "Keys",
         or: "or",
+        names: &[("space", "Space"), ("Above_Tab", "Key above Tab")],
     },
     Language {
         dir: "pt-BR",
@@ -174,6 +177,7 @@ const LANGUAGES: [Language; 2] = [
         action: "Ação",
         keys: "Teclas",
         or: "ou",
+        names: &[("space", "Espaço"), ("Above_Tab", "Tecla acima do Tab")],
     },
 ];
 
@@ -255,7 +259,7 @@ fn render(
             // spellings of one key print once.
             let mut labels: Vec<String> = Vec::new();
             for key in row.keys.iter().filter(|key| !key.contains("KP_")) {
-                let label = key_label(key);
+                let label = key_label(key, language);
                 if !labels.contains(&label) {
                     labels.push(label);
                 }
@@ -281,9 +285,9 @@ fn render(
     out
 }
 
-/// A key as a keyboard prints it: `<Primary><Shift>p` and `Ctrl+Shift+p` both
-/// give `Ctrl+Shift+P`.
-fn key_label(spec: &str) -> String {
+/// A key as a keyboard prints it, or as `language` names it: `<Primary><Shift>p`
+/// and `Ctrl+Shift+p` both give `Ctrl+Shift+P`.
+fn key_label(spec: &str, language: &Language) -> String {
     let (mut modifiers, key): (Vec<&str>, &str) = if spec.starts_with('<') {
         let end = spec.rfind('>').map_or(0, |at| at + 1);
         (
@@ -315,7 +319,14 @@ fn key_label(spec: &str) -> String {
         });
         label.push('+');
     }
-    label.push_str(&key_name(key));
+    let named = language
+        .names
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(key));
+    match named {
+        Some((_, name)) => label.push_str(name),
+        None => label.push_str(&key_name(key)),
+    }
     label
 }
 
@@ -323,6 +334,7 @@ fn key_name(key: &str) -> String {
     match key {
         "Return" => "Enter".into(),
         "Escape" => "Esc".into(),
+        "BackSpace" => "Backspace".into(),
         "Left" => "←".into(),
         "Right" => "→".into(),
         "Up" => "↑".into(),
@@ -437,15 +449,18 @@ mod tests {
 
     #[test]
     fn key_labels_read_like_keycaps() {
-        assert_eq!(key_label("<Primary><Shift>p"), "Ctrl+Shift+P");
-        assert_eq!(key_label("<Control>question"), "Ctrl+?");
-        assert_eq!(key_label("Super+Shift+Print"), "Super+Shift+Print");
-        assert_eq!(key_label("<Alt>Page_Down"), "Alt+Page Down");
-        assert_eq!(key_label("Super"), "Super");
-        assert_eq!(key_label("Super+1…9"), "Super+1…9");
-        assert_eq!(key_label("<Control>period"), "Ctrl+.");
-        assert_eq!(key_label("<Control><Shift>braceleft"), "Ctrl+Shift+[");
-        assert_eq!(key_label("<Control><Shift>braceright"), "Ctrl+Shift+]");
+        let keycaps = |spec| key_label(spec, &LANGUAGES[0]);
+        assert_eq!(keycaps("<Primary><Shift>p"), "Ctrl+Shift+P");
+        assert_eq!(keycaps("<Control>question"), "Ctrl+?");
+        assert_eq!(keycaps("Super+Shift+Print"), "Super+Shift+Print");
+        assert_eq!(keycaps("<Alt>Page_Down"), "Alt+Page Down");
+        assert_eq!(keycaps("Super"), "Super");
+        assert_eq!(keycaps("Super+1…9"), "Super+1…9");
+        assert_eq!(keycaps("<Control>period"), "Ctrl+.");
+        assert_eq!(keycaps("<Control><Shift>braceleft"), "Ctrl+Shift+[");
+        assert_eq!(keycaps("<Control><Shift>braceright"), "Ctrl+Shift+]");
+        assert_eq!(key_label("<Alt>space", &LANGUAGES[1]), "Alt+Espaço");
+        assert_eq!(key_label("Super+Delete", &LANGUAGES[1]), "Super+Delete");
     }
 
     #[test]
