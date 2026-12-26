@@ -3,6 +3,8 @@
 
 //! The window in use, and the accelerators of products that share one process.
 
+use std::cell::RefCell;
+
 use gtk::prelude::*;
 
 /// Call `activated` each time `window` becomes the window in use.
@@ -27,8 +29,8 @@ pub fn connect_activated(
     });
 }
 
-/// Publish a product's accelerators now and again each time `window` becomes
-/// the window in use ([`connect_activated`]).
+/// Publish a product's accelerators each time `window` becomes the window in use
+/// ([`connect_activated`]), and now unless another window of `app` is in use.
 ///
 /// An accelerator belongs to an action name for the whole application, and the
 /// products in a shared host spell several `win.` names alike (`win.preferences`,
@@ -44,14 +46,24 @@ pub fn publish_while_active(
     app: &gtk::Application,
     publish: impl Fn(&gtk::Application) + 'static,
 ) {
-    clear_window_accelerators(app, &[]);
-    publish(app);
-    let own = window_actions(app);
-    let app = app.clone();
-    connect_activated(window, move |_| {
-        clear_window_accelerators(&app, &own);
-        publish(&app);
-    });
+    let own = RefCell::new(Vec::new());
+    let take_over = {
+        let app = app.clone();
+        move || {
+            clear_window_accelerators(&app, &own.borrow());
+            publish(&app);
+            own.replace(window_actions(&app));
+        }
+    };
+    let window = window.upcast_ref::<gtk::Window>();
+    if !app
+        .windows()
+        .iter()
+        .any(|other| other != window && other.is_active())
+    {
+        take_over();
+    }
+    connect_activated(window, move |_| take_over());
 }
 
 /// The `win.` actions that have an accelerator.
@@ -106,6 +118,15 @@ mod tests {
             assert!(big_testkit::harness::pump_until(
                 || files.is_active() && keys() == ["<Control>comma"]
             ));
+            assert_eq!(split(), ["F3"]);
+            let _unseen = make(|app| {
+                app.set_accels_for_action("win.preferences", &["F2"]);
+            });
+            assert_eq!(
+                keys(),
+                ["<Control>comma"],
+                "the window in use keeps its key"
+            );
             assert_eq!(split(), ["F3"]);
             terminal.present();
             assert!(big_testkit::harness::pump_until(
