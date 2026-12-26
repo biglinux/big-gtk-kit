@@ -237,9 +237,10 @@ keeps its plain sidebar.
 camera view on activity and fades them out once the person has only watched
 for a moment. An open popover or a guard the program gives pins them; the
 pointer resting on a bar and the keyboard focus in one do not. Idle bars stay
-in the focus chain and the accessibility tree, out of the pointer's way, and,
-fully transparent, draw nothing, so a video under them can still go to a
-hardware plane.
+in the focus chain and the accessibility tree, and out of the pointer's way
+unless it rests on them: a click there still reaches the control it stopped
+on. Fully transparent, they draw nothing, so a video under them can still go
+to a hardware plane.
 
 `floating::install()` gives those bars their look by style class: `big-float`
 (the plate and its edge, on a popover too), `big-float-island` and
