@@ -660,10 +660,10 @@ impl BigShortcutEditor {
         let Some(index) = self.rows.iter().position(|row| row.action == action) else {
             return;
         };
-        let default_accel = self.rows[index].default_accel.clone();
-        if let Some(owner) = conflict_title(&self.rows, &self.reservations, action, &default_accel)
-        {
-            set_conflict_text(&self.rows[index], &self.labels.conflict, &owner);
+        let row = &self.rows[index];
+        let default_accel = row.default_accel.clone();
+        if let Some(owner) = conflict_title(&self.rows, &self.reservations, row, &default_accel) {
+            set_conflict_text(row, &self.labels.conflict, &owner);
             let _ = sender.output(BigShortcutEditorOutput::ConflictRejected {
                 action: action.to_owned(),
                 owner,
@@ -722,8 +722,9 @@ impl BigShortcutEditor {
         }
         // A reservation first: a row may hold a reserved key, and Replace
         // would hand that key on.
+        let title = &self.rows[index].title;
         if let Some(owner) = accel_match(&accel)
-            .and_then(|pressed| reservation_conflict_title(&self.reservations, &pressed))
+            .and_then(|pressed| reservation_conflict_title(&self.reservations, title, &pressed))
         {
             show_capture_error(widgets, &conflict_message(&self.labels.conflict, &owner));
             let _ = sender.output(BigShortcutEditorOutput::ConflictRejected { action, owner });
@@ -828,14 +829,26 @@ fn accelerator_label(accel: &str, labels: &BigShortcutEditorLabels) -> String {
     )
 }
 
-/// The keys of a fixed row; a run such as Alt+1 to Alt+0 by its ends.
+/// The keys of a fixed row; a run of digits such as Alt+1 to Alt+0 by its ends.
 fn fixed_keys(labels: &[String]) -> String {
     match labels {
-        [first, .., last] if labels.len() > 3 => {
+        [first, .., last] if labels.len() > 3 && labels.array_windows().all(is_next_digit) => {
             let last = last.rsplit('+').next().unwrap_or_default();
             format!("{first}…{last}")
         }
         _ => labels.join("  "),
+    }
+}
+
+/// Whether the second label is the first with the digit to its right on the
+/// keyboard, where 0 follows 9.
+fn is_next_digit([one, next]: &[String; 2]) -> bool {
+    let digit = |label: &str| label.chars().next_back()?.to_digit(10);
+    match (digit(one), digit(next)) {
+        (Some(before), Some(after)) => {
+            one[..one.len() - 1] == next[..next.len() - 1] && (before + 1) % 10 == after
+        }
+        _ => false,
     }
 }
 
@@ -862,7 +875,7 @@ fn refresh_conflicts(
         .iter()
         .filter(|row| row.row.subtitle().is_some_and(|line| !line.is_empty()));
     for row in refused {
-        match conflict_title(rows, reservations, &row.action, &row.default_accel) {
+        match conflict_title(rows, reservations, row, &row.default_accel) {
             Some(owner) => set_conflict_text(row, template, &owner),
             None => clear_conflict_text(row),
         }
@@ -880,16 +893,17 @@ fn conflict_action_for_rows(rows: &[BigShortcutRow], action: &str, accel: &str) 
 fn conflict_title(
     rows: &[BigShortcutRow],
     reservations: &[BigShortcutReservation],
-    action: &str,
+    row: &BigShortcutRow,
     accel: &str,
 ) -> Option<String> {
     let pressed = accel_match(accel)?;
     rows.iter()
-        .find(|row| {
-            row.action != action && accel_match(&row.current_accel).as_ref() == Some(&pressed)
+        .find(|other| {
+            other.action != row.action
+                && accel_match(&other.current_accel).as_ref() == Some(&pressed)
         })
-        .map(|row| row.title.clone())
-        .or_else(|| reservation_conflict_title(reservations, &pressed))
+        .map(|other| other.title.clone())
+        .or_else(|| reservation_conflict_title(reservations, &row.title, &pressed))
 }
 
 /// What two accelerators are compared by. GTK matches one press to `<Ctrl>plus`
@@ -968,12 +982,16 @@ fn caseless_character(key: gdk::Key) -> bool {
             .is_some_and(|character| !character.is_control() && !character.is_whitespace())
 }
 
+/// Who holds `pressed`, besides the entry named `title`: its further keys are
+/// its own to take.
 fn reservation_conflict_title(
     reservations: &[BigShortcutReservation],
+    title: &str,
     pressed: &AccelMatch,
 ) -> Option<String> {
     reservations
         .iter()
+        .filter(|reservation| reservation.title != title)
         .find(|reservation| accel_match(&reservation.accel).as_ref() == Some(pressed))
         .map(|reservation| reservation.title.clone())
 }
@@ -1076,7 +1094,7 @@ mod tests {
             let reservations = vec![BigShortcutReservation::new("Play / Pause", "space")];
             let pressed = accel_match("Space").expect("a key");
             assert_eq!(
-                reservation_conflict_title(&reservations, &pressed),
+                reservation_conflict_title(&reservations, "Next", &pressed),
                 Some("Play / Pause".to_string())
             );
         });
@@ -1436,7 +1454,9 @@ mod tests {
         let keys = |labels: &[&str]| {
             fixed_keys(&labels.iter().map(ToString::to_string).collect::<Vec<_>>())
         };
-        assert_eq!(keys(&["Alt+1", "Alt+2", "Alt+3", "Alt+0"]), "Alt+1…0");
+        assert_eq!(keys(&["Alt+7", "Alt+8", "Alt+9", "Alt+0"]), "Alt+7…0");
+        let apart = ["F5", "Ctrl+R", "Ctrl+Shift+R", "Reload"];
+        assert_eq!(keys(&apart), apart.join("  "));
         assert_eq!(keys(&["Return", "Space"]), "Return  Space");
     }
 
@@ -1459,6 +1479,23 @@ mod tests {
             ));
             big_testkit::harness::pump();
             assert_eq!(editor.model().rows[0].current_accel, "<Primary>m");
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn further_key_taken_by_its_entry() {
+        big_testkit::harness::require_gtk_test(|| {
+            use relm4::ComponentController;
+            let further = BigShortcutReservation::new("Next", "<Primary>m");
+            let (editor, window, outputs) = shown_editor_with(vec![further]);
+            editor.emit(BigShortcutEditorInput::BeginCapture("next".to_owned()));
+            editor.emit(BigShortcutEditorInput::CommitCapture(
+                "<Primary>m".to_owned(),
+            ));
+            big_testkit::harness::pump();
+            assert_eq!(*outputs.borrow(), [changed("next", "<Primary>m")]);
+            assert_eq!(editor.model().rows[1].current_label.label(), "Ctrl+M");
             window.destroy();
         });
     }
