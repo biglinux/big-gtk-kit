@@ -710,6 +710,48 @@ mod tests {
         pump();
     }
 
+    /// The focus reaches an answer only once the sheet shows it, the first time
+    /// and asked again: a screen reader is told of no earlier one.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn answer_is_focused_once_shown() {
+        init();
+        crate::dialog::install();
+        let window = adw::Window::new();
+        window.present();
+        let shown_when_focused = Rc::new(RefCell::new(Vec::new()));
+        window.connect_notify_local(Some("focus-widget"), {
+            let shown_when_focused = Rc::clone(&shown_when_focused);
+            move |window, _| {
+                if let Some(focus) = GtkWindowExt::focus(window) {
+                    shown_when_focused.borrow_mut().push(focus.is_mapped());
+                }
+            }
+        });
+        for round in 0..2 {
+            shown_when_focused.borrow_mut().clear();
+            let alert = Alert::builder(Some(&window))
+                .heading("Leave?")
+                .default_response("stay")
+                .build();
+            alert.add_responses(&[("leave", "_Leave"), ("stay", "_Stay")]);
+            alert.present();
+            pump();
+            let seen = shown_when_focused.take();
+            assert!(!seen.is_empty(), "round {round}: no focus");
+            assert!(seen.iter().all(|shown| *shown), "round {round}: {seen:?}");
+            let shown = alert.dialog().clone();
+            drop(alert);
+            shown.close();
+            while shown.parent().is_some() {
+                pump();
+            }
+            pump();
+        }
+        window.destroy();
+        pump();
+    }
+
     /// A question with a field opens with the focus in the field, asked again
     /// as the first time, whether the field was set as its focus or not.
     #[gtk::test]
