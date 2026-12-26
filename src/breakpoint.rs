@@ -26,7 +26,8 @@ const FOCUS_KEPT_KEY: &str = "big-gtk-kit-breakpoint-focus-kept";
 ///
 /// The focus stays where it was when the breakpoint applies or stops applying.
 /// A length in `sp` grows with the desktop's interface font too, which makes
-/// text larger without the text scale libadwaita converts `sp` by.
+/// text larger without the text scale libadwaita converts `sp` by; one in a
+/// condition set later does not.
 ///
 /// Breakpoints in a `.ui` file, and the three an adaptive `AdwDialog` makes
 /// for itself, cannot be reached from here.
