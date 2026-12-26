@@ -35,14 +35,39 @@ pub fn connect_activated(
 /// `win.quit`) with keys of their own. The last product to publish would take the
 /// keys of every other one; republishing when its window is focused gives the
 /// focused window its own product's keys.
+///
+/// While the window is in use, the `win.` accelerators are the ones `publish`
+/// sets and no other: a name only another product gives a key to loses it, since
+/// this window may have an action of that name.
 pub fn publish_while_active(
     window: &impl IsA<gtk::Window>,
     app: &gtk::Application,
     publish: impl Fn(&gtk::Application) + 'static,
 ) {
+    clear_window_accelerators(app, &[]);
     publish(app);
+    let own = window_actions(app);
     let app = app.clone();
-    connect_activated(window, move |_| publish(&app));
+    connect_activated(window, move |_| {
+        clear_window_accelerators(&app, &own);
+        publish(&app);
+    });
+}
+
+/// The `win.` actions that have an accelerator.
+fn window_actions(app: &gtk::Application) -> Vec<gtk::glib::GString> {
+    let mut actions = app.list_action_descriptions();
+    actions.retain(|action| action.starts_with("win."));
+    actions
+}
+
+/// Take the accelerators from every `win.` action but the ones in `kept`.
+fn clear_window_accelerators(app: &gtk::Application, kept: &[gtk::glib::GString]) {
+    for action in window_actions(app) {
+        if !kept.contains(&action) {
+            app.set_accels_for_action(&action, &[]);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -66,25 +91,33 @@ mod tests {
                 publish_while_active(&window, &app, publish);
                 window
             };
-            let files =
-                make(|app| app.set_accels_for_action("win.preferences", &["<Primary>comma"]));
+            app.set_accels_for_action("app.quit", &["<Primary>q"]);
+            let files = make(|app| {
+                app.set_accels_for_action("win.preferences", &["<Primary>comma"]);
+                app.set_accels_for_action("win.split", &["F3"]);
+            });
             let terminal = make(|app| {
                 app.set_accels_for_action("win.preferences", &["<Primary><Shift>comma"]);
             });
             let keys = || app.accels_for_action("win.preferences");
+            let split = || app.accels_for_action("win.split");
 
             files.present();
             assert!(big_testkit::harness::pump_until(
                 || files.is_active() && keys() == ["<Control>comma"]
             ));
+            assert_eq!(split(), ["F3"]);
             terminal.present();
             assert!(big_testkit::harness::pump_until(
                 || terminal.is_active() && keys() == ["<Shift><Control>comma"]
             ));
+            assert!(split().is_empty(), "a key only the other product has");
+            assert_eq!(app.accels_for_action("app.quit"), ["<Control>q"]);
             files.present();
             assert!(big_testkit::harness::pump_until(
                 || files.is_active() && keys() == ["<Control>comma"]
             ));
+            assert_eq!(split(), ["F3"]);
         });
     }
 
