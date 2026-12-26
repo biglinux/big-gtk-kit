@@ -152,6 +152,10 @@ pub struct BigShortcutChange {
 }
 
 /// One shortcut that participates in conflict detection without being editable.
+///
+/// One with the title of an editable entry is a further key of that entry: the
+/// entry's row shows it, and a change of the entry, which gives it one key,
+/// frees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BigShortcutReservation {
     /// User-visible owner name shown when a conflict is detected.
@@ -319,7 +323,7 @@ impl Component for BigShortcutEditor {
             let group = adw::PreferencesGroup::builder().title(section).build();
             let mut has_rows = false;
             for entry in init.entries.iter().filter(|entry| entry.section == section) {
-                let editor_row = shortcut_row(entry, &init.labels, &sender);
+                let editor_row = shortcut_row(entry, &init.reservations, &init.labels, &sender);
                 group.add(&editor_row.row);
                 rows.push(editor_row);
                 has_rows = true;
@@ -338,7 +342,7 @@ impl Component for BigShortcutEditor {
                     .use_markup(false)
                     .title(fixed.title.as_str())
                     .build();
-                let label = gtk::Label::new(Some(&accels.join("  ")));
+                let label = gtk::Label::new(Some(&fixed_keys(&accels)));
                 label.add_css_class("dimmed");
                 row.add_suffix(&label);
                 keep_accels(&row, fixed.accels.clone());
@@ -394,6 +398,7 @@ impl Component for BigShortcutEditor {
 
 fn shortcut_row(
     entry: &BigShortcutEntry,
+    reservations: &[BigShortcutReservation],
     labels: &BigShortcutEditorLabels,
     sender: &ComponentSender<BigShortcutEditor>,
 ) -> BigShortcutRow {
@@ -401,8 +406,19 @@ fn shortcut_row(
         .use_markup(false)
         .title(entry.title.as_str())
         .build();
+    let mut accels = vec![entry.current_accel.clone()];
+    accels.extend(
+        reservations
+            .iter()
+            .filter(|further| further.title == entry.title)
+            .map(|further| further.accel.clone()),
+    );
+    let shown: Vec<String> = accels
+        .iter()
+        .map(|accel| accelerator_label(accel, labels))
+        .collect();
     let current_label = gtk::Label::builder()
-        .label(accelerator_label(&entry.current_accel, labels))
+        .label(shown.join("  "))
         .xalign(1.0)
         .build();
     current_label.add_css_class("dimmed");
@@ -431,7 +447,7 @@ fn shortcut_row(
         let _ = sender_for_reset.send(BigShortcutEditorInput::Reset(action.clone()));
     });
 
-    keep_accels(&row, vec![entry.current_accel.clone()]);
+    keep_accels(&row, accels);
     row.add_suffix(&current_label);
     row.add_suffix(&change_button);
     row.add_suffix(&reset_button);
@@ -667,6 +683,8 @@ impl BigShortcutEditor {
         row.reset_button
             .set_visible(!same_accel(accel, &row.default_accel));
         clear_conflict_text(row);
+        self.reservations
+            .retain(|further| further.title != row.title);
         let _ = sender.output(BigShortcutEditorOutput::Changed(BigShortcutChange {
             action: row.action.clone(),
             accel: accel.to_owned(),
@@ -808,6 +826,17 @@ fn accelerator_label(accel: &str, labels: &BigShortcutEditorLabels) -> String {
         || accel.to_owned(),
         |(key, modifiers)| gtk::accelerator_get_label(key, modifiers).to_string(),
     )
+}
+
+/// The keys of a fixed row; a run such as Alt+1 to Alt+0 by its ends.
+fn fixed_keys(labels: &[String]) -> String {
+    match labels {
+        [first, .., last] if labels.len() > 3 => {
+            let last = last.rsplit('+').next().unwrap_or_default();
+            format!("{first}…{last}")
+        }
+        _ => labels.join("  "),
+    }
 }
 
 fn clear_conflict_text(row: &BigShortcutRow) {
@@ -1398,6 +1427,38 @@ mod tests {
             );
             assert!(!editor.widgets().replace_button.is_visible());
             assert_eq!(editor.model().rows[1].current_accel, "n");
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn run_of_keys_shown_by_ends() {
+        let keys = |labels: &[&str]| {
+            fixed_keys(&labels.iter().map(ToString::to_string).collect::<Vec<_>>())
+        };
+        assert_eq!(keys(&["Alt+1", "Alt+2", "Alt+3", "Alt+0"]), "Alt+1…0");
+        assert_eq!(keys(&["Return", "Space"]), "Return  Space");
+    }
+
+    /// A row shows every key of its action, and gives up the further ones with
+    /// the change that replaces them.
+    #[test]
+    fn further_keys_show_until_changed() {
+        big_testkit::harness::require_gtk_test(|| {
+            use relm4::ComponentController;
+            let further = BigShortcutReservation::new("Next", "<Primary>m");
+            let (editor, window, _outputs) = shown_editor_with(vec![further]);
+            assert_eq!(editor.model().rows[1].current_label.label(), "N  Ctrl+M");
+            editor.emit(BigShortcutEditorInput::BeginCapture("next".to_owned()));
+            editor.emit(BigShortcutEditorInput::CommitCapture("j".to_owned()));
+            big_testkit::harness::pump();
+            assert_eq!(editor.model().rows[1].current_label.label(), "J");
+            editor.emit(BigShortcutEditorInput::BeginCapture("play".to_owned()));
+            editor.emit(BigShortcutEditorInput::CommitCapture(
+                "<Primary>m".to_owned(),
+            ));
+            big_testkit::harness::pump();
+            assert_eq!(editor.model().rows[0].current_accel, "<Primary>m");
             window.destroy();
         });
     }
