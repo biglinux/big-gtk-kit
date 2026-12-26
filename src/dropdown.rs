@@ -299,6 +299,12 @@ fn tell_cut_choice(row: &adw::ComboRow) {
     row.connect_query_tooltip(|row, _, _, _, tooltip| {
         let cut = descendants(row)
             .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .filter(|label| {
+                // The row draws its choice in a list; the title is outside it.
+                label
+                    .ancestor(gtk::ListView::static_type())
+                    .is_some_and(|list| list.is_ancestor(row))
+            })
             .find(|label| label.is_mapped() && label.layout().is_ellipsized());
         if let Some(label) = &cut {
             tooltip.set_text(Some(&label.text()));
@@ -350,7 +356,7 @@ fn focus_chosen_item_on_open<W: IsA<gtk::Widget>>(owner: &W, selected: fn(&W) ->
         let Some(owner) = owner.upgrade() else {
             return;
         };
-        if !popover.is_mapped() {
+        if owner.is_mapped() && !popover.is_mapped() {
             show_refused_popup(popover);
         }
         let chosen = selected(&owner);
@@ -388,7 +394,6 @@ fn show_refused_popup(popover: &gtk::Popover) {
     for other in others {
         other.popdown();
     }
-    popover.present();
     popover.map();
     popover.child_focus(gtk::DirectionType::TabForward);
 }
