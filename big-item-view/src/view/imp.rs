@@ -68,11 +68,16 @@ pub struct ItemView {
     /// An item asked onto the screen while the layout counted another number
     /// of items; the next allocation brings it.
     pub(crate) reveal_after_layout: Cell<Option<u32>>,
+    /// A scroll position asked for with [`ItemView::scroll_to_offset`]; the
+    /// next allocation, which knows how long the content is, applies it.
+    pub(crate) offset_after_layout: Cell<Option<f64>>,
     pub(crate) band: Cell<Option<layout::Rect>>,
     pub(crate) pending: Cell<Option<Pending>>,
-    /// The item the last primary press landed on, and whether the model
-    /// changed since, after which a release opens only that same item.
+    /// The item the last primary press landed on, where in the view, and
+    /// whether the model changed since, after which a release opens only that
+    /// same item.
     pub(crate) press_item: glib::WeakRef<glib::Object>,
+    pub(crate) press_point: Cell<(f64, f64)>,
     pub(crate) press_disturbed: Cell<bool>,
     pub(crate) single_click: Cell<bool>,
     pub(crate) toggle_selection: Cell<bool>,
@@ -161,9 +166,11 @@ impl Default for ItemView {
             hover: Cell::new(None),
             drop_target: Cell::new(None),
             reveal_after_layout: Cell::new(None),
+            offset_after_layout: Cell::new(None),
             band: Cell::new(None),
             pending: Cell::new(None),
             press_item: glib::WeakRef::new(),
+            press_point: Cell::default(),
             press_disturbed: Cell::new(false),
             single_click: Cell::new(false),
             toggle_selection: Cell::new(false),
@@ -452,6 +459,11 @@ impl WidgetImpl for ItemView {
         obj.place_editor();
         obj.place_cover();
         self.place_footer(flow, footer_at, width);
+        if let Some(offset) = self.offset_after_layout.take()
+            && let Some(adjustment) = self.adjustment_along()
+        {
+            adjustment.set_value(offset);
+        }
         if let Some(position) = self.reveal_after_layout.take() {
             crate::input::bring_into_view(&obj, position);
         }
@@ -769,6 +781,9 @@ impl ItemView {
             }
             self.model.replace(Some((model, items, selection)));
         }
+        if self.obj().has_focus() {
+            crate::input::place_unvisited_cursor(&self.obj());
+        }
         self.find_sections();
         self.obj().queue_resize();
     }
@@ -829,12 +844,16 @@ impl ItemView {
         {
             Some(Some(new)) => self.cursor.set(Some(new)),
             Some(None) => {
-                // A re-sort re-adds the same objects: find the one the cursor was on.
-                let found = self.cursor_item.upgrade().and_then(|item| {
-                    let model = self.model()?;
-                    (position..position + added)
-                        .find(|candidate| model.item(*candidate).as_ref() == Some(&item))
-                });
+                // A re-sort re-adds the same objects: find the one the cursor
+                // was on. One only the focus placed starts over below.
+                let visited = self.cursor_item.upgrade();
+                let found = visited
+                    .filter(|_| !self.cursor_unvisited.get())
+                    .and_then(|item| {
+                        let model = self.model()?;
+                        (position..position + added)
+                            .find(|candidate| model.item(*candidate).as_ref() == Some(&item))
+                    });
                 self.cursor.set(found);
             }
             None => {}
@@ -851,6 +870,9 @@ impl ItemView {
             self.n_items(),
         );
         self.describe_window();
+        if self.cursor.get().is_none() && self.obj().has_focus() {
+            crate::input::place_unvisited_cursor(&self.obj());
+        }
         self.last_range.set((u32::MAX, 0));
         self.find_sections();
         self.obj().queue_resize();
