@@ -24,9 +24,15 @@ fn editor_init() -> BigShortcutEditorInit {
     BigShortcutEditorInit::new(
         "Playback shortcuts",
         vec![
-            BigShortcutEntry::new("Playback", "Play / Pause", "play-pause", "space", "space"),
-            BigShortcutEntry::new("Playback", "Next item", "next", "n", "n"),
-            BigShortcutEntry::new("Playback", "Previous item", "previous", "p", "p"),
+            BigShortcutEntry::new(
+                "Playback",
+                "Play / Pause",
+                "play-pause",
+                ["space"],
+                ["space"],
+            ),
+            BigShortcutEntry::new("Playback", "Next item", "next", ["n"], ["n"]),
+            BigShortcutEntry::new("Playback", "Previous item", "previous", ["p"], ["p"]),
         ],
         BigShortcutEditorLabels::translated(str::to_owned),
     )
@@ -59,7 +65,8 @@ fn main() -> gtk::glib::ExitCode {
                         BigShortcutEditorOutput::Changed(change) => {
                             status.set_label(&format!(
                                 "Changed {} to {}",
-                                change.action, change.accel
+                                change.action,
+                                change.accels.join(", ")
                             ));
                         }
                         BigShortcutEditorOutput::ConflictRejected { owner, .. } => {
