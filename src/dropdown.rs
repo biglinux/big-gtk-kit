@@ -323,6 +323,9 @@ fn focus_chosen_item_on_open<W: IsA<gtk::Widget>>(owner: &W, selected: fn(&W) ->
         let Some(owner) = owner.upgrade() else {
             return;
         };
+        if !popover.is_mapped() {
+            show_refused_popup(popover);
+        }
         let chosen = selected(&owner);
         if chosen != gtk::INVALID_LIST_POSITION
             && let Some(list) = first_descendant::<gtk::ListView>(popover.upcast_ref())
@@ -337,6 +340,30 @@ fn focus_chosen_item_on_open<W: IsA<gtk::Widget>>(owner: &W, selected: fn(&W) ->
             list.scroll_to(chosen, flags, None);
         }
     });
+}
+
+/// Close the other open popups and show `popover`, which GDK refused.
+///
+/// GDK refuses a popup that takes the grab while one it does not hang from is
+/// open, and keeps the grab it took for it: no window of the program answers a
+/// click after that. A press outside closes the first popup by itself; a
+/// screen reader opens the second one with the first still up.
+fn show_refused_popup(popover: &gtk::Popover) {
+    let others: Vec<gtk::Popover> = gtk::Window::list_toplevels()
+        .iter()
+        .flat_map(subtree)
+        .filter_map(|widget| widget.downcast::<gtk::Popover>().ok())
+        .filter(|other| other.is_mapped() && other.is_autohide() && !popover.is_ancestor(other))
+        .collect();
+    if others.is_empty() {
+        return;
+    }
+    for other in others {
+        other.popdown();
+    }
+    popover.present();
+    popover.map();
+    popover.child_focus(gtk::DirectionType::TabForward);
 }
 
 fn first_descendant<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
@@ -479,6 +506,46 @@ mod tests {
                 assert_named(&list, &[c"Light", c"Dark"]);
                 window.destroy();
             }
+        });
+    }
+
+    /// A drop-down a screen reader opens while another one is open takes its
+    /// place, in the same window and in another one.
+    #[test]
+    fn second_popup_replaces_the_first() {
+        big_testkit::harness::require_gtk_test(|| {
+            let first = from_strings(&["Light", "Dark"]);
+            let second = from_strings(&["Left", "Right"]);
+            let row = choice_row("Corner", &["Round", "Square"]);
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            content.append(&first);
+            content.append(&second);
+            let group = adw::PreferencesGroup::new();
+            group.add(&row);
+            content.append(&group);
+            let window = gtk::Window::builder().child(&content).build();
+            window.present();
+            big_testkit::harness::pump();
+            let popup = |owner: &gtk::Widget| {
+                first_descendant::<gtk::Popover>(owner).expect("the owner's popup")
+            };
+            let mut before: Option<gtk::Popover> = None;
+            for owner in [
+                first.upcast_ref::<gtk::Widget>(),
+                second.upcast_ref(),
+                row.upcast_ref(),
+            ] {
+                let popup = popup(owner);
+                let maps = big_testkit::harness::count_maps(&popup);
+                owner.activate();
+                assert!(
+                    big_testkit::harness::pump_until(|| maps.get() > 0),
+                    "{owner:?}"
+                );
+                assert!(before.is_none_or(|before| !before.is_visible()));
+                before = Some(popup);
+            }
+            window.destroy();
         });
     }
 
