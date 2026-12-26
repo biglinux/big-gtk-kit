@@ -118,8 +118,8 @@ fn ask(
 ///
 /// Each opening, as a sheet or in a window of its own, places the focus as a
 /// [`Dialog`](crate::dialog::Dialog) does, the default response standing for
-/// the default widget: never on a destructive answer that is not the default
-/// while another answer can take the keyboard.
+/// the default widget: never on a destructive answer while another answer can
+/// take the keyboard.
 ///
 /// An `Alert` kept past its closing may hold the dialog while it asks
 /// something else: its [`close`](Self::close) then does nothing, and a
