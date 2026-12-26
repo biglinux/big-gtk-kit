@@ -23,6 +23,9 @@ pub struct BigBreadcrumbBar {
     menu: gtk::Box,
 }
 
+/// Room for the overflow button and the first letters of the current location.
+const MIN_TRAIL_WIDTH: i32 = 112;
+
 impl BigBreadcrumbBar {
     /// `overflow_label` is the translated name of the ancestor-menu action.
     #[must_use]
@@ -46,6 +49,7 @@ impl BigBreadcrumbBar {
             .hscrollbar_policy(gtk::PolicyType::External)
             .vscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
+            .min_content_width(MIN_TRAIL_WIDTH)
             .hexpand(true)
             .build();
         let trail = Self {
