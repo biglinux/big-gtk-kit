@@ -83,14 +83,14 @@ impl FieldError {
         line.set_margin_bottom(6);
         line.set_margin_start(12);
         line.set_margin_end(12);
-        let row = adw::PreferencesRow::builder()
-            .activatable(false)
-            .focusable(false)
-            .child(line)
-            .visible(line.get_visible())
+        let row: PassedRow = gtk::glib::Object::builder()
+            .property("activatable", false)
+            .property("focusable", false)
+            .property("child", line)
+            .property("visible", line.get_visible())
             .build();
         line.bind_property("visible", &row, "visible").build();
-        row
+        row.upcast()
     }
 
     /// Refuse the value with `message`, said aloud when the line appears or
@@ -183,6 +183,46 @@ impl FieldError {
             }
         }
     }
+}
+
+mod imp {
+    use adw::prelude::*;
+    use adw::subclass::prelude::*;
+    use gtk::glib;
+
+    #[derive(Default)]
+    pub struct PassedRow;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for PassedRow {
+        const NAME: &'static str = "BigPassedRow";
+        type Type = super::PassedRow;
+        type ParentType = adw::PreferencesRow;
+    }
+
+    impl ObjectImpl for PassedRow {}
+    impl WidgetImpl for PassedRow {
+        /// `GtkListBox` offers the keyboard to the next visible row alone, and lets it
+        /// leave the list when that row has nothing to focus: this one hands it on.
+        fn focus(&self, direction: gtk::DirectionType) -> bool {
+            let after = |row: &gtk::Widget| match direction {
+                gtk::DirectionType::TabForward | gtk::DirectionType::Down => row.next_sibling(),
+                gtk::DirectionType::TabBackward | gtk::DirectionType::Up => row.prev_sibling(),
+                _ => None,
+            };
+            std::iter::successors(after(self.obj().upcast_ref()), after)
+                .any(|row| row.is_visible() && row.child_focus(direction))
+        }
+    }
+    impl ListBoxRowImpl for PassedRow {}
+    impl PreferencesRowImpl for PassedRow {}
+}
+
+gtk::glib::wrapper! {
+    /// A list row there to read, which the keyboard passes.
+    pub struct PassedRow(ObjectSubclass<imp::PassedRow>)
+        @extends adw::PreferencesRow, gtk::ListBoxRow, gtk::Widget,
+        @implements gtk::Accessible, gtk::Actionable, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 /// From the window: the line was hidden until now, and GTK drops an
@@ -323,6 +363,34 @@ mod tests {
             assert!(row.is_visible());
             error.clear();
             assert!(!row.is_visible());
+        });
+    }
+
+    /// Tab passes the line shown between two fields of one list.
+    #[test]
+    fn tab_passes_the_list_row() {
+        big_testkit::harness::require_gtk_test(|| {
+            let first = entry_row::build(adw::EntryRow::builder());
+            let second = entry_row::build(adw::EntryRow::builder());
+            let error = FieldError::under(&first);
+            let group = adw::PreferencesGroup::new();
+            group.add(&first);
+            group.add(&error.list_row());
+            group.add(&second);
+            let window = gtk::Window::builder().child(&group).build();
+            window.present();
+            error.note("Easy to guess");
+            let on = |field: &adw::EntryRow| {
+                gtk::prelude::GtkWindowExt::focus(&window)
+                    .is_some_and(|focus| focus.is_ancestor(field))
+            };
+            first.grab_focus();
+            assert!(on(&first));
+            window.child_focus(gtk::DirectionType::TabForward);
+            assert!(on(&second));
+            window.child_focus(gtk::DirectionType::TabBackward);
+            assert!(on(&first));
+            window.destroy();
         });
     }
 
