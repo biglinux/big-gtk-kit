@@ -237,7 +237,11 @@ pub(crate) fn focus_on_map(dialog: &impl IsA<adw::Dialog>) {
             .focus()
             .filter(|focus| !focus.is::<gtk::Button>())
             .or_else(|| first_field(dialog))
-            .or_else(|| dialog.default_widget());
+            .or_else(|| {
+                dialog
+                    .default_widget()
+                    .filter(|default| !default.has_css_class("destructive-action"))
+            });
         dialog.set_focus(target.as_ref());
         let first = RefCell::new(FirstFocus {
             target,
@@ -711,6 +715,32 @@ mod tests {
             shown.windows(2).all(|pair| pair[0] == pair[1]),
             "one dialog asked"
         );
+        window.destroy();
+        pump();
+    }
+
+    /// A default answer that destroys leaves the keyboard on the other one.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn destructive_default_never_focused() {
+        init();
+        install();
+        FREE.with_borrow_mut(Vec::clear);
+        let window = adw::Window::new();
+        window.present();
+        let keep = gtk::Button::with_label("Keep");
+        let delete = gtk::Button::with_label("Delete");
+        delete.add_css_class("destructive-action");
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        content.append(&delete);
+        content.append(&keep);
+        let dialog = Dialog::builder(Some(&window)).child(&content).build();
+        dialog.set_default_widget(Some(&delete));
+        dialog.present();
+        for _ in 0..10 {
+            pump();
+        }
+        assert!(GtkWindowExt::focus(&window).is_some_and(|focus| focus == keep));
         window.destroy();
         pump();
     }
