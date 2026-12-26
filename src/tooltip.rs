@@ -53,6 +53,8 @@ const SHOW_WHEN_INACTIVE_KEY: &str = "big-gtk-kit-tooltip-show-when-inactive";
 const FOLLOW_POINTER_KEY: &str = "big-gtk-kit-tooltip-follow-pointer";
 /// `Rc<dyn Fn()>` on the display: [`hide_all`] for the copy that draws.
 const HIDE_ALL_KEY: &str = "big-gtk-kit-tooltip-hide-all";
+/// `Rc<dyn Fn()>` on the display: [`hide_until_motion`] for the copy that draws.
+const HIDE_UNTIL_MOTION_KEY: &str = "big-gtk-kit-tooltip-hide-until-motion";
 
 /// The tip at a point of a widget, in its own coordinates: the text and the
 /// area of the widget it covers.
@@ -62,7 +64,7 @@ type Area = Option<(String, gdk::Rectangle)>;
 
 thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
-    /// Every engine, for [`hide_all`].
+    /// Every engine, for [`hide_all`] and [`hide_until_motion`].
     static ENGINES: RefCell<Vec<Weak<Engine>>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -74,9 +76,13 @@ pub fn install() {
         return;
     }
     if let Some(display) = gdk::Display::default() {
-        let hide_all: Rc<dyn Fn()> = Rc::new(dismiss_every_card);
-        // SAFETY: HIDE_ALL_KEY holds an `Rc<dyn Fn()>` (see its definition).
-        unsafe { display.set_data(HIDE_ALL_KEY, hide_all) };
+        let hide_all: Rc<dyn Fn()> = Rc::new(|| for_every_engine(Engine::dismiss));
+        let hide_until_motion: Rc<dyn Fn()> = Rc::new(|| for_every_engine(Engine::hide));
+        // SAFETY: both keys hold an `Rc<dyn Fn()>` (see their definitions).
+        unsafe {
+            display.set_data(HIDE_ALL_KEY, hide_all);
+            display.set_data(HIDE_UNTIL_MOTION_KEY, hide_until_motion);
+        }
         // Process-wide: the card is the same in every window.
         crate::css::install(
             include_str!("tooltip.css"),
@@ -139,21 +145,32 @@ pub fn set_follow_pointer(follow: bool) {
 /// Close every card now, as a press would: something no input event announced
 /// (a popup, a window preview) is about to take its place.
 pub fn hide_all() {
+    ask_drawing_copy(HIDE_ALL_KEY);
+}
+
+/// Close the card of a control that fades under a resting pointer. The pointer's
+/// next move over the control shows it again.
+pub(crate) fn hide_until_motion() {
+    ask_drawing_copy(HIDE_UNTIL_MOTION_KEY);
+}
+
+/// Run the closure that the copy that installed the cards left under `key`.
+fn ask_drawing_copy(key: &str) {
     let Some(display) = gdk::Display::default() else {
         return;
     };
-    // SAFETY: HIDE_ALL_KEY holds an `Rc<dyn Fn()>` (see its definition).
-    let hide_all = unsafe { display.data::<Rc<dyn Fn()>>(HIDE_ALL_KEY) }
-        .map(|hide_all| unsafe { hide_all.as_ref() }.clone());
-    if let Some(hide_all) = hide_all {
-        hide_all();
+    // SAFETY: both keys passed here hold an `Rc<dyn Fn()>` (see their definitions).
+    let ask =
+        unsafe { display.data::<Rc<dyn Fn()>>(key) }.map(|ask| unsafe { ask.as_ref() }.clone());
+    if let Some(ask) = ask {
+        ask();
     }
 }
 
-fn dismiss_every_card() {
+fn for_every_engine(act: fn(&Engine)) {
     ENGINES.with_borrow(|engines| {
         for engine in engines.iter().filter_map(Weak::upgrade) {
-            engine.dismiss();
+            act(&engine);
         }
     });
 }
@@ -575,7 +592,7 @@ fn tip_owner(native: &gtk::Widget, x: f64, y: f64) -> Option<(gtk::Widget, Area)
     None
 }
 
-fn area_tips(widget: &gtk::Widget) -> Option<Rc<AreaTips>> {
+pub(crate) fn area_tips(widget: &gtk::Widget) -> Option<Rc<AreaTips>> {
     // SAFETY: AREA_KEY holds an `Rc<AreaTips>` (see its definition).
     unsafe {
         widget
@@ -832,7 +849,44 @@ mod tests {
         hide_all();
         pump();
         assert!(!engine.shown.get(), "hide_all closed it");
+        engine.show(true);
+        assert!(!engine.shown.get(), "for good on this owner");
         set_follow_pointer(false);
+        window.destroy();
+        pump();
+    }
+
+    /// A bar that faded under a resting pointer gives its card back when the
+    /// pointer moves; a press does not.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn faded_control_shows_card_again() {
+        gtk::init().expect("a display");
+        install();
+        set_show_when_inactive(true);
+        let owner = gtk::Button::with_label("Next");
+        owner.set_tooltip_text(Some("Next picture"));
+        let window = gtk::Window::builder().child(&owner).build();
+        window.present();
+        pump();
+        let engine = engine(window.upcast_ref()).expect("attached at realize");
+        let bounds = owner.compute_bounds(&window).expect("in the window");
+        let (x, y) = (
+            f64::from(bounds.center().x()),
+            f64::from(bounds.center().y()),
+        );
+        engine.hovered(x, y);
+        engine.show(true);
+        assert!(engine.shown.get());
+
+        hide_until_motion();
+        assert!(!engine.shown.get(), "the card fades with its control");
+        engine.hovered(x + 1.0, y);
+        assert!(engine.shown.get(), "the pointer moved over the control");
+
+        hide_all();
+        engine.hovered(x, y);
+        assert!(!engine.shown.get(), "a press closes it for good");
         window.destroy();
         pump();
     }

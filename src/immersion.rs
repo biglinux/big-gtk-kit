@@ -359,7 +359,7 @@ fn show_bar(revealer: &gtk::Revealer, targets: bool) {
 fn hide_bar(revealer: &gtk::Revealer) {
     revealer.add_css_class(BIG_MEDIA_CHROME_IDLE_CSS_CLASS);
     if revealer.state_flags().contains(gtk::StateFlags::PRELIGHT) {
-        crate::tooltip::hide_all();
+        crate::tooltip::hide_until_motion();
     } else {
         revealer.set_can_target(false);
     }
