@@ -272,6 +272,11 @@ fn first_dressing(
     })
 }
 
+/// A choice this short is never cut: the row's title wraps instead.
+const VALUE_WHOLE_CHARS: usize = 12;
+/// The room, in characters, a longer choice keeps before it.
+const VALUE_LEAST_CHARS: i32 = 12;
+
 /// Take a label of `AdwComboRow`'s factory, which ellipsizes at 20 characters,
 /// and let it show its whole text; any other label is left as it is.
 fn show_whole(label: &gtk::Label) {
@@ -279,35 +284,57 @@ fn show_whole(label: &gtk::Label) {
         return;
     }
     label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    label.set_has_tooltip(true);
-    label.connect_query_tooltip(|label, _, _, _, tooltip| {
-        let cut = label.layout().is_ellipsized();
-        if cut {
-            tooltip.set_text(Some(&label.text()));
-        }
-        cut
-    });
     fit_where_shown(label);
     label.connect_root_notify(fit_where_shown);
+    label.connect_label_notify(fit_where_shown);
+}
+
+/// Say the whole choice in the tooltip of `row` while the row cuts it: the few
+/// letters left of it are too small to point at.
+fn tell_cut_choice(row: &adw::ComboRow) {
+    if row.has_tooltip() {
+        return;
+    }
+    row.set_has_tooltip(true);
+    row.connect_query_tooltip(|row, _, _, _, tooltip| {
+        let cut = descendants(row)
+            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .find(|label| label.is_mapped() && label.layout().is_ellipsized());
+        if let Some(label) = &cut {
+            tooltip.set_text(Some(&label.text()));
+        }
+        cut.is_some()
+    });
 }
 
 /// Wrapped in the open list, one line on the row: the same factory draws both.
 /// The list is the popover inside the row, not one the row itself sits in.
 fn fit_where_shown(label: &gtk::Label) {
-    let in_list = match (
-        label.ancestor(gtk::Popover::static_type()),
-        label.ancestor(adw::ComboRow::static_type()),
-    ) {
-        (Some(popover), Some(row)) => popover.is_ancestor(&row),
+    let row = label
+        .ancestor(adw::ComboRow::static_type())
+        .and_downcast::<adw::ComboRow>();
+    let in_list = match (label.ancestor(gtk::Popover::static_type()), &row) {
+        (Some(popover), Some(row)) => popover.is_ancestor(row),
         _ => false,
     };
     label.set_wrap(in_list);
     if in_list {
         label.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        label.set_width_chars(-1);
         label.set_max_width_chars(LIST_WRAP_CHARS);
     } else {
-        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let short = label.text().chars().count() <= VALUE_WHOLE_CHARS;
+        let (cut, least) = if short {
+            (gtk::pango::EllipsizeMode::None, -1)
+        } else {
+            (gtk::pango::EllipsizeMode::End, VALUE_LEAST_CHARS)
+        };
+        label.set_ellipsize(cut);
+        label.set_width_chars(least);
         label.set_max_width_chars(-1);
+        if let Some(row) = row {
+            tell_cut_choice(&row);
+        }
     }
 }
 
@@ -482,6 +509,45 @@ mod tests {
             assert_named(&list, &[c"Light", c"Dark"]);
             window.destroy();
         });
+    }
+
+    /// A narrow row gives its choice room to be read before the title takes it,
+    /// and a longer choice is said whole by the row's tooltip.
+    #[test]
+    fn narrow_row_keeps_choice_readable() {
+        big_testkit::harness::require_gtk_test(|| {
+            let long = "Follow the system's appearance";
+            let row = choice_row("A title long enough to fill a narrow row", &[long, "Dark"]);
+            let list = gtk::ListBox::new();
+            list.append(&row);
+            let window = gtk::Window::builder()
+                .child(&list)
+                .default_width(300)
+                .build();
+            window.present();
+            let shown = || {
+                descendants(&row)
+                    .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+                    .find(|label| label.width() > 0 && label.text() == row_choice(&row))
+            };
+            assert!(big_testkit::harness::pump_until(|| shown().is_some()));
+            let label = shown().expect("the row shows its choice");
+            assert!(label.layout().is_ellipsized() && row.has_tooltip());
+            let (_, whole) = label.create_pango_layout(Some(long)).pixel_extents();
+            assert!(label.width() * 3 > whole.width(), "{}", label.width());
+            row.set_selected(1);
+            assert!(big_testkit::harness::pump_until(
+                || shown().is_some_and(|label| !label.layout().is_ellipsized())
+            ));
+            window.destroy();
+        });
+    }
+
+    fn row_choice(row: &adw::ComboRow) -> gtk::glib::GString {
+        row.selected_item()
+            .and_downcast::<gtk::StringObject>()
+            .expect("a chosen item")
+            .string()
     }
 
     #[test]
