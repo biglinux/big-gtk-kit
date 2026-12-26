@@ -196,6 +196,8 @@ mod imp {
     #[glib::object_subclass]
     impl ObjectSubclass for PassedRow {
         const NAME: &'static str = "BigPassedRow";
+        // Each hosted module links its own copy of this crate into one process.
+        const ALLOW_NAME_CONFLICT: bool = true;
         type Type = super::PassedRow;
         type ParentType = adw::PreferencesRow;
     }
