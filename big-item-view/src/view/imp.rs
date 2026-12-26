@@ -784,7 +784,7 @@ impl ItemView {
             self.model.replace(Some((model, items, selection)));
         }
         if self.obj().has_focus() {
-            crate::input::place_unvisited_cursor(&self.obj());
+            crate::input::place_unvisited_cursor(&self.obj(), 0);
         }
         self.find_sections();
         self.obj().queue_resize();
@@ -873,7 +873,7 @@ impl ItemView {
         );
         self.describe_window();
         if self.cursor.get().is_none() && self.obj().has_focus() {
-            crate::input::place_unvisited_cursor(&self.obj());
+            crate::input::place_unvisited_cursor(&self.obj(), position);
         }
         self.last_range.set((u32::MAX, 0));
         self.find_sections();

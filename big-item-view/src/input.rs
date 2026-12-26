@@ -1021,18 +1021,18 @@ fn install_focus(view: &ItemView) {
             return;
         };
         if view.imp().cursor.get().is_none() {
-            place_unvisited_cursor(&view);
+            place_unvisited_cursor(&view, 0);
         }
     });
     view.add_controller(focus);
 }
 
 /// Put the cursor where the keyboard starts: on the first selected item, else
-/// on the first, which it never selects.
-pub(crate) fn place_unvisited_cursor(view: &ItemView) {
+/// on the one at `place`, or the last before it, which it never selects.
+pub(crate) fn place_unvisited_cursor(view: &ItemView, place: u32) {
     let imp = view.imp();
-    if imp.n_items() > 0 {
-        imp.set_cursor(Some(first_selected(view).unwrap_or(0)));
+    if let Some(last) = imp.n_items().checked_sub(1) {
+        imp.set_cursor(Some(first_selected(view).unwrap_or(place.min(last))));
         imp.cursor_unvisited.set(true);
     }
 }

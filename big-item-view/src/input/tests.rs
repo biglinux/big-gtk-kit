@@ -598,6 +598,25 @@ fn new_rows_take_the_keyboard() {
     window.destroy();
 }
 
+/// The item that takes the place of the removed one takes its cursor too.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn removed_item_leaves_cursor_in_place() {
+    let (view, selection, window) = shown_view();
+    let list = selection
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("strings");
+    list.splice(0, list.n_items(), &["a", "b", "c", "d"]);
+    view.grab_focus();
+    view.imp().set_cursor(Some(2));
+    list.remove(2);
+    assert_eq!(view.cursor(), Some(2));
+    list.remove(2);
+    assert_eq!(view.cursor(), Some(1), "the last one left");
+    window.destroy();
+}
+
 /// The menu key asks for the selection's menu when nobody moved the cursor.
 #[gtk::test]
 #[ignore = "needs a display"]
@@ -608,7 +627,7 @@ fn menu_key_keeps_a_selection() {
     view.connect_context_menu(move |_, position, _, _| heard.borrow_mut().push(position));
     selection.select_item(1, true);
     emit_menu_at_cursor(&view);
-    place_unvisited_cursor(&view);
+    place_unvisited_cursor(&view, 0);
     selection.select_item(2, true);
     emit_menu_at_cursor(&view);
     view.imp().set_cursor(Some(0));
