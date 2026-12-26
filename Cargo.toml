@@ -71,6 +71,8 @@ big-testkit = { path = "shared/big-testkit", version = "0.1.0" }
 # The BigLinux GTK and libadwaita: no older library is supported.
 gtk = { version = "0.11", features = ["v4_22"], package = "gtk4" }
 adw = { version = "0.9", features = ["v1_9", "gtk_v4_22"], package = "libadwaita" }
+# The cairo GTK already uses, declared for its `pdf` feature: `print` draws pages.
+cairo-rs = { version = "0.22", features = ["pdf"] }
 # The one answer the file dialog's future waits for.
 futures-channel = "0.3"
 log = { version = "0.4", features = ["std"] }
@@ -143,6 +145,10 @@ missing_panics_doc = "warn"
 ignore_without_reason = "warn"
 should_panic_without_expect = "warn"
 redundant_test_prefix = "warn"
+
+# Declared only for its `pdf` feature; the code reaches it as `gtk::cairo`.
+[package.metadata.cargo-machete]
+ignored = ["cairo-rs"]
 
 [lints]
 workspace = true

@@ -1,0 +1,79 @@
+/* SPDX-FileCopyrightText: 2026 BigLinux contributors
+   SPDX-License-Identifier: MIT */
+
+/* Controls floating over a picture, documented in `floating.rs`. The program
+   gives the opacity alone; this sheet sits below the program's own. */
+
+.big-float:not(popover),
+headerbar.big-float-islands > windowhandle > box > widget > * {
+  color: var(--window-fg-color);
+  background-color: color-mix(in srgb, var(--window-bg-color) var(--big-float-opacity, 92%), transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
+}
+
+popover.big-float > contents {
+  color: var(--popover-fg-color);
+  background-color: color-mix(in srgb, var(--popover-bg-color) var(--big-float-opacity, 92%), transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.big-float-island,
+headerbar.big-float-islands > windowhandle > box > widget > * {
+  min-height: 36px;
+  padding: 4px;
+  border-radius: 9999px;
+}
+
+headerbar.big-float-islands > windowhandle > box > widget > :not(.start):not(.end) {
+  margin: 0;
+  padding: 0 24px;
+}
+
+/* `EDGE_PX` around the islands; the picture starts right under them. */
+headerbar.big-float-islands > windowhandle > box {
+  padding: 12px 12px 0 12px;
+}
+
+headerbar.big-float-islands > windowhandle > box > widget > box > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > menubutton > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > menubutton > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > box > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > box > menubutton > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > box > box > button,
+headerbar.big-float-islands > windowhandle > box > widget > box > box > box > box > menubutton > button {
+  border-radius: 9999px;
+}
+
+/* The plate covers the theme's own feedback on a button that floats alone. */
+button.big-float:hover {
+  background-image: image(color-mix(in srgb, currentColor 10%, transparent));
+}
+
+button.big-float:active,
+button.big-float:checked {
+  background-image: image(color-mix(in srgb, currentColor 20%, transparent));
+}
+
+/* libadwaita halves the opacity of the bar in an inactive window. */
+headerbar.big-float-islands:backdrop > windowhandle {
+  filter: none;
+}
+
+.big-float-dock {
+  padding: 8px;
+  border-radius: 30px;
+}
+
+@media (prefers-contrast: more) {
+  .big-float:not(popover),
+  headerbar.big-float-islands > windowhandle > box > widget > * {
+    background-color: var(--window-bg-color);
+    box-shadow: inset 0 0 0 2px currentColor;
+  }
+
+  popover.big-float > contents {
+    background-color: var(--popover-bg-color);
+    box-shadow: inset 0 0 0 2px currentColor;
+  }
+}

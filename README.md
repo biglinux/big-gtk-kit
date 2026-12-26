@@ -4,8 +4,8 @@ GTK4 building blocks shared by the BigLinux Rust programs, the crates those
 programs are built on (`shared/`), and the tools that check them. A piece of
 the `big-gtk-kit` crate enters only when it is GTK-generic, used by more than
 one program or backed by a measurement, and it depends on GTK, libadwaita and
-a few small crates (gdk4-wayland on Linux, futures-channel, log), never on code
-of any application.
+a few small crates (cairo-rs, gdk4-wayland on Linux, futures-channel, log),
+never on code of any application.
 
 When GTK or libadwaita gets something wrong, the kit works around it with a
 different way of doing the same thing; its code never relies on a patched
@@ -119,7 +119,7 @@ ast-grep rules under `rules/` find the hand-made copies of the last two.
 | `accessible::relate` | `update_relation` | gtk-rs 0.11 leaks the target list on every call |
 | `alert::choose`, `choose_future` | `AlertDialogExtManual::choose` | libadwaita-rs 0.9 keeps every dialog asked that way |
 | `alert::Alert` | `adw::AlertDialog::new`, `builder` | libadwaita 1.9 leaves three breakpoints of every dialog shown as a sheet behind, about 1.8 KB an opening; an `Alert` made for a parent in an `AdwWindow` asks again with a dialog already made; add responses, connect `closed` and downgrade through it (a `WeakAlert` from an earlier question stops upgrading) |
-| `breakpoint::add` | `add_breakpoint` | libadwaita up to 1.10 never releases a window's breakpoints, and leaves their handlers aimed at the freed window |
+| `breakpoint::add` | `add_breakpoint` | libadwaita up to 1.10 never releases a window's breakpoints, and leaves their handlers aimed at the freed window; it also moves the keyboard to the header when a breakpoint changes, and writes into freed memory when the widget that had it outlives the window |
 | `css::add_provider_for_widget_lifetime` | `style_context_add_provider_for_display` per widget | the display keeps the provider and its rules |
 | `css::install`, `css::DisplaySheet` | `style_context_add_provider_for_display` | the display keeps every provider it is given: a sheet added again restyles every window for nothing |
 | `css::provider` | `CssProvider::new` | a program's provider answers `prefers-color-scheme`, `prefers-contrast` and `prefers-reduced-motion` from its own properties, light and no preference, whatever the system says |
@@ -131,6 +131,7 @@ ast-grep rules under `rules/` find the hand-made copies of the last two.
 | `menu::append_shared_section`, `append_refilled_section` (items vary per build) | `gio::Menu::append_section` | GTK 4.22's menu tracker keeps every section it shows |
 | `password::password_row` | `PasswordEntryRow::new`, `build()` | libadwaita 1.9 keeps the buffer, and the password |
 | `popover::auto_unparent_on_close` | a popover left on `set_parent` | GTK pins it, and its tree, to the widget forever |
+| `print::preview_in_viewer` | a `gtk::PrintOperation` with no `preview` handler | GTK 4.24's own preview frees its surface twice when the operation does not block, and aborts the program |
 | `slider::with_range`, `slider::build` | `Scale::new`, `with_range`, `ScaleBuilder::build` | a `GtkScale` takes every wheel turn over it, so scrolling a page moves the slider under the pointer |
 | `source::remove` | `glib::SourceId::remove` | panics, and so aborts the program, when the source already ran |
 | `switch::set_active` | `Switch::set_active` | GTK 4.22 cancels a click's slide on an unchanged value |
@@ -239,6 +240,15 @@ in the focus chain and the accessibility tree, out of the pointer's way, and,
 fully transparent, draw nothing, so a video under them can still go to a
 hardware plane.
 
+`floating::install()` gives those bars their look by style class: `big-float`
+(the plate and its edge, on a popover too), `big-float-island` and
+`big-float-dock` (the shapes), `big-float-header` on a header bar over the
+picture and `big-float-islands` to split that header into islands. The colors
+are the theme's; the program picks at most a color scheme or a palette for its
+whole window, and the opacity (`--big-float-opacity`). It keeps
+`floating::EDGE_PX` from the window's edge and puts `flat` on the buttons,
+which then take no relief from the desktop's theme.
+
 ## Checks
 
 ```sh
@@ -253,8 +263,9 @@ and the tools' own checks.
 `tools/headless-gate.sh` runs the tests in a private KWin session with a home
 of its own. The ignored tests take the activation, so they run one at a time;
 seven read the AT-SPI bridge, and `mount_change_is_seen` runs under
-`unshare -rm`, which needs unprivileged user namespaces. rustdoc runs the doc
-tests from `TMPDIR`, which must allow execution.
+`unshare -rm`, which needs unprivileged user namespaces. The print preview's test
+reads its pages with poppler's `pdfinfo`. rustdoc runs the doc tests from
+`TMPDIR`, which must allow execution.
 
 Three tests of big-os-kit's document storage need the machine to offer what
 they check is kept, and fail saying what is missing: the user in a second group

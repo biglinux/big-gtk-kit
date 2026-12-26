@@ -3,8 +3,14 @@
 
 //! Breakpoints that go when their window or dialog goes.
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use adw::prelude::*;
 use gtk::glib;
+
+/// Set on an owner whose focus is already kept across its breakpoints.
+const FOCUS_KEPT_KEY: &str = "big-gtk-kit-breakpoint-focus-kept";
 
 /// Add `breakpoint` to `owner` (an `AdwWindow`, `AdwApplicationWindow`,
 /// `AdwDialog` or `AdwBreakpointBin`) and let go of it when `owner` is
@@ -17,6 +23,8 @@ use gtk::glib;
 /// once `owner` has gone the breakpoint loses that handler, and the orphaned
 /// reference too if it is the only one left: one the program still holds is
 /// left alone.
+///
+/// The focus stays where it was when the breakpoint applies or stops applying.
 ///
 /// Breakpoints in a `.ui` file, and the three an adaptive `AdwDialog` makes
 /// for itself, cannot be reached from here.
@@ -51,6 +59,9 @@ pub fn add(owner: &impl IsA<gtk::Widget>, breakpoint: adw::Breakpoint) {
     } else {
         false
     };
+    if added {
+        keep_focus(owner);
+    }
     let bins_handler = if added && leaks {
         condition_handler(&breakpoint)
     } else {
@@ -88,6 +99,139 @@ pub fn add(owner: &impl IsA<gtk::Widget>, breakpoint: adw::Breakpoint) {
             }
         });
     });
+}
+
+/// Give the focus back after each change of `owner`'s breakpoint.
+///
+/// libadwaita up to 1.10 hides the content for a frame then, which loses the
+/// focus, and registers a weak pointer to the widget that had it without setting
+/// it (`adw_breakpoint_bin_size_allocate`): nothing focuses the widget again, and
+/// one that outlives the bin clears that pointer in freed memory.
+fn keep_focus(owner: &gtk::Widget) {
+    // SAFETY: this module alone uses the key, always with a `bool`.
+    unsafe {
+        if owner.data::<bool>(FOCUS_KEPT_KEY).is_some() {
+            return;
+        }
+        owner.set_data(FOCUS_KEPT_KEY, true);
+    }
+    follow_pointed_at(owner);
+    let changed = glib::closure_local!(move |owner: gtk::Widget, _: glib::ParamSpec| {
+        let Some((bin, focus)) = hidden_focus(&owner) else {
+            return;
+        };
+        let caret = focus
+            .downcast_ref::<gtk::Text>()
+            .map(|text| (text.selection_bound(), text.position()));
+        let (bin, focus) = (bin.downgrade(), focus.downgrade());
+        owner.add_tick_callback(move |_, _| {
+            let (Some(bin), Some(focus)) = (bin.upgrade(), focus.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            if bin
+                .child()
+                .is_some_and(|content| !content.is_child_visible())
+            {
+                return glib::ControlFlow::Continue;
+            }
+            if focus.is_mapped()
+                && focus.is_ancestor(&bin)
+                && let Some(root) = focus.root()
+            {
+                root.set_focus(Some(&focus));
+                // A focus that lands on a text on its way selects all of it.
+                if let (Some(text), Some((bound, position))) =
+                    (focus.downcast_ref::<gtk::Text>(), caret)
+                {
+                    text.select_region(bound, position);
+                }
+            }
+            glib::ControlFlow::Break
+        });
+    });
+    // After the program's own handlers, which may move the focus.
+    owner.connect_closure("notify::current-breakpoint", true, changed);
+}
+
+/// Keep the bin of `owner` for the widgets it is left with a pointer to.
+///
+/// The bin hides its content right after it takes the pointer and before the
+/// setters and handlers of the breakpoint, any of which may move the focus.
+fn follow_pointed_at(owner: &gtk::Widget) {
+    let pointed_at = PointedAt::default();
+    let followed = Cell::new(None::<(glib::WeakRef<gtk::Widget>, glib::SignalHandlerId)>);
+    let follow = move |owner: &gtk::Widget| {
+        if let Some((content, handler)) = followed.take()
+            && let Some(content) = content.upgrade()
+        {
+            content.disconnect(handler);
+        }
+        let Some(content) = content(owner) else {
+            return;
+        };
+        let (owner, pointed_at) = (owner.downgrade(), Rc::clone(&pointed_at));
+        let handler = content.connect_unmap(move |_| {
+            if let Some((bin, focus)) = owner.upgrade().and_then(|owner| hidden_focus(&owner)) {
+                outlive(&bin, &focus, &pointed_at);
+            }
+        });
+        followed.set(Some((content.downgrade(), handler)));
+    };
+    follow(owner);
+    owner.connect_notify_local(Some(content_property(owner)), move |owner, _| follow(owner));
+}
+
+/// The property of `owner` that holds what its breakpoints lay out.
+fn content_property(owner: &gtk::Widget) -> &'static str {
+    if owner.is::<adw::ApplicationWindow>() || owner.is::<adw::Window>() {
+        "content"
+    } else {
+        "child"
+    }
+}
+
+fn content(owner: &gtk::Widget) -> Option<gtk::Widget> {
+    owner.property(content_property(owner))
+}
+
+/// The bin `owner` puts around its content and the focus inside it, while a change
+/// of breakpoint hides that content; the first size of a window hides nothing.
+fn hidden_focus(owner: &gtk::Widget) -> Option<(adw::BreakpointBin, gtk::Widget)> {
+    let bin = content(owner)?
+        .parent()?
+        .ancestor(adw::BreakpointBin::static_type())
+        .and_downcast::<adw::BreakpointBin>()?;
+    let focus = owner.root()?.focus()?;
+    let hidden = bin.child().is_some_and(|it| !it.is_child_visible());
+    (hidden && focus.is_ancestor(&bin)).then_some((bin, focus))
+}
+
+/// The widgets a bin was left with a pointer to.
+type PointedAt = Rc<RefCell<Vec<glib::WeakRef<gtk::Widget>>>>;
+
+/// Keep `bin`, once destroyed, until `focus` is gone too; `pointed_at` holds the
+/// widgets it already waits for.
+fn outlive(bin: &adw::BreakpointBin, focus: &gtk::Widget, pointed_at: &PointedAt) {
+    let mut widgets = pointed_at.borrow_mut();
+    // Never empty again after the first widget: the handler is connected once.
+    if widgets.is_empty() {
+        let pointed_at = Rc::clone(pointed_at);
+        bin.connect_destroy(move |bin| {
+            for focus in pointed_at
+                .borrow()
+                .iter()
+                .filter_map(glib::WeakRef::upgrade)
+            {
+                let bin = bin.clone();
+                // Later, as the pointer may be cleared after this runs.
+                focus.add_weak_ref_notify_local(move || {
+                    glib::idle_add_local_once(move || drop(bin));
+                });
+            }
+        });
+    }
+    widgets.retain(|it| it.upgrade().is_some_and(|it| it != *focus));
+    widgets.push(focus.downgrade());
 }
 
 /// The first unblocked `notify::condition` handler of `breakpoint`, 0 for none.
@@ -154,9 +298,6 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
     use super::*;
     use crate::testing::{init, pump, watch};
 
@@ -247,5 +388,241 @@ mod tests {
             );
         }
         parent.destroy();
+    }
+
+    /// A window 700 px wide, its breakpoint at 500, and the text in it with the
+    /// focus, after `before` others.
+    fn narrowing_window(before: usize) -> (adw::Window, gtk::Text) {
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        for _ in 0..before {
+            content.append(&gtk::Text::new());
+        }
+        let text = gtk::Text::new();
+        text.set_text("typed");
+        content.append(&text);
+        let window = adw::Window::builder()
+            .content(&content)
+            .default_width(700)
+            .default_height(300)
+            .width_request(300)
+            .height_request(200)
+            .build();
+        let condition = adw::BreakpointCondition::parse("max-width: 500px").expect("valid");
+        add(&window, adw::Breakpoint::new(condition));
+        window.present();
+        pump();
+        text.grab_focus_without_selecting();
+        text.set_position(5);
+        (window, text)
+    }
+
+    fn resize(window: &adw::Window, width: i32) {
+        window.set_default_size(width, 300);
+        for _ in 0..100 {
+            pump();
+            if window.width() == width {
+                return pump();
+            }
+        }
+        panic!("the window stayed {} wide", window.width());
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn focus_stays_across_breakpoint() {
+        init();
+        // GTK moves a lost focus to the second place that takes it.
+        for before in [1, 2] {
+            let (window, text) = narrowing_window(before);
+            for width in [400, 700] {
+                resize(&window, width);
+                assert_eq!(
+                    window.current_breakpoint().is_some(),
+                    width == 400,
+                    "the breakpoint follows the width"
+                );
+                assert_eq!(
+                    gtk::prelude::RootExt::focus(&window).as_ref(),
+                    Some(text.upcast_ref()),
+                    "the focus moved at {width}"
+                );
+                assert_eq!(text.selection_bounds(), None, "the text was selected");
+            }
+            window.destroy();
+        }
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn focus_moved_by_program_stays() {
+        init();
+        let (window, text) = narrowing_window(1);
+        let other = text.prev_sibling().expect("the text before");
+        window.connect_current_breakpoint_notify({
+            let other = other.clone();
+            move |_| {
+                other.grab_focus();
+            }
+        });
+        resize(&window, 400);
+        assert_eq!(gtk::prelude::RootExt::focus(&window), Some(other));
+        window.destroy();
+    }
+
+    /// Its bin is inside another, whose breakpoints these sizes leave alone.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a plain AdwDialog is the owner under test"
+    )]
+    fn focus_stays_in_dialog_of_window() {
+        init();
+        let window = adw::Window::builder()
+            .default_width(700)
+            .default_height(300)
+            .width_request(300)
+            .height_request(200)
+            .build();
+        window.present();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let texts = [(); 3].map(|()| gtk::Text::new());
+        for text in &texts {
+            content.append(text);
+        }
+        let dialog = adw::Dialog::builder()
+            .child(&content)
+            .content_width(600)
+            .width_request(300)
+            .height_request(100)
+            .presentation_mode(adw::DialogPresentationMode::Floating)
+            .build();
+        let condition = adw::BreakpointCondition::parse("max-width: 500px").expect("valid");
+        add(&dialog, adw::Breakpoint::new(condition));
+        dialog.present(Some(&window));
+        pump();
+        texts[2].grab_focus();
+        for width in [480, 700] {
+            resize(&window, width);
+            assert_eq!(
+                dialog.current_breakpoint().is_some(),
+                width == 480,
+                "the breakpoint follows the width"
+            );
+            assert_eq!(
+                gtk::prelude::RootExt::focus(&window).as_ref(),
+                Some(texts[2].upcast_ref()),
+                "the focus moved at {width}"
+            );
+        }
+        window.destroy();
+    }
+
+    /// libadwaita clears a pointer inside the bin when the widget goes.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn bin_outlives_widget_it_points_at() {
+        init();
+        let (window, text) = narrowing_window(2);
+        resize(&window, 400);
+        let finalized = Rc::new(Cell::new(0));
+        let bin = text
+            .ancestor(adw::BreakpointBin::static_type())
+            .expect("the window's bin");
+        watch(&bin, &finalized);
+        drop(bin);
+        window.destroy();
+        drop(window);
+        pump();
+        assert_eq!(finalized.get(), 0, "freed under a pointer into it");
+        drop(text);
+        pump();
+        assert_eq!(finalized.get(), 1, "kept for good");
+    }
+
+    /// The bin points at the text that had the focus, not at the one it went to.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn bin_outlives_widget_focus_left() {
+        init();
+        let (window, text) = narrowing_window(1);
+        let other = text.prev_sibling().expect("the text before");
+        let condition = adw::BreakpointCondition::parse("max-width: 450px").expect("valid");
+        let breakpoint = adw::Breakpoint::new(condition);
+        breakpoint.connect_apply(move |_| {
+            other.grab_focus();
+        });
+        add(&window, breakpoint);
+        resize(&window, 400);
+        assert_ne!(
+            gtk::prelude::RootExt::focus(&window).as_ref(),
+            Some(text.upcast_ref()),
+            "the program moved the focus"
+        );
+        let finalized = Rc::new(Cell::new(0));
+        let bin = text
+            .ancestor(adw::BreakpointBin::static_type())
+            .expect("the window's bin");
+        watch(&bin, &finalized);
+        drop(bin);
+        window.destroy();
+        drop(window);
+        pump();
+        assert_eq!(finalized.get(), 0, "freed under a pointer into it");
+        drop(text);
+        pump();
+        assert_eq!(finalized.get(), 1, "kept for good");
+    }
+
+    /// The focus waits for the next frame, which a bin taken out never draws.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn bin_taken_out_mid_change_goes() {
+        init();
+        let finalized = Rc::new(Cell::new(0));
+        let text = gtk::Text::new();
+        let bin = adw::BreakpointBin::builder()
+            .child(&text)
+            .width_request(100)
+            .height_request(100)
+            .build();
+        watch(&bin, &finalized);
+        let condition = adw::BreakpointCondition::parse("max-width: 500px").expect("valid");
+        add(&bin, adw::Breakpoint::new(condition));
+        let window = adw::Window::builder()
+            .content(&bin)
+            .default_width(700)
+            .default_height(300)
+            .build();
+        let changed = Rc::new(Cell::new(false));
+        bin.connect_current_breakpoint_notify({
+            let (window, changed) = (window.downgrade(), Rc::clone(&changed));
+            move |_| {
+                let (window, changed) = (window.clone(), Rc::clone(&changed));
+                glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                    if let Some(window) = window.upgrade() {
+                        window.set_content(None::<&gtk::Widget>);
+                    }
+                    changed.set(true);
+                    glib::ControlFlow::Break
+                });
+            }
+        });
+        drop(bin);
+        window.present();
+        pump();
+        text.grab_focus();
+        drop(text);
+        window.set_default_size(400, 300);
+        for _ in 0..200 {
+            pump();
+            if changed.get() {
+                break;
+            }
+        }
+        pump();
+        assert!(changed.get(), "the breakpoint never changed");
+        assert_eq!(finalized.get(), 1, "the bin holds itself");
+        window.destroy();
     }
 }
