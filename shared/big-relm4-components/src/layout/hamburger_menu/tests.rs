@@ -789,6 +789,44 @@ fn action_rows_refresh_accelerator_labels() {
     });
 }
 
+/// A row of a group the menu was not given (`win.` in a menu built before its
+/// window) shows the application's key too.
+#[test]
+fn unbound_row_shows_its_key() {
+    big_testkit::harness::require_gtk_test(|| {
+        let application = gtk::Application::builder()
+            .application_id("br.com.biglinux.MenuUnboundKeyTest")
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        application
+            .register(gio::Cancellable::NONE)
+            .expect("registered");
+        application.set_accels_for_action("win.help", &["F1"]);
+        let button = gtk::Button::new();
+        let popover = gtk::Popover::new();
+        let row = super::action_row::build_action_menu_row(
+            button.upcast_ref(),
+            &popover,
+            &BigMenuActionItem::new("Help", "win.help"),
+        );
+        popover.set_child(Some(&row));
+        popover.set_parent(&button);
+        let window = gtk::Window::builder()
+            .application(&application)
+            .child(&button)
+            .build();
+        window.present();
+        popover.popup();
+        assert!(big_testkit::harness::pump_until(|| row.is_mapped()));
+        let shortcut = find_label_with_css_class(row.upcast_ref(), "action-accelerator")
+            .expect("the row reserves a label for its key");
+        assert!(shortcut.is_visible());
+        assert_eq!(shortcut.text(), "F1");
+        popover.unparent();
+        window.destroy();
+    });
+}
+
 /// `None` when `widget`'s `KEY_SHORTCUTS` is `expected`, else what GTK found.
 fn key_shortcuts_mismatch(
     widget: &gtk::Button,
