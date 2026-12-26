@@ -10,6 +10,7 @@
 
 use crate::widget_tree::{children, descendants, subtree};
 use adw::prelude::*;
+use gtk::gdk;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -292,11 +293,10 @@ fn show_whole(label: &gtk::Label) {
 /// Say the whole choice in the tooltip of `row` while the row cuts it: the few
 /// letters left of it are too small to point at.
 fn tell_cut_choice(row: &adw::ComboRow) {
-    if row.has_tooltip() {
-        return;
-    }
-    row.set_has_tooltip(true);
-    row.connect_query_tooltip(|row, _, _, _, tooltip| {
+    crate::tooltip::set_area_tips(row, |row, _, _| {
+        if row.has_tooltip() {
+            return None;
+        }
         let cut = descendants(row)
             .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
             .filter(|label| {
@@ -305,11 +305,9 @@ fn tell_cut_choice(row: &adw::ComboRow) {
                     .ancestor(gtk::ListView::static_type())
                     .is_some_and(|list| list.is_ancestor(row))
             })
-            .find(|label| label.is_mapped() && label.layout().is_ellipsized());
-        if let Some(label) = &cut {
-            tooltip.set_text(Some(&label.text()));
-        }
-        cut.is_some()
+            .find(|label| label.is_mapped() && label.layout().is_ellipsized())?;
+        let whole_row = gdk::Rectangle::new(0, 0, row.width(), row.height());
+        Some((cut.text().into(), whole_row))
     });
 }
 
@@ -537,13 +535,18 @@ mod tests {
             };
             assert!(big_testkit::harness::pump_until(|| shown().is_some()));
             let label = shown().expect("the row shows its choice");
-            assert!(label.layout().is_ellipsized() && row.has_tooltip());
+            let told = || {
+                let tips = crate::tooltip::area_tips(row.upcast_ref())?;
+                tips(row.upcast_ref(), 0.0, 0.0).map(|(text, _)| text)
+            };
+            assert_eq!(told().as_deref(), Some(long));
             let (_, whole) = label.create_pango_layout(Some(long)).pixel_extents();
             assert!(label.width() * 3 > whole.width(), "{}", label.width());
             row.set_selected(1);
             assert!(big_testkit::harness::pump_until(
                 || shown().is_some_and(|label| !label.layout().is_ellipsized())
             ));
+            assert_eq!(told(), None, "a whole choice needs no tooltip");
             window.destroy();
         });
     }
