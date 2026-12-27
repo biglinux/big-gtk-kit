@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 BigLinux contributors
 // SPDX-License-Identifier: MIT
 
-//! Popovers that let go of themselves and of the pointer.
+//! One popover with the grab at a time, and transient ones that unparent
+//! themselves.
 
 use std::cell::RefCell;
 use std::sync::OnceLock;
@@ -20,13 +21,14 @@ thread_local! {
     static SHOWN: RefCell<Vec<glib::WeakRef<gtk::Popover>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Close the popover that has the grab before another one opens beside it.
-/// Called by [`crate::install`] and for every drop-down of [`crate::dropdown`].
+/// Let one popover have the grab at a time, with the ones inside it. A drop-down
+/// turns this on by itself, for a program without [`crate::install`].
 ///
 /// GDK refuses a popup that takes the grab unless its parent is the popup that
 /// took it last, and keeps the grab it took for it: no window of the program
-/// answers a click after that. A popover inside one without `autohide`, itself
-/// inside a menu, is still refused: closing the menu would close it too.
+/// answers a click after that. A popover about to show closes the ones it is not
+/// inside of; where GDK would still refuse it, as inside a popover without
+/// `autohide` that a menu holds, it stays closed.
 pub(crate) fn install() {
     if GTK_SHOW.get().is_some() {
         return;
@@ -50,14 +52,17 @@ unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
     // SAFETY: GTK shows a live popover through its own class.
     let popover: gtk::Popover = unsafe { from_glib_none(widget.cast::<gtk::ffi::GtkPopover>()) };
     if popover.is_autohide() {
-        if !close_beside(&popover) || popover.is_visible() {
-            return; // Refused, or shown by what closed.
+        let free = close_beside(&popover);
+        if popover.is_visible() {
+            return; // Shown by what closed.
+        }
+        if !free {
+            // Releases the button that asked for it.
+            popover.emit_by_name::<()>("closed", &[]);
+            return;
         }
         SHOWN.with_borrow_mut(|shown| {
-            shown.retain(|it| {
-                it.upgrade()
-                    .is_some_and(|it| it.is_visible() && it.is_autohide())
-            });
+            shown.retain(|it| it.upgrade().is_some_and(|it| has_grab(&it)));
             shown.push(popover.downgrade());
         });
     }
@@ -67,25 +72,33 @@ unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
     }
 }
 
-/// Whether every popover with the grab that `popover` does not hang from is
-/// closed: one that opens itself again keeps the grab.
+fn has_grab(popover: &gtk::Popover) -> bool {
+    popover.is_visible() && popover.is_autohide()
+}
+
+/// The popover shown last of those with the grab that `wanted` accepts.
+fn newest(wanted: impl Fn(&gtk::Popover) -> bool) -> Option<gtk::Popover> {
+    SHOWN.with_borrow(|shown| {
+        let mut newest_first = shown.iter().rev().filter_map(glib::WeakRef::upgrade);
+        newest_first.find(|it| has_grab(it) && wanted(it))
+    })
+}
+
+/// Close the popovers `popover` is not inside of, and return whether GDK then
+/// gives it the grab.
 fn close_beside(popover: &gtk::Popover) -> bool {
     let mut closed = Vec::new();
     // Looked up again after each one: what closes may open another.
-    while let Some(other) = SHOWN.with_borrow(|shown| {
-        let mut newest_first = shown.iter().rev().filter_map(glib::WeakRef::upgrade);
-        newest_first.find(|it| {
-            it != popover && it.is_visible() && it.is_autohide() && !popover.is_ancestor(it)
-        })
-    }) {
+    while let Some(other) = newest(|it| it != popover && !popover.is_ancestor(it)) {
         if closed.contains(&other) {
-            return false;
+            return false; // It opens itself again.
         }
         // `popdown` would close the menu both hang from too.
         other.set_visible(false);
         closed.push(other);
     }
-    true
+    let surface = popover.parent().and_then(|parent| parent.native());
+    newest(|it| it != popover).is_none_or(|holder| surface == Some(holder.upcast()))
 }
 
 /// Unparent `popover` once it closes, so a menu made per click does not pin
@@ -140,7 +153,7 @@ mod tests {
         let first = popover_of(left.upcast_ref());
         let second = popover_of(right.upcast_ref());
         let inside = [(); 2].map(|()| popover_of(&second.child().expect("the entry")));
-        // As every menu does: closing what hangs from it by hand closes it too.
+        // As in every menu: `popdown` of a popover inside it closes it too.
         second.set_cascade_popdown(true);
         first.popup();
         pump();
@@ -201,6 +214,42 @@ mod tests {
         assert!(stubborn.is_mapped() && !other.is_visible());
         stubborn.disconnect(handler);
         for popover in [stubborn, other] {
+            popover.unparent();
+        }
+        window.destroy();
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn menu_inside_a_pinned_one_stays_closed() {
+        gtk::init().expect("a display");
+        install();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let window = gtk::Window::builder().child(&content).build();
+        window.present();
+        pump();
+        let button = gtk::MenuButton::builder()
+            .popover(&gtk::Popover::builder().child(&gtk::Entry::new()).build())
+            .build();
+        let inner = button.popover().expect("the popover of the button");
+        let pinned = gtk::Popover::builder()
+            .autohide(false)
+            .child(&button)
+            .build();
+        let entry = gtk::Entry::new();
+        let menu = gtk::Popover::builder().child(&entry).build();
+        menu.set_parent(&content);
+        pinned.set_parent(&entry);
+        menu.popup();
+        pinned.popup();
+        pump();
+        button.popup();
+        pump();
+        assert!(!inner.is_visible() && !button.is_active());
+        assert!(menu.is_mapped() && pinned.is_mapped());
+        menu.popdown();
+        pump();
+        for popover in [pinned, menu] {
             popover.unparent();
         }
         window.destroy();

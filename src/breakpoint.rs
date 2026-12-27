@@ -595,8 +595,8 @@ mod tests {
         }
     }
 
-    /// The widget with the focus once the frame that maps `content` is over, which
-    /// gets the keys typed before the next one.
+    /// The widget with the focus at the end of each frame that maps `content`. It
+    /// gets the keys typed before the next frame.
     fn focus_after_each_map(
         content: &impl IsA<gtk::Widget>,
     ) -> Rc<RefCell<Vec<Option<gtk::Widget>>>> {

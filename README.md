@@ -115,9 +115,10 @@ This turns on what needs no change at the call sites:
   Enter there answers with no font and no error, and gtk-rs crashes the program
   reading it (GTK 4.24, still so on `main`);
 - closing the open menu or popover before another one opens beside it; one with
-  `autohide` off stays. A screen reader opens the second with the first still
-  up; GDK refuses it, keeps the grab it took for it, and no window of the program
-  answers a click after that (GTK 4.24).
+  `autohide` off stays, and nothing with it on opens from inside one that a menu
+  holds. A screen reader opens the second with the first still up; GDK refuses
+  it, keeps the grab it took for it, and no window of the program answers a click
+  after that (GTK 4.24).
 
 ## Workarounds
 
