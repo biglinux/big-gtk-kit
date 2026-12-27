@@ -706,7 +706,19 @@ fn offset_waits_for_the_rows() {
     view.scroll_to(0, gtk::ListScrollFlags::NONE);
     view.scroll_to_offset(1000.0);
     pump();
-    assert_eq!(scroller.vadjustment().value(), 1000.0);
+    let adjustment = scroller.vadjustment();
+    assert_eq!(adjustment.value(), 1000.0);
+
+    let middle = f64::from(view.height()) / 2.0;
+    let shown = view.position_at(1.0, middle).expect("an item there");
+    view.scroll_to_offset(1000.0);
+    view.scroll_to(shown, gtk::ListScrollFlags::NONE);
+    pump();
+    assert_eq!(adjustment.value(), 1000.0, "the item is on that page");
+    view.scroll_to_offset(1000.0);
+    view.scroll_to(0, gtk::ListScrollFlags::NONE);
+    pump();
+    assert_eq!(adjustment.value(), 0.0, "asked for after the position");
     window.destroy();
 }
 

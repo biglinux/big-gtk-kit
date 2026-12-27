@@ -331,7 +331,7 @@ impl Engine {
         let Some(native) = self.native.upgrade() else {
             return;
         };
-        self.pointer.set((x, y));
+        let moved = self.pointer.replace((x, y)) != (x, y);
         let (owner, area) = tip_owner(&native, x, y).unzip();
         let area = area.flatten();
         if let Some(owner) = &owner
@@ -340,7 +340,10 @@ impl Engine {
             // Before GTK's own hover timer can fire for it.
             silence(owner);
         }
-        if owner.as_ref().is_some_and(is_faded) {
+        // GTK repeats the motion of a resting pointer. One that moved may bring
+        // the bar back, which hears of it after this.
+        let faded = owner.as_ref().is_some_and(is_faded);
+        if faded && !moved {
             self.fade();
             return;
         }
@@ -375,7 +378,7 @@ impl Engine {
         };
         self.owner.replace(Some(owner.downgrade()));
         self.area.replace(area);
-        if browsing {
+        if browsing && !faded {
             self.show(true);
             return;
         }
@@ -395,7 +398,9 @@ impl Engine {
     }
 
     fn show(self: &Rc<Self>, instant: bool) {
-        if !self.present(instant) {
+        if self.owner().as_ref().is_some_and(is_faded) {
+            self.fade();
+        } else if !self.present(instant) {
             self.popdown();
         }
     }
@@ -889,20 +894,20 @@ mod tests {
         engine.show(true);
         assert!(engine.shown.get());
 
-        let fades = || {
+        let waited = || big_testkit::harness::pump_until(|| !engine.timer.is_pending());
+        let shown_after_fading = || {
             bar.add_css_class(crate::immersion::BIG_MEDIA_CHROME_IDLE_CSS_CLASS);
             hide_until_motion();
             engine.hovered(x + 1.0, y);
-            assert!(!engine.shown.get(), "the card fades with its bar");
-            bar.remove_css_class(crate::immersion::BIG_MEDIA_CHROME_IDLE_CSS_CLASS);
+            assert!(waited() && !engine.shown.get(), "a tremble shows no card");
+            // The motion that brings the bar back reaches the card before it.
             engine.hovered(x, y);
+            bar.remove_css_class(crate::immersion::BIG_MEDIA_CHROME_IDLE_CSS_CLASS);
+            waited() && engine.shown.get()
         };
-        fades();
-        assert!(engine.shown.get(), "the bar is back");
-
+        assert!(shown_after_fading(), "the bar is back");
         hide_all();
-        fades();
-        assert!(!engine.shown.get(), "a press closes it for good");
+        assert!(!shown_after_fading(), "a press closes it for good");
         window.destroy();
         pump();
     }
