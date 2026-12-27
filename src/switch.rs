@@ -22,7 +22,7 @@ pub(crate) fn install() {
     if INSTALLED.replace(true) {
         return;
     }
-    crate::on_every_emission("activate", |switch: gtk::Switch| {
+    crate::on_every_emission("activate", |switch: gtk::Switch, _| {
         if switch.settings().is_gtk_enable_animations() && draws_no_frames(switch.upcast_ref()) {
             set_active(&switch, !switch.is_active());
         }

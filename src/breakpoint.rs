@@ -199,29 +199,33 @@ fn keep_focus(owner: &gtk::Widget) {
         let caret = focus
             .downcast_ref::<gtk::Text>()
             .map(|text| (text.selection_bound(), text.position()));
-        let (bin, focus) = (bin.downgrade(), focus.downgrade());
-        owner.add_tick_callback(move |_, _| {
-            let (Some(bin), Some(focus)) = (bin.upgrade(), focus.upgrade()) else {
-                return glib::ControlFlow::Break;
-            };
+        let focus = focus.downgrade();
+        bin.add_tick_callback(move |bin, _| {
             if bin
                 .child()
                 .is_some_and(|content| !content.is_child_visible())
             {
                 return glib::ControlFlow::Continue;
             }
-            if holds_keyboard(&focus)
-                && focus.is_ancestor(&bin)
-                && let Some(root) = focus.root()
-            {
-                root.set_focus(Some(&focus));
-                // A focus that lands on a text on its way selects all of it.
-                if let (Some(text), Some((bound, position))) =
-                    (focus.downcast_ref::<gtk::Text>(), caret)
+            // Once libadwaita, which moves the focus forward as it shows the
+            // content, is done, and before the keys typed meanwhile.
+            let (bin, focus) = (bin.downgrade(), focus.clone());
+            glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                if let (Some(bin), Some(focus)) = (bin.upgrade(), focus.upgrade())
+                    && holds_keyboard(&focus)
+                    && focus.is_ancestor(&bin)
+                    && let Some(root) = focus.root()
                 {
-                    text.select_region(bound, position);
+                    root.set_focus(Some(&focus));
+                    // A focus that lands on a text on its way selects all of it.
+                    if let (Some(text), Some((bound, position))) =
+                        (focus.downcast_ref::<gtk::Text>(), caret)
+                    {
+                        text.select_region(bound, position);
+                    }
                 }
-            }
+                glib::ControlFlow::Break
+            });
             glib::ControlFlow::Break
         });
     });
@@ -535,6 +539,10 @@ mod tests {
         let text = gtk::Text::new();
         text.set_text("typed");
         content.append(&text);
+        // Room for a focus that wanders forward.
+        for _ in 0..2 {
+            content.append(&gtk::Text::new());
+        }
         let window = adw::Window::builder()
             .content(&content)
             .default_width(700)
@@ -585,6 +593,29 @@ mod tests {
             }
             window.destroy();
         }
+    }
+
+    /// The keys typed before the next frame go to the widget with the focus.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn focus_returns_with_the_content() {
+        init();
+        let (window, text) = narrowing_window(2);
+        let content = window.content().expect("the content");
+        let returned = Rc::new(RefCell::new(Vec::new()));
+        content.connect_map({
+            let returned = Rc::clone(&returned);
+            move |content| {
+                let (returned, root) = (Rc::clone(&returned), content.root());
+                glib::idle_add_local_once(move || {
+                    let focus = root.and_then(|root| root.focus());
+                    returned.borrow_mut().push(focus);
+                });
+            }
+        });
+        resize(&window, 400);
+        assert_eq!(*returned.borrow(), [Some(text.upcast())]);
+        window.destroy();
     }
 
     #[gtk::test]
@@ -712,7 +743,7 @@ mod tests {
         add(&dialog, adw::Breakpoint::new(condition));
         dialog.present(Some(&window));
         pump();
-        texts[2].grab_focus();
+        texts[0].grab_focus();
         for width in [480, 700] {
             resize(&window, width);
             assert_eq!(
@@ -722,7 +753,7 @@ mod tests {
             );
             assert_eq!(
                 gtk::prelude::RootExt::focus(&window).as_ref(),
-                Some(texts[2].upcast_ref()),
+                Some(texts[0].upcast_ref()),
                 "the focus moved at {width}"
             );
         }

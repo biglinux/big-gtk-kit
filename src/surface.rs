@@ -40,7 +40,7 @@ pub(crate) fn install() {
     if INSTALLED.replace(true) || !faulty_gtk() {
         return;
     }
-    crate::on_every_emission("realize", |widget: gtk::Widget| {
+    crate::on_every_emission("realize", |widget: gtk::Widget, _| {
         if !widget.is::<gtk::Native>() {
             return;
         }

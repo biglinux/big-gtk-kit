@@ -44,7 +44,7 @@ pub(crate) fn install() {
     if INSTALLED.replace(true) {
         return;
     }
-    crate::on_every_emission("map", |window: gtk::Window| {
+    crate::on_every_emission("map", |window: gtk::Window, _| {
         if CHECKED.get()
             || !window
                 .renderer()
