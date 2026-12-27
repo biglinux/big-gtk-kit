@@ -196,37 +196,63 @@ fn keep_focus(owner: &gtk::Widget) {
         let Some((bin, focus)) = hidden_focus(&owner) else {
             return;
         };
+        let Some(content) = bin.child() else {
+            return;
+        };
         let caret = focus
             .downcast_ref::<gtk::Text>()
             .map(|text| (text.selection_bound(), text.position()));
         let (bin, focus) = (bin.downgrade(), focus.downgrade());
-        owner.add_tick_callback(move |_, _| {
+        // A frame later the keys typed meanwhile would have gone elsewhere.
+        once_mapped(&content, move || {
             let (Some(bin), Some(focus)) = (bin.upgrade(), focus.upgrade()) else {
-                return glib::ControlFlow::Break;
+                return;
             };
-            if bin
-                .child()
-                .is_some_and(|content| !content.is_child_visible())
-            {
-                return glib::ControlFlow::Continue;
+            return_focus(&bin, &focus, caret);
+            // The layout to come takes it from a row out of view again.
+            if !focus.is_mapped() {
+                let focus = focus.downgrade();
+                bin.add_tick_callback(move |bin, _| {
+                    if let Some(focus) = focus.upgrade() {
+                        return_focus(bin, &focus, caret);
+                    }
+                    glib::ControlFlow::Break
+                });
             }
-            if holds_keyboard(&focus)
-                && focus.is_ancestor(&bin)
-                && let Some(root) = focus.root()
-            {
-                root.set_focus(Some(&focus));
-                // A focus that lands on a text on its way selects all of it.
-                if let (Some(text), Some((bound, position))) =
-                    (focus.downcast_ref::<gtk::Text>(), caret)
-                {
-                    text.select_region(bound, position);
-                }
-            }
-            glib::ControlFlow::Break
         });
     });
     // After the program's own handlers, which may move the focus.
     owner.connect_closure("notify::current-breakpoint", true, changed);
+}
+
+/// Give the focus back to `focus` inside `bin`, a text with its selection too.
+fn return_focus(bin: &adw::BreakpointBin, focus: &gtk::Widget, caret: Option<(i32, i32)>) {
+    if holds_keyboard(focus)
+        && focus.is_ancestor(bin)
+        && let Some(root) = focus.root()
+    {
+        root.set_focus(Some(focus));
+        // A focus that lands on a text on its way selects all of it.
+        if let (Some(text), Some((bound, position))) = (focus.downcast_ref::<gtk::Text>(), caret) {
+            text.select_region(bound, position);
+        }
+    }
+}
+
+/// Call `mapped` the next time `widget` is mapped.
+fn once_mapped(widget: &gtk::Widget, mapped: impl FnOnce() + 'static) {
+    let pending = Rc::new(RefCell::new(None));
+    let handler = widget.connect_map({
+        let pending = Rc::clone(&pending);
+        move |widget| {
+            if let Some((handler, mapped)) = pending.take() {
+                widget.disconnect(handler);
+                let mapped: Box<dyn FnOnce()> = mapped;
+                mapped();
+            }
+        }
+    });
+    pending.replace(Some((handler, Box::new(mapped))));
 }
 
 /// Whether `focus` is on screen, or in a row its list only scrolled out of view,
@@ -585,6 +611,29 @@ mod tests {
             }
             window.destroy();
         }
+    }
+
+    /// The keys typed before the next frame go to the widget with the focus.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn focus_returns_with_the_content() {
+        init();
+        let (window, text) = narrowing_window(2);
+        let content = window.content().expect("the content");
+        let returned = Rc::new(RefCell::new(Vec::new()));
+        content.connect_map({
+            let returned = Rc::clone(&returned);
+            move |content| {
+                let (returned, root) = (Rc::clone(&returned), content.root());
+                glib::idle_add_local_once(move || {
+                    let focus = root.and_then(|root| root.focus());
+                    returned.borrow_mut().push(focus);
+                });
+            }
+        });
+        resize(&window, 400);
+        assert_eq!(*returned.borrow(), [Some(text.upcast())]);
+        window.destroy();
     }
 
     #[gtk::test]
