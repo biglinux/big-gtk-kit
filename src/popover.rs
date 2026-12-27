@@ -60,7 +60,7 @@ fn close_beside(popover: &gtk::Popover) {
         shown
             .iter()
             .filter_map(glib::WeakRef::upgrade)
-            .find(|it| it.is_visible() && !popover.is_ancestor(it))
+            .find(|it| it.is_visible() && it.is_autohide() && !popover.is_ancestor(it))
     }) {
         // `popdown` would close the menu both hang from too.
         other.set_visible(false);
@@ -148,6 +148,35 @@ mod tests {
         pump();
         assert!(second.is_mapped() && !opened_on_close.is_visible());
         for popover in inside.into_iter().chain([first, second, opened_on_close]) {
+            popover.unparent();
+        }
+        window.destroy();
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn pinned_popover_stays() {
+        gtk::init().expect("a display");
+        install();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let window = gtk::Window::builder().child(&content).build();
+        window.present();
+        pump();
+        let [pinned, other] = [(); 2].map(|()| {
+            let popover = gtk::Popover::builder().child(&gtk::Entry::new()).build();
+            popover.set_parent(&content);
+            popover
+        });
+        pinned.popup();
+        pump();
+        pinned.popdown();
+        pinned.set_autohide(false);
+        pinned.popup();
+        pump();
+        other.popup();
+        pump();
+        assert!(other.is_mapped() && pinned.is_mapped());
+        for popover in [pinned, other] {
             popover.unparent();
         }
         window.destroy();
