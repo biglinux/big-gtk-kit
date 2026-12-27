@@ -208,9 +208,10 @@ fn first_field(dialog: &adw::Dialog) -> Option<gtk::Widget> {
     })
 }
 
-/// Give the keyboard, each time `dialog` opens, to the widget its caller
-/// focused, else its field, else its default answer, else its first control. A
-/// destructive answer gives it to the one beside it.
+/// Give the keyboard, each time `dialog` opens, to the control its caller
+/// focused, else its field, else its default answer, else the answer its caller
+/// focused, else its first control. A destructive answer gives it to the one
+/// beside it.
 ///
 /// It is given a frame after the map, when the sheet is open and a breakpoint
 /// of the content has been applied: a focus taken sooner never reaches a screen
@@ -244,6 +245,11 @@ pub(crate) fn focus_on_map(dialog: &impl IsA<adw::Dialog>) {
                 } else {
                     Some(default)
                 }
+            })
+            .or_else(|| {
+                dialog
+                    .focus()
+                    .filter(|answer| answer.is_sensitive() && !is_destructive(answer))
             });
         dialog.set_focus(target.as_ref());
         let first = RefCell::new(FirstFocus {
@@ -761,6 +767,42 @@ mod tests {
         assert!(GtkWindowExt::focus(&window).is_some_and(|focus| focus == keep));
         assert!(!focused.borrow().contains(delete.upcast_ref()));
         window.disconnect(handler);
+        window.destroy();
+        pump();
+    }
+
+    /// The answer the caller focused keeps the keyboard before a control that
+    /// comes first, at each opening of the dialog they share.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn focused_answer_keeps_the_keyboard() {
+        init();
+        install();
+        FREE.with_borrow_mut(Vec::clear);
+        let window = adw::Window::new();
+        window.present();
+        for round in 0..2 {
+            let forever = gtk::Switch::new();
+            let keep = gtk::Button::with_label("Keep");
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+            content.append(&forever);
+            content.append(&keep);
+            let dialog = Dialog::builder(Some(&window)).child(&content).build();
+            dialog.set_focus(Some(&keep));
+            dialog.present();
+            for _ in 0..10 {
+                pump();
+            }
+            assert!(
+                GtkWindowExt::focus(&window).is_some_and(|focus| focus == keep),
+                "round {round}"
+            );
+            dialog.close();
+            while dialog.parent().is_some() {
+                pump();
+            }
+            pump();
+        }
         window.destroy();
         pump();
     }
