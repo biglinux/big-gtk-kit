@@ -91,7 +91,7 @@ pub fn install() {
         );
     }
     // An engine for every window and popover as it is realized.
-    crate::on_every_emission("realize", |widget: gtk::Widget| {
+    crate::on_every_emission("realize", |widget: gtk::Widget, _| {
         if widget.is::<gtk::Native>() {
             attach(&widget);
         }

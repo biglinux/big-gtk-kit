@@ -33,7 +33,7 @@ pub(crate) fn install() {
     if INSTALLED.replace(true) {
         return;
     }
-    crate::on_every_emission("closed", |dialog: adw::Dialog| {
+    crate::on_every_emission("closed", |dialog: adw::Dialog, _| {
         if let Some(window) = dialog.root().and_downcast::<gtk::Window>()
             && GtkWindowExt::focus(&window).is_some_and(|focus| focus.is_ancestor(&dialog))
         {

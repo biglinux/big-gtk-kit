@@ -21,6 +21,7 @@ pub mod dropdown;
 pub mod file_dialog;
 pub mod floating;
 pub mod focus;
+mod font_dialog;
 pub mod hover_card;
 pub mod immersion;
 pub mod list;
@@ -50,7 +51,8 @@ use gtk::prelude::*;
 /// Turn on what every program gets without changing a call site: the
 /// tooltip card, the closing-dialog focus fix, the popup-parent release,
 /// the Cairo window shadows, switches that turn while their window is not
-/// drawn and the whole outline of a card that scrolls.
+/// drawn, the whole outline of a card that scrolls and Enter on a font of the
+/// font dialog.
 ///
 /// Call once, after GTK and libadwaita are initialized (an application's
 /// `startup`). Idempotent.
@@ -61,11 +63,12 @@ pub fn install() {
     shadow::install();
     switch::install();
     list::install();
+    font_dialog::install();
 }
 
-/// Run `callback` with the object of every `signal` emission on `T` and its
-/// subclasses, for the rest of the process.
-fn on_every_emission<T: IsA<glib::Object>>(signal: &str, callback: fn(T)) {
+/// Run `callback` with the object and the parameters of every `signal` emission
+/// on `T` and its subclasses, for the rest of the process.
+fn on_every_emission<T: IsA<glib::Object>>(signal: &str, callback: fn(T, &[glib::Value])) {
     let object_type = T::static_type();
     // A class's signals exist once the class is initialized.
     let _class = glib::Class::<glib::Object>::from_type(object_type);
@@ -78,23 +81,24 @@ fn on_every_emission<T: IsA<glib::Object>>(signal: &str, callback: fn(T)) {
         values: *const glib::gobject_ffi::GValue,
         data: glib::ffi::gpointer,
     ) -> glib::ffi::gboolean {
-        // SAFETY: `data` is the `fn(T)` passed below; function and data
+        // SAFETY: `data` is the function passed below; function and data
         // pointers have the same size on every platform GTK runs on.
-        let callback = unsafe { std::mem::transmute::<glib::ffi::gpointer, fn(T)>(data) };
-        if n_values > 0 {
-            // SAFETY: GLib hands the emission's parameters; the first is the
-            // emitting instance. `glib::Value` is a transparent `GValue`.
-            let value = unsafe { &*values.cast::<glib::Value>() };
-            if let Ok(object) = value.get::<glib::Object>()
-                && let Ok(object) = object.downcast::<T>()
-            {
-                callback(object);
-            }
+        let callback =
+            unsafe { std::mem::transmute::<glib::ffi::gpointer, fn(T, &[glib::Value])>(data) };
+        // SAFETY: GLib hands `n_values` values, the emitting instance first,
+        // which live for the call. `glib::Value` is a transparent `GValue`.
+        let values =
+            unsafe { std::slice::from_raw_parts(values.cast::<glib::Value>(), n_values as usize) };
+        if let Some((instance, parameters)) = values.split_first()
+            && let Ok(object) = instance.get::<glib::Object>()
+            && let Ok(object) = object.downcast::<T>()
+        {
+            callback(object, parameters);
         }
         glib::ffi::GTRUE
     }
     // SAFETY: `trampoline::<T>` matches GSignalEmissionHook and reads `data`
-    // back as the same `fn(T)`, which lives for the whole program.
+    // back as the same function, which lives for the whole program.
     unsafe {
         glib::gobject_ffi::g_signal_add_emission_hook(
             signal.into_glib(),

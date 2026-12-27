@@ -108,7 +108,11 @@ This turns on what needs no change at the call sites:
   `main`);
 - 4 px around a `boxed-list` that is alone in a scrolled window: libadwaita
   draws the card's outline around the list, where the scrolled window cuts it,
-  and only the arcs of its corners were left.
+  and only the arcs of its corners were left;
+- choosing the font a person presses Enter on in `GtkFontDialog`: a search
+  leaves no font chosen and the arrows then move only the focus, so Enter
+  answered with no font and no error, and gtk-rs crashed the program reading it
+  (GTK 4.24, still so on `main`).
 
 ## Workarounds
 
