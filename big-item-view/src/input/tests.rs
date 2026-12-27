@@ -614,6 +614,13 @@ fn removed_item_leaves_cursor_in_place() {
     assert_eq!(view.cursor(), Some(2));
     list.remove(2);
     assert_eq!(view.cursor(), Some(1), "the last one left");
+
+    list.splice(0, list.n_items(), &["a", "b", "c", "d"]);
+    selection.select_item(0, true);
+    move_cursor(&view, Step::Down, true, false);
+    move_cursor(&view, Step::Down, true, false);
+    list.remove(2);
+    assert_eq!(view.cursor(), Some(2), "walked away from the selection");
     window.destroy();
 }
 

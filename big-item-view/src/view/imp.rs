@@ -839,6 +839,7 @@ impl ItemView {
         remap(&self.hover);
         remap(&self.drop_target);
         remap(&self.reveal_after_layout);
+        let walked = self.cursor.get().is_some() && !self.cursor_unvisited.get();
         // Rows that arrive before the first one leave a cursor nobody moved on
         // the first.
         let starts = self.cursor_unvisited.get() && removed == 0;
@@ -877,7 +878,15 @@ impl ItemView {
         );
         self.describe_window();
         if self.cursor.get().is_none() && self.obj().has_focus() {
-            crate::input::place_unvisited_cursor(&self.obj(), position);
+            let place = position.min(self.n_items().saturating_sub(1));
+            match crate::input::first_selected(&self.obj()) {
+                // The keyboard goes on from where it was, apart from the
+                // selection.
+                Some(first) if walked && added == 0 && first != place => {
+                    self.set_cursor(Some(place));
+                }
+                _ => crate::input::place_unvisited_cursor(&self.obj(), place),
+            }
         }
         self.replace_unvisited_cursor();
         self.last_range.set((u32::MAX, 0));

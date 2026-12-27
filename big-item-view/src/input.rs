@@ -1045,7 +1045,7 @@ pub(crate) fn place_unvisited_cursor(view: &ItemView, place: u32) {
     }
 }
 
-fn first_selected(view: &ItemView) -> Option<u32> {
+pub(crate) fn first_selected(view: &ItemView) -> Option<u32> {
     let model = view.model()?;
     gtk::BitsetIter::init_first(&model.selection()).map(|(_, first)| first)
 }
