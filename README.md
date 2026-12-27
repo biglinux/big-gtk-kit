@@ -114,10 +114,10 @@ This turns on what needs no change at the call sites:
   leaves no font chosen and the first arrow moves only the focus to the list, so
   Enter there answers with no font and no error, and gtk-rs crashes the program
   reading it (GTK 4.24, still so on `main`);
-- one open popover at a time. A screen reader opens a second menu with the first
-  still up; GDK refuses it, keeps the grab it took for it, and no window of the
-  program answers a click after that (GTK 4.24). The first closes before the
-  second opens, except where the second hangs from it.
+- closing the open menu or popover before another one opens beside it. A screen
+  reader opens the second with the first still up; GDK refuses it, keeps the grab
+  it took for it, and no window of the program answers a click after that
+  (GTK 4.24).
 
 ## Workarounds
 

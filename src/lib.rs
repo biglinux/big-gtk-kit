@@ -52,7 +52,7 @@ use gtk::prelude::*;
 /// tooltip card, the closing-dialog focus fix, the popup-parent release,
 /// the Cairo window shadows, switches that turn while their window is not
 /// drawn, the whole outline of a card that scrolls, Enter on a font of the
-/// font dialog and one open popover at a time.
+/// font dialog and one popover with the pointer's grab at a time.
 ///
 /// Call once, after GTK and libadwaita are initialized (an application's
 /// `startup`). Idempotent.
