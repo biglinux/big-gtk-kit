@@ -284,12 +284,13 @@ fn show_whole(label: &gtk::Label) {
 }
 
 /// Say the whole choice in the tooltip of `row` while the row cuts it: the few
-/// letters left of it are too small to point at.
+/// letters left of it are too small to point at. A row with a tooltip of its own
+/// shows that one beside them.
 fn tell_cut_choice(row: &adw::ComboRow) {
-    crate::tooltip::set_area_tips(row, |row, _, _| {
-        if row.has_tooltip() {
-            return None;
-        }
+    if crate::tooltip::area_tips(row.upcast_ref()).is_some() {
+        return;
+    }
+    crate::tooltip::set_area_tips(row, |row, x, y| {
         let cut = descendants(row)
             .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
             .filter(|label| {
@@ -299,8 +300,20 @@ fn tell_cut_choice(row: &adw::ComboRow) {
                     .is_some_and(|list| list.is_ancestor(row))
             })
             .find(|label| label.is_mapped() && label.layout().is_ellipsized())?;
-        let whole_row = gdk::Rectangle::new(0, 0, row.width(), row.height());
-        Some((cut.text().into(), whole_row))
+        if !row.has_tooltip() {
+            let whole_row = gdk::Rectangle::new(0, 0, row.width(), row.height());
+            return Some((cut.text().into(), whole_row));
+        }
+        let bounds = cut.compute_bounds(row)?;
+        let choice = gdk::Rectangle::new(
+            bounds.x() as i32,
+            bounds.y() as i32,
+            bounds.width() as i32,
+            bounds.height() as i32,
+        );
+        choice
+            .contains_point(x as i32, y as i32)
+            .then(|| (cut.text().into(), choice))
     });
 }
 
@@ -599,6 +612,14 @@ mod tests {
                 tips(row.upcast_ref(), 0.0, 0.0).map(|(text, _)| text)
             };
             assert_eq!(told().as_deref(), Some(long));
+            row.set_tooltip_text(Some("Used by every window"));
+            assert_eq!(told(), None, "the row's own away from the choice");
+            let tips = crate::tooltip::area_tips(row.upcast_ref()).expect("tips");
+            let middle = label.compute_bounds(&row).expect("in the row").center();
+            let (text, _) = tips(row.upcast_ref(), middle.x().into(), middle.y().into())
+                .expect("the choice over it");
+            assert_eq!(text, long);
+            row.set_tooltip_text(None);
             let (_, whole) = label.create_pango_layout(Some(long)).pixel_extents();
             assert!(label.width() * 3 > whole.width(), "{}", label.width());
             row.set_selected(1);
@@ -606,6 +627,12 @@ mod tests {
                 || shown().is_some_and(|label| !label.layout().is_ellipsized())
             ));
             assert_eq!(told(), None, "a whole choice needs no tooltip");
+            crate::tooltip::set_area_tips(&row, |_, _, _| {
+                Some(("Help".to_owned(), gdk::Rectangle::new(0, 0, 1, 1)))
+            });
+            row.set_selected(0);
+            assert!(big_testkit::harness::pump_until(|| shown().is_some()));
+            assert_eq!(told().as_deref(), Some("Help"), "the program's own stay");
             window.destroy();
         });
     }
@@ -719,6 +746,9 @@ mod tests {
             ] {
                 let popup = popup(owner);
                 let maps = big_testkit::harness::count_maps(&popup);
+                if let Some(before) = &before {
+                    assert!(before.is_mapped(), "still open under {owner:?}");
+                }
                 owner.activate();
                 assert!(
                     big_testkit::harness::pump_until(|| maps.get() > 0),

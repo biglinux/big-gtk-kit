@@ -11,9 +11,14 @@
 /// `text` in lower case with its accents taken off.
 #[must_use]
 pub fn fold(text: &str) -> String {
+    // A search folds every name of a list at each key.
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     // Lower case first: some capitals only gain their combining mark when they
-    // are lowered (`İ` becomes `i` plus a dot above).
-    without_accents(&text.to_lowercase())
+    // are lowered (`İ` becomes `i` plus a dot above). A sigma that ends a word
+    // is another letter, which the start of a longer word does not have.
+    without_accents(&text.to_lowercase().replace('ς', "σ"))
 }
 
 /// `text` with its accents taken off and its case kept: "Cássia" is "Cassia".
@@ -48,6 +53,7 @@ mod tests {
         assert_eq!(fold("Mañana Größe Øre"), "manana große øre");
         assert_eq!(fold("Relatório"), "relatorio");
         assert_eq!(fold("bigcontrolcenter"), "bigcontrolcenter");
+        assert_eq!(fold("ΟΣ"), fold("ΟΣΑ").replace('α', ""));
     }
 
     #[test]

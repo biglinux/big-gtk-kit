@@ -332,6 +332,7 @@ impl FirstFocus {
             return false;
         };
         if let Some((start, end)) = self.selection.take()
+            && self.target.as_ref() == Some(&focus)
             && let Some(field) = focus.dynamic_cast_ref::<gtk::Editable>()
         {
             field.select_region(start, end);
@@ -797,6 +798,61 @@ mod tests {
                 GtkWindowExt::focus(&window).is_some_and(|focus| focus == keep),
                 "round {round}"
             );
+            dialog.close();
+            while dialog.parent().is_some() {
+                pump();
+            }
+            pump();
+        }
+        window.destroy();
+        pump();
+    }
+
+    /// What the caller selects in a field as the dialog opens stays selected, in
+    /// that field alone.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn early_selection_stays_in_its_field() {
+        init();
+        install();
+        FREE.with_borrow_mut(Vec::clear);
+        let window = adw::Window::new();
+        window.present();
+        for moves_on in [false, true] {
+            let [name, copy] = ["report.txt", "report copy.txt"]
+                .map(|text| gtk::Entry::builder().text(text).build());
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+            content.append(&name);
+            content.append(&copy);
+            let dialog = Dialog::builder(Some(&window)).child(&content).build();
+            dialog.present();
+            name.grab_focus();
+            name.select_region(0, 6);
+            if moves_on {
+                let (dialog, copy) = (dialog.dialog().clone(), copy.clone());
+                let frames = Cell::new(0);
+                dialog.add_tick_callback(move |_, _| {
+                    frames.set(frames.get() + 1);
+                    if frames.get() == 2 {
+                        copy.grab_focus();
+                        copy.select_region(7, 11);
+                    }
+                    glib::ControlFlow::from(frames.get() < 2)
+                });
+            }
+            for _ in 0..10 {
+                pump();
+            }
+            let (field, selected) = if moves_on {
+                (&copy, (7, 11))
+            } else {
+                (&name, (0, 6))
+            };
+            assert!(
+                GtkWindowExt::focus(&window).is_some_and(|focus| focus.is_ancestor(field)),
+                "{moves_on}"
+            );
+            assert_eq!(field.selection_bounds(), Some(selected), "{moves_on}");
             dialog.close();
             while dialog.parent().is_some() {
                 pump();

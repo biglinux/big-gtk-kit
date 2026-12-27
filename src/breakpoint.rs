@@ -118,15 +118,16 @@ fn follow_font_size(owner: &gtk::Widget, breakpoint: &adw::Breakpoint) {
     else {
         return;
     };
+    // Another condition than the last one set here is the program's.
+    let last = RefCell::new(condition.clone());
     let fit = move |breakpoint: &adw::Breakpoint, settings: &gtk::Settings| {
+        let now = breakpoint.condition().map(|it| it.to_str());
         let grown = with_grown_lengths(&condition, font_growth(settings));
-        if breakpoint
-            .condition()
-            .is_some_and(|now| now.to_str() == grown)
-        {
+        if now.as_ref() != Some(&*last.borrow()) || *last.borrow() == grown {
             return;
         }
         if let Ok(condition) = adw::BreakpointCondition::parse(&grown) {
+            last.replace(condition.to_str());
             breakpoint.set_condition(Some(&condition));
         }
     };
@@ -447,6 +448,11 @@ mod tests {
         assert_eq!(shown(), "max-width: 1000sp");
         settings.set_gtk_font_name(Some("Sans 10"));
         assert_eq!(shown(), "max-width: 500sp");
+        let own = adw::BreakpointCondition::parse("max-width: 700px").expect("valid");
+        breakpoint.set_condition(Some(&own));
+        settings.set_gtk_font_name(Some("Sans 22"));
+        assert_eq!(shown(), "max-width: 700px", "set by the program since");
+        settings.set_gtk_font_name(Some("Sans 10"));
         window.destroy();
     }
 

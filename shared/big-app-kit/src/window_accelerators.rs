@@ -3,8 +3,6 @@
 
 //! The window in use, and the accelerators of products that share one process.
 
-use std::cell::RefCell;
-
 use gtk::prelude::*;
 
 /// Call `activated` each time `window` becomes the window in use.
@@ -46,13 +44,11 @@ pub fn publish_while_active(
     app: &gtk::Application,
     publish: impl Fn(&gtk::Application) + 'static,
 ) {
-    let own = RefCell::new(Vec::new());
     let take_over = {
         let app = app.clone();
         move || {
-            clear_window_accelerators(&app, &own.borrow());
+            clear_window_accelerators(&app);
             publish(&app);
-            own.replace(window_actions(&app));
         }
     };
     let window = window.upcast_ref::<gtk::Window>();
@@ -66,17 +62,10 @@ pub fn publish_while_active(
     connect_activated(window, move |_| take_over());
 }
 
-/// The `win.` actions that have an accelerator.
-fn window_actions(app: &gtk::Application) -> Vec<gtk::glib::GString> {
-    let mut actions = app.list_action_descriptions();
-    actions.retain(|action| action.starts_with("win."));
-    actions
-}
-
-/// Take the accelerators from every `win.` action but the ones in `kept`.
-fn clear_window_accelerators(app: &gtk::Application, kept: &[gtk::glib::GString]) {
-    for action in window_actions(app) {
-        if !kept.contains(&action) {
+/// Take the accelerators from every `win.` action.
+fn clear_window_accelerators(app: &gtk::Application) {
+    for action in app.list_action_descriptions() {
+        if action.starts_with("win.") {
             app.set_accels_for_action(&action, &[]);
         }
     }
@@ -97,20 +86,27 @@ mod tests {
                 gtk::gio::ApplicationFlags::NON_UNIQUE,
             );
             app.register(gtk::gio::Cancellable::NONE).expect("register");
-            let make = |publish: fn(&gtk::Application)| {
+            let make = |publish: Box<dyn Fn(&gtk::Application)>| {
                 let window = gtk::Window::new();
                 window.set_application(Some(&app));
                 publish_while_active(&window, &app, publish);
                 window
             };
             app.set_accels_for_action("app.quit", &["<Primary>q"]);
-            let files = make(|app| {
+            // The person can take the key from an action in the settings.
+            let finds = Rc::new(Cell::new(true));
+            let asked = Rc::clone(&finds);
+            let files = make(Box::new(move |app| {
                 app.set_accels_for_action("win.preferences", &["<Primary>comma"]);
                 app.set_accels_for_action("win.split", &["F3"]);
-            });
-            let terminal = make(|app| {
+                if asked.get() {
+                    app.set_accels_for_action("win.find", &["F5"]);
+                }
+            }));
+            let terminal = make(Box::new(|app| {
                 app.set_accels_for_action("win.preferences", &["<Primary><Shift>comma"]);
-            });
+                app.set_accels_for_action("win.find", &["F4"]);
+            }));
             let keys = || app.accels_for_action("win.preferences");
             let split = || app.accels_for_action("win.split");
 
@@ -119,9 +115,9 @@ mod tests {
                 || files.is_active() && keys() == ["<Control>comma"]
             ));
             assert_eq!(split(), ["F3"]);
-            let _unseen = make(|app| {
+            let _unseen = make(Box::new(|app| {
                 app.set_accels_for_action("win.preferences", &["F2"]);
-            });
+            }));
             assert_eq!(
                 keys(),
                 ["<Control>comma"],
@@ -134,11 +130,16 @@ mod tests {
             ));
             assert!(split().is_empty(), "a key only the other product has");
             assert_eq!(app.accels_for_action("app.quit"), ["<Control>q"]);
+            finds.set(false);
             files.present();
             assert!(big_testkit::harness::pump_until(
                 || files.is_active() && keys() == ["<Control>comma"]
             ));
             assert_eq!(split(), ["F3"]);
+            assert!(
+                app.accels_for_action("win.find").is_empty(),
+                "the other product's key for an action of both"
+            );
         });
     }
 
