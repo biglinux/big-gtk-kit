@@ -9,7 +9,12 @@ valid:
   - 'fn f() { let button = gtk::Button::builder().child(&gtk::Label::builder().label("Add").build()).build(); button.update_property(&[gtk::accessible::Property::Label("Add a clock")]); }'
   - 'fn f() { let button = gtk::Button::with_label("Add"); bar.append(&button); let button = gtk::Button::from_icon_name("list-add-symbolic"); button.update_property(&[gtk::accessible::Property::Label("Add")]); }'
   - 'fn f() { let button = gtk::Button::with_label("Apply"); if more { let button = gtk::Button::from_icon_name("list-add-symbolic"); button.update_property(&[gtk::accessible::Property::Label("Add")]); } }'
+  - 'fn f() { let button = gtk::Button::with_label("Apply"); fn icon(button: &gtk::Button) { button.update_property(&[gtk::accessible::Property::Label("Add")]); } icon(&add); }'
+  - 'fn f() { let button = gtk::Button::with_label("Apply"); each(|button: &gtk::Button| { button.update_property(&[gtk::accessible::Property::Label("Add")]); }); }'
 invalid:
+  - 'fn f() { let button = gtk::Button::with_label("End"); let row = row(); button.update_property(&[gtk::accessible::Property::Label("End it")]); }'
+  - 'fn f() { let button = gtk::Button::with_label("End"); if many { let name = name(); button.update_property(&[gtk::accessible::Property::Label(&name)]); } }'
+  - 'fn f() { let button = gtk::Button::with_label("Apply"); each(|name| { button.update_property(&[gtk::accessible::Property::Label(name)]); }); }'
   - 'fn f(button: &gtk::Button) { button.reset_relation(gtk::AccessibleRelation::LabelledBy); }'
   - 'fn f() { let button = gtk::Button::with_label("Remove"); button.update_property(&[gtk::accessible::Property::Label("Remove a.txt")]); }'
   - |
