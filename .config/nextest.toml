@@ -16,7 +16,7 @@ command = { command-line = "tools/headless-gate.sh", relative-to = "workspace-ro
 
 [[profile.default.scripts]]
 filter = """
-(package(big-relm4-components) & test(/::(context_menu::tests::.*|row_acts_on_context_released_at_close)$/))
+(package(big-relm4-components) & test(/::(context_menu::tests::.*|pointer_rest_marks_graph|row_acts_on_context_released_at_close)$/))
 | (package(big-app-kit) & test(/::(focused_window_takes_its_keys|own_popover_is_no_activation)$/))
 | (package(big-gtk-kit) & test(/::(focus_held_in_inactive_window|popover_in_header_keeps_theme_buttons|choice_popup_focuses_current_item|second_popup_replaces_the_first|search_finds_choice_without_accents|row_expression_after_showing_keeps_whole)$/))
 """
