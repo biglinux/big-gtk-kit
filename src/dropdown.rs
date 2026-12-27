@@ -61,6 +61,7 @@ pub fn build(builder: adw::builders::ComboRowBuilder) -> adw::ComboRow {
         }
     });
     focus_chosen_item_on_open(&row, |row| row.selected());
+    search_without_accents(&row, |row| (row.expression(), row.search_match_mode()));
     row
 }
 
@@ -92,6 +93,9 @@ pub fn build_drop_down(builder: gtk::builders::DropDownBuilder) -> gtk::DropDown
         }
     });
     focus_chosen_item_on_open(&dropdown, gtk::DropDown::selected);
+    search_without_accents(&dropdown, |dropdown| {
+        (dropdown.expression(), dropdown.search_match_mode())
+    });
     dropdown
 }
 
@@ -156,15 +160,7 @@ pub fn named_drop_down(builder: gtk::builders::DropDownBuilder, name: &str) -> g
 fn label_with_choice(dropdown: &gtk::DropDown, name: &str) {
     let shown = dropdown
         .selected_item()
-        .and_then(|item| match dropdown.expression() {
-            Some(expression) => expression
-                .evaluate(Some(&item))
-                .and_then(|value| value.get::<Option<String>>().ok().flatten()),
-            None => item
-                .downcast::<gtk::StringObject>()
-                .ok()
-                .map(|choice| choice.string().into()),
-        })
+        .and_then(|item| choice_text(&item, dropdown.expression().as_ref()))
         .filter(|shown| !shown.is_empty());
     let label = match shown {
         Some(shown) => format!("{name}: {shown}"),
@@ -368,6 +364,72 @@ fn focus_chosen_item_on_open<W: IsA<gtk::Widget>>(owner: &W, selected: fn(&W) ->
             list.scroll_to(chosen, flags, None);
         }
     });
+}
+
+/// Let the list's search find a choice by its letters without their accents,
+/// and search also the strings of an owner without an expression, which GTK
+/// and libadwaita leave unsearched.
+fn search_without_accents<W: IsA<gtk::Widget>>(
+    owner: &W,
+    searched: fn(&W) -> (Option<gtk::Expression>, gtk::StringFilterMatchMode),
+) {
+    let Some(popover) = first_descendant::<gtk::Popover>(owner.upcast_ref()) else {
+        return;
+    };
+    let Some(search) = first_descendant::<gtk::SearchEntry>(popover.upcast_ref()) else {
+        return;
+    };
+    let owner = owner.downgrade();
+    // After the owner's own handler, which filters by the text as typed.
+    search.connect_search_changed(move |search| {
+        let Some(owner) = owner.upgrade() else {
+            return;
+        };
+        let Some(choices) = first_descendant::<gtk::Popover>(owner.upcast_ref())
+            .and_then(|popover| first_descendant::<gtk::ListView>(popover.upcast_ref()))
+            .and_then(|list| list.model())
+            .and_downcast::<gtk::SingleSelection>()
+            .and_then(|selection| selection.model())
+            .and_downcast::<gtk::FilterListModel>()
+        else {
+            return;
+        };
+        let (expression, match_mode) = searched(&owner);
+        let plain = gtk::ClosureExpression::with_callback(gtk::Expression::NONE, move |values| {
+            let choice = values.first().and_then(|item| item.get().ok());
+            choice
+                .and_then(|choice| choice_text(&choice, expression.as_ref()))
+                .map(|text| plain_letters(&text))
+                .unwrap_or_default()
+        });
+        // A string filter, which the owner clears before it reads the
+        // position of the choice picked.
+        let filter = gtk::StringFilter::new(Some(plain));
+        filter.set_match_mode(match_mode);
+        filter.set_search(Some(&plain_letters(&search.text())));
+        choices.set_filter(Some(&filter));
+    });
+}
+
+/// The text of the choice `item`: what `expression` gives for it, else a
+/// [`gtk::StringObject`]'s string.
+fn choice_text(item: &gtk::glib::Object, expression: Option<&gtk::Expression>) -> Option<String> {
+    match expression {
+        Some(expression) => expression
+            .evaluate(Some(item))
+            .and_then(|value| value.get::<Option<String>>().ok().flatten()),
+        None => item
+            .downcast_ref::<gtk::StringObject>()
+            .map(|choice| choice.string().into()),
+    }
+}
+
+/// `text` without its accents; the filter itself ignores case.
+fn plain_letters(text: &str) -> String {
+    gtk::glib::normalize(text, gtk::glib::NormalizeMode::Default)
+        .chars()
+        .filter(|character| !('\u{300}'..='\u{36f}').contains(character))
+        .collect()
 }
 
 /// Close the other open popups and show `popover`, which GDK refused.
@@ -577,6 +639,55 @@ mod tests {
                 assert_named(&list, &[c"Light", c"Dark"]);
                 window.destroy();
             }
+        });
+    }
+
+    /// A search finds a choice by its words without their accents, also when no
+    /// expression was given, and the choice picked from it is the one chosen.
+    #[test]
+    fn search_finds_choice_without_accents() {
+        big_testkit::harness::require_gtk_test(|| {
+            let cities = ["Belém", "Santos", "São Paulo", "São Luís"];
+            let model = gtk::StringList::new(&cities);
+            let row = build(adw::ComboRow::builder().model(&model).enable_search(true));
+            let dropdown = build_drop_down(
+                gtk::DropDown::builder()
+                    .model(&model)
+                    .enable_search(true)
+                    .search_match_mode(gtk::StringFilterMatchMode::Substring)
+                    .expression(gtk::PropertyExpression::new(
+                        gtk::StringObject::static_type(),
+                        gtk::Expression::NONE,
+                        "string",
+                    )),
+            );
+            let content = gtk::ListBox::new();
+            content.append(&row);
+            content.append(&dropdown);
+            let window = gtk::Window::builder().child(&content).build();
+            window.present();
+            for (owner, typed, found, city) in [
+                (row.upcast_ref::<gtk::Widget>(), "SAO", 2, 2),
+                (dropdown.upcast_ref(), "luis", 1, 3),
+                (dropdown.upcast_ref(), "são p", 1, 2),
+            ] {
+                let popup = first_descendant::<gtk::Popover>(owner).expect("popup");
+                popup.popup();
+                let search = first_descendant::<gtk::SearchEntry>(owner).expect("search");
+                let list = first_descendant::<gtk::ListView>(popup.upcast_ref()).expect("list");
+                let shown = || list.model().map_or(0, |model| model.n_items());
+                search.set_text(typed);
+                assert!(
+                    big_testkit::harness::pump_until(|| shown() == found),
+                    "{typed}: {}",
+                    shown()
+                );
+                list.emit_by_name::<()>("activate", &[&0_u32]);
+                let chosen = owner.property::<u32>("selected");
+                assert_eq!(chosen, city, "{typed}");
+                assert!(big_testkit::harness::pump_until(|| shown() == 4));
+            }
+            window.destroy();
         });
     }
 
