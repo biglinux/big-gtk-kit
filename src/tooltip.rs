@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use gtk::prelude::*;
 use gtk::{gdk, glib, graphene};
 
-use crate::immersion::moved_beyond_epsilon;
+use crate::immersion::is_faded;
 use crate::timer::OnceTimer;
 use crate::widget_tree::children;
 
@@ -149,8 +149,8 @@ pub fn hide_all() {
     ask_drawing_copy(HIDE_ALL_KEY);
 }
 
-/// Close the card of a control that fades under a resting pointer. The pointer's
-/// next move over the control shows it again.
+/// Close the card of a control that fades under a resting pointer. The pointer
+/// shows it again as it moves over the control once that is back.
 pub(crate) fn hide_until_motion() {
     ask_drawing_copy(HIDE_UNTIL_MOTION_KEY);
 }
@@ -205,7 +205,6 @@ fn attach(native: &gtk::Widget) {
         shown: Cell::new(false),
         hidden_at: Cell::new(None),
         pressed: Cell::new(false),
-        faded_at: Cell::new(None),
         pointer: Cell::default(),
         controllers: RefCell::default(),
         handlers: RefCell::default(),
@@ -315,9 +314,6 @@ struct Engine {
     hidden_at: Cell<Option<Instant>>,
     /// Pressed on the current owner: no card until the pointer moves to another.
     pressed: Cell<bool>,
-    /// Where the pointer rested as the current owner faded: no card until it
-    /// moves as far as brings the owner back.
-    faded_at: Cell<Option<(f64, f64)>>,
     /// Last pointer position, in the native's coordinates.
     pointer: Cell<(f64, f64)>,
     controllers: RefCell<Vec<gtk::EventController>>,
@@ -344,9 +340,11 @@ impl Engine {
             // Before GTK's own hover timer can fire for it.
             silence(owner);
         }
-        let returns = !self.pressed.get()
-            && (self.faded_at.get()).is_some_and(|at| moved_beyond_epsilon(at, (x, y)));
-        if !returns && owner == self.owner() && area == *self.area.borrow() {
+        if owner.as_ref().is_some_and(is_faded) {
+            self.fade();
+            return;
+        }
+        if owner == self.owner() && area == *self.area.borrow() {
             if display_flag(FOLLOW_POINTER_KEY)
                 && self.shown.get()
                 && let Some(owner) = &owner
@@ -372,7 +370,6 @@ impl Engine {
             self.hide();
         }
         self.pressed.set(false);
-        self.faded_at.set(None);
         let Some(owner) = owner else {
             return;
         };
@@ -543,11 +540,12 @@ impl Engine {
         self.hidden_at.set(None);
     }
 
-    /// Close the card until its owner, which faded, is back.
+    /// Close the card of an owner that faded, which shows it again once it is
+    /// back, unless a press closed it.
     fn fade(&self) {
-        self.timer.cancel();
-        self.faded_at.set(Some(self.pointer.get()));
-        self.popdown();
+        if !self.pressed.get() {
+            self.hide();
+        }
     }
 
     fn hide(&self) {
@@ -881,7 +879,9 @@ mod tests {
         set_show_when_inactive(true);
         let owner = gtk::Button::with_label("Next");
         owner.set_tooltip_text(Some("Next picture"));
-        let window = gtk::Window::builder().child(&owner).build();
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        bar.append(&owner);
+        let window = gtk::Window::builder().child(&bar).build();
         window.present();
         pump();
         let engine = engine(window.upcast_ref()).expect("attached at realize");
@@ -894,16 +894,19 @@ mod tests {
         engine.show(true);
         assert!(engine.shown.get());
 
-        hide_until_motion();
-        assert!(!engine.shown.get(), "the card fades with its control");
-        engine.hovered(x, y);
-        engine.hovered(x + 1.0, y);
-        assert!(!engine.shown.get(), "a tremble leaves the control faded");
-        engine.hovered(x + 2.0, y);
-        assert!(engine.shown.get(), "the pointer moved over the control");
+        let fades = || {
+            bar.add_css_class(crate::immersion::BIG_MEDIA_CHROME_IDLE_CSS_CLASS);
+            hide_until_motion();
+            engine.hovered(x + 1.0, y);
+            assert!(!engine.shown.get(), "the card fades with its bar");
+            bar.remove_css_class(crate::immersion::BIG_MEDIA_CHROME_IDLE_CSS_CLASS);
+            engine.hovered(x, y);
+        };
+        fades();
+        assert!(engine.shown.get(), "the bar is back");
 
         hide_all();
-        engine.hovered(x, y);
+        fades();
         assert!(!engine.shown.get(), "a press closes it for good");
         window.destroy();
         pump();

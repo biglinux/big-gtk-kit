@@ -365,8 +365,13 @@ fn hide_bar(revealer: &gtk::Revealer) {
     }
 }
 
-/// Whether the pointer moved far enough from `last` to bring faded bars back.
-pub(crate) fn moved_beyond_epsilon(last: (f64, f64), now: (f64, f64)) -> bool {
+/// Whether `widget` is in a bar that faded.
+pub(crate) fn is_faded(widget: &gtk::Widget) -> bool {
+    std::iter::successors(Some(widget.clone()), gtk::Widget::parent)
+        .any(|widget| widget.has_css_class(BIG_MEDIA_CHROME_IDLE_CSS_CLASS))
+}
+
+fn moved_beyond_epsilon(last: (f64, f64), now: (f64, f64)) -> bool {
     !((now.0 - last.0).abs() < MOTION_EPSILON_PX && (now.1 - last.1).abs() < MOTION_EPSILON_PX)
 }
 
