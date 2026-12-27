@@ -49,8 +49,8 @@ use gtk::prelude::*;
 
 /// Turn on what every program gets without changing a call site: the
 /// tooltip card, the closing-dialog focus fix, the popup-parent release,
-/// the Cairo window shadows and switches that turn while their window is
-/// not drawn.
+/// the Cairo window shadows, switches that turn while their window is not
+/// drawn and the whole outline of a card that scrolls.
 ///
 /// Call once, after GTK and libadwaita are initialized (an application's
 /// `startup`). Idempotent.
@@ -60,6 +60,7 @@ pub fn install() {
     surface::install();
     shadow::install();
     switch::install();
+    list::install();
 }
 
 /// Run `callback` with the object of every `signal` emission on `T` and its

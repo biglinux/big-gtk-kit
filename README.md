@@ -105,7 +105,10 @@ This turns on what needs no change at the call sites:
   its window is suspended (screens off, covered): GTK changes a switch's state
   on the last frame of its slide, so a key or a screen reader's action on it
   waited until the window was seen again (GTK 4.22 through 4.25.0, still so on
-  `main`).
+  `main`);
+- 4 px around a `boxed-list` that is alone in a scrolled window: libadwaita
+  draws the card's outline around the list, where the scrolled window cuts it,
+  and only the arcs of its corners were left.
 
 ## Workarounds
 

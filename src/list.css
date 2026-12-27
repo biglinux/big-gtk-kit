@@ -1,0 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 BigLinux contributors
+   SPDX-License-Identifier: MIT */
+
+/* Room for the outline the card draws around itself. */
+scrolledwindow > viewport > list.boxed-list { margin: 4px; }
