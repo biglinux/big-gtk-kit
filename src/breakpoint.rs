@@ -231,11 +231,21 @@ fn keep_focus(owner: &gtk::Widget) {
 /// Whether `focus` is on screen, or in a row its list only scrolled out of view,
 /// which GTK unmaps and leaves with the keyboard.
 fn holds_keyboard(focus: &gtk::Widget) -> bool {
-    focus.is_mapped()
-        || focus.is_visible()
-            && focus
-                .ancestor(gtk::ListBase::static_type())
-                .is_some_and(|list| list.is_mapped())
+    if focus.is_mapped() {
+        return true;
+    }
+    let mut shown = focus.clone();
+    while let Some(parent) = shown.parent() {
+        if parent.is::<gtk::ListBase>() {
+            return focus.is_visible() && parent.is_mapped();
+        }
+        // Hidden inside the row, by a stack or a revealer.
+        if !shown.is_child_visible() {
+            return false;
+        }
+        shown = parent;
+    }
+    false
 }
 
 /// Keep the bin of `owner` for the widgets it is left with a pointer to.
@@ -632,6 +642,35 @@ mod tests {
                 "the list scrolled at {width}"
             );
         }
+        window.destroy();
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn hidden_page_in_row_loses_focus() {
+        init();
+        let pages = [(); 2].map(|()| gtk::Entry::new());
+        let stack = gtk::Stack::new();
+        for page in &pages {
+            stack.add_child(page);
+        }
+        let factory = gtk::SignalListItemFactory::new();
+        factory.connect_setup({
+            let stack = stack.clone();
+            move |_, item| {
+                let item = item.downcast_ref::<gtk::ListItem>().expect("a list item");
+                item.set_child(Some(&stack));
+            }
+        });
+        let model = gtk::NoSelection::new(Some(gtk::StringList::new(&["row"])));
+        let list = gtk::ListView::new(Some(model), Some(factory));
+        let window = gtk::Window::builder().child(&list).build();
+        window.present();
+        pump();
+        assert!(holds_keyboard(pages[0].upcast_ref()));
+        stack.set_visible_child(&pages[1]);
+        pump();
+        assert!(!holds_keyboard(pages[0].upcast_ref()));
         window.destroy();
     }
 
