@@ -74,6 +74,8 @@ pub fn present_kept<D: IsA<adw::Dialog>>(
     let kept = unsafe { window.data::<D>(&key).map(|dialog| dialog.as_ref().clone()) };
     let dialog = kept.unwrap_or_else(|| {
         let dialog = build();
+        // Presented again, a dialog is given no focus and ignores Escape.
+        focus_on_map(&dialog);
         // SAFETY: as above; the window drops it when it finalizes.
         unsafe { window.set_data(&key, dialog.clone()) };
         dialog
@@ -216,7 +218,7 @@ fn first_field(dialog: &adw::Dialog) -> Option<gtk::Widget> {
 /// It is given a frame after the map, when the sheet is open and a breakpoint
 /// of the content has been applied: a focus taken sooner never reaches a screen
 /// reader, and the breakpoint drops it. libadwaita gives one then too, except
-/// to a dialog that was once closed by force, as every alert is.
+/// to a dialog presented again.
 pub(crate) fn focus_on_map(dialog: &impl IsA<adw::Dialog>) {
     // The frames that give the focus, for the opening that asked for them.
     let waiting: Rc<Cell<Option<gtk::TickCallbackId>>> = Rc::default();
@@ -1124,6 +1126,45 @@ mod tests {
         drop(window);
         pump();
         assert_eq!(finalized.get(), 1, "the kept dialog outlived its window");
+    }
+
+    /// Without the focus inside it a dialog does not answer Escape.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn kept_dialog_reopens_focused() {
+        init();
+        let window = adw::Window::builder()
+            .default_width(900)
+            .default_height(700)
+            .content(&gtk::Button::with_label("Behind"))
+            .build();
+        window.present();
+        pump();
+        for round in 0..3 {
+            present_kept(&window, || {
+                let shortcuts = adw::ShortcutsDialog::new();
+                let section = adw::ShortcutsSection::new(Some("Photo"));
+                section.add(adw::ShortcutsItem::new("Take a photo", "space"));
+                shortcuts.add(section);
+                shortcuts
+            });
+            let dialog = window.visible_dialog().expect("the kept dialog");
+            for _ in 0..10 {
+                pump();
+            }
+            let focus = GtkWindowExt::focus(&window);
+            assert!(
+                focus
+                    .as_ref()
+                    .is_some_and(|focus| focus.is_ancestor(&dialog)),
+                "round {round}: the focus is on {focus:?}"
+            );
+            dialog.close();
+            while dialog.is_mapped() {
+                pump();
+            }
+        }
+        window.destroy();
     }
 
     /// A dialog libadwaita shows in a window of its own is built per opening:
