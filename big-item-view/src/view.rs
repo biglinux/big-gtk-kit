@@ -762,7 +762,8 @@ impl ItemView {
     }
 
     /// Run `f` when a context menu is asked for at `(x, y)`, on an item or on
-    /// empty space (`gtk::INVALID_LIST_POSITION`).
+    /// empty space (`gtk::INVALID_LIST_POSITION`). A pointer or a finger asking
+    /// for it has moved the cursor to the item, and a Shift range goes on from it.
     pub fn connect_context_menu<F: Fn(&Self, u32, f64, f64) + 'static>(
         &self,
         f: F,
