@@ -839,9 +839,13 @@ impl ItemView {
         remap(&self.hover);
         remap(&self.drop_target);
         remap(&self.reveal_after_layout);
+        // Rows that arrive before the first one leave a cursor nobody moved on
+        // the first.
+        let starts = self.cursor_unvisited.get() && removed == 0;
         match self
             .cursor
             .get()
+            .filter(|old| !(starts && *old == 0))
             .map(|old| layout::remap(old, position, removed, added))
         {
             Some(Some(new)) => self.cursor.set(Some(new)),
@@ -875,12 +879,14 @@ impl ItemView {
         if self.cursor.get().is_none() && self.obj().has_focus() {
             crate::input::place_unvisited_cursor(&self.obj(), position);
         }
+        self.replace_unvisited_cursor();
         self.last_range.set((u32::MAX, 0));
         self.find_sections();
         self.obj().queue_resize();
     }
 
     fn selection_changed(&self) {
+        self.replace_unvisited_cursor();
         self.describe_window();
         self.obj().queue_draw();
     }
@@ -1057,6 +1063,16 @@ impl ItemView {
             if let Some(proxy) = window.get(position) {
                 proxy.set_focused(focused && cursor == Some(position));
             }
+        }
+    }
+
+    /// Keep the cursor nobody moved on the first selected item, where the ring,
+    /// the keys and assistive technology all start.
+    fn replace_unvisited_cursor(&self) {
+        if self.cursor_unvisited.get()
+            && let Some(place) = self.cursor.get()
+        {
+            crate::input::place_unvisited_cursor(&self.obj(), place);
         }
     }
 

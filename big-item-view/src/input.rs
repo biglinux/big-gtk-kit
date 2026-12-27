@@ -712,15 +712,11 @@ fn move_cursor(view: &ItemView, step: Step, ctrl: bool, shift: bool) -> bool {
     if n == 0 {
         return false;
     }
-    // With no cursor the first arrow starts from the selected item, else the
-    // first. Starting on an item nobody chose (no cursor, or one only the
-    // focus placed), it takes that item; from a chosen one it walks on, and so
-    // it does where it selects nothing, the ring being on that item already.
-    let from = imp
-        .cursor
-        .get()
-        .or_else(|| first_selected(view))
-        .unwrap_or(0);
+    // Starting on an item nobody chose (no cursor, or one only the focus
+    // placed), the first arrow takes that item; from a chosen one it walks on,
+    // and so it does where it selects nothing, the ring being on that item
+    // already.
+    let from = keyboard_item(view).unwrap_or(0);
     let selects = (shift || !ctrl)
         && !view
             .model()
@@ -866,7 +862,7 @@ fn install_keys(view: &ItemView) {
                 glib::Propagation::Proceed
             };
         }
-        let cursor = view.cursor();
+        let cursor = keyboard_item(&view);
         match key {
             gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
                 if let Some(position) = cursor {
@@ -909,12 +905,14 @@ fn install_keys(view: &ItemView) {
     view.add_controller(keys);
 }
 
+/// The item keys act on: the cursor's, or before the view had the keyboard, the
+/// first selected one.
+fn keyboard_item(view: &ItemView) -> Option<u32> {
+    view.cursor().or_else(|| first_selected(view))
+}
+
 fn emit_menu_at_cursor(view: &ItemView) {
-    // Of a selection made while the cursor is where nobody put it, the menu is
-    // the selection's.
-    let chosen = view.cursor().filter(|_| !view.imp().cursor_unvisited.get());
-    let at = chosen.or_else(|| first_selected(view)).or(view.cursor());
-    let (position, x, y) = match at.and_then(|p| Some((p, view.item_rect(p)?))) {
+    let (position, x, y) = match keyboard_item(view).and_then(|p| Some((p, view.item_rect(p)?))) {
         Some((position, rect)) => (
             position,
             f64::from(rect.x() + rect.width() / 2.0),
