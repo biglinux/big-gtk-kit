@@ -209,7 +209,7 @@ fn keep_focus(owner: &gtk::Widget) {
             {
                 return glib::ControlFlow::Continue;
             }
-            if focus.is_mapped()
+            if holds_keyboard(&focus)
                 && focus.is_ancestor(&bin)
                 && let Some(root) = focus.root()
             {
@@ -226,6 +226,16 @@ fn keep_focus(owner: &gtk::Widget) {
     });
     // After the program's own handlers, which may move the focus.
     owner.connect_closure("notify::current-breakpoint", true, changed);
+}
+
+/// Whether `focus` is on screen, or in a row its list only scrolled out of view,
+/// which GTK unmaps and leaves with the keyboard.
+fn holds_keyboard(focus: &gtk::Widget) -> bool {
+    focus.is_mapped()
+        || focus.is_visible()
+            && focus
+                .ancestor(gtk::ListBase::static_type())
+                .is_some_and(|list| list.is_mapped())
 }
 
 /// Keep the bin of `owner` for the widgets it is left with a pointer to.
@@ -575,6 +585,53 @@ mod tests {
         });
         resize(&window, 400);
         assert_eq!(gtk::prelude::RootExt::focus(&window), Some(other));
+        window.destroy();
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn scrolled_out_row_keeps_focus() {
+        init();
+        let names: Vec<String> = (0..200).map(|row| row.to_string()).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let factory = gtk::SignalListItemFactory::new();
+        factory.connect_setup(|_, item| {
+            let item = item.downcast_ref::<gtk::ListItem>().expect("a list item");
+            item.set_child(Some(&gtk::Label::new(Some("row"))));
+        });
+        let model = gtk::SingleSelection::new(Some(gtk::StringList::new(&names)));
+        let list = gtk::ListView::new(Some(model), Some(factory));
+        let scroller = gtk::ScrolledWindow::builder().child(&list).build();
+        let window = adw::Window::builder()
+            .content(&scroller)
+            .default_width(700)
+            .default_height(300)
+            .width_request(300)
+            .height_request(200)
+            .build();
+        let condition = adw::BreakpointCondition::parse("max-width: 500px").expect("valid");
+        add(&window, adw::Breakpoint::new(condition));
+        window.present();
+        pump();
+        list.grab_focus();
+        let row = gtk::prelude::RootExt::focus(&window).expect("a focused row");
+        let adjustment = scroller.vadjustment();
+        adjustment.set_value(adjustment.upper() / 2.0);
+        pump();
+        assert!(!row.is_mapped(), "the row is out of view");
+        let place = adjustment.value();
+        for width in [400, 700] {
+            resize(&window, width);
+            assert_eq!(
+                gtk::prelude::RootExt::focus(&window).as_ref(),
+                Some(&row),
+                "the focus moved at {width}"
+            );
+            assert!(
+                (adjustment.value() - place).abs() < 1.0,
+                "the list scrolled at {width}"
+            );
+        }
         window.destroy();
     }
 
