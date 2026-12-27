@@ -111,8 +111,9 @@ This turns on what needs no change at the call sites:
 
 Clippy enforces the ones that stand in for a single call: copy the entries of
 this repository's `clippy.toml` into the program's own. `dialog::present_kept`,
-`popover` and `timer` change how a call is used, which a lint cannot see; the
-ast-grep rules under `rules/` find the hand-made copies of the last two.
+`popover`, `timer` and `accessible::name` change how a call is used, which a
+lint cannot see; the ast-grep rules under `rules/` find the hand-made copies of
+the last three.
 
 | Use | Instead of | Why (measured) |
 |---|---|---|

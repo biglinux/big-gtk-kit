@@ -4,6 +4,9 @@ valid:
   - 'fn f(row: &gtk::Widget) { row.reset_relation(gtk::AccessibleRelation::DescribedBy); }'
   - 'fn f() { let button = gtk::Button::from_icon_name("list-add-symbolic"); button.update_property(&[gtk::accessible::Property::Label("Add")]); }'
   - 'fn f() { let button = gtk::Button::with_label("Cancel"); button.update_property(&[gtk::accessible::Property::Description("Cancel every active transfer")]); }'
+  - 'fn f() { let button = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text(&item.label()).build(); button.update_property(&[gtk::accessible::Property::Label("Add")]); }'
+  - 'fn f() { let check = gtk::CheckButton::with_label("Hidden files"); check.update_property(&[gtk::accessible::Property::Label("Show hidden files")]); }'
+  - 'fn f() { let button = gtk::Button::builder().child(&gtk::Label::builder().label("Add").build()).build(); button.update_property(&[gtk::accessible::Property::Label("Add a clock")]); }'
 invalid:
   - 'fn f(button: &gtk::Button) { button.reset_relation(gtk::AccessibleRelation::LabelledBy); }'
   - 'fn f() { let button = gtk::Button::with_label("Remove"); button.update_property(&[gtk::accessible::Property::Label("Remove a.txt")]); }'
@@ -19,3 +22,13 @@ invalid:
             gtk::accessible::Property::KeyShortcuts("Delete"),
         ]);
     }
+  - 'fn f() { let link = gtk::LinkButton::with_label(uri, "Docs"); link.update_property(&[gtk::accessible::Property::Label("Docs of a.txt")]); }'
+  - |
+    fn f() {
+        let button = gtk::Button::builder()
+            .child(&adw::ButtonContent::builder().icon_name("edit").build())
+            .build();
+        button.update_property(&[gtk::accessible::Property::Label("Edit it")]);
+    }
+  - 'fn f() { let button = buttons::labeled_button("edit", "Edit"); if let Some(name) = name { button.update_property(&[gtk::accessible::Property::Label(name)]); } }'
+  - 'fn f() { let button = gtk::Button::with_label("End"); button.connect_map(|_| ()); button.update_property(&[gtk::accessible::Property::Label("End it")]) }'

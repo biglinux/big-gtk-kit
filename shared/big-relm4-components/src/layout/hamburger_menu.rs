@@ -343,7 +343,7 @@ pub fn set_menu_button_accessible_label(button: &gtk::MenuButton, label: &str) {
     if button.accessible_role() != gtk::AccessibleRole::Button {
         button.set_accessible_role(gtk::AccessibleRole::Button);
     }
-    big_gtk_kit::accessible::name(button, label);
+    button.update_property(&[gtk::accessible::Property::Label(label)]);
 }
 
 /// Build a native menu popover that keeps sections/submenus from a `GMenuModel`.

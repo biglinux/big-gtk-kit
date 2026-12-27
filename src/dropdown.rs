@@ -111,9 +111,6 @@ pub fn from_strings(labels: &[&str]) -> gtk::DropDown {
 #[must_use]
 pub fn named_drop_down(builder: gtk::builders::DropDownBuilder, name: &str) -> gtk::DropDown {
     let dropdown = build_drop_down(builder);
-    // GTK names the drop-down, and through it its button, after the item the
-    // button shows, by a labelled-by relation that outranks any label.
-    dropdown.reset_relation(gtk::AccessibleRelation::LabelledBy);
     let field: Rc<str> = name.into();
     // The shown text also changes when a property the expression reads
     // changes on the chosen item, which neither notify below reports.
@@ -173,7 +170,7 @@ fn label_with_choice(dropdown: &gtk::DropDown, name: &str) {
         Some(shown) => format!("{name}: {shown}"),
         None => name.to_owned(),
     };
-    dropdown.update_property(&[gtk::accessible::Property::Label(&label)]);
+    crate::accessible::name(dropdown, &label);
 }
 
 /// The widest a choice in the open list grows before it wraps, in characters.

@@ -7,6 +7,8 @@ use gtk::glib;
 use gtk::glib::translate::{IntoGlib, ToGlibContainerFromSlice, ToGlibPtr, ToGlibPtrMut};
 use gtk::prelude::*;
 
+use crate::widget_tree::descendants;
+
 /// Say that `accessible` is `relation` (labeled by, described by, …) `targets`.
 ///
 /// gtk-rs 0.11's `AccessibleExt::update_relation` hands GTK a `GList` of the
@@ -38,35 +40,64 @@ pub fn relate(
     }
 }
 
+/// Present, always `true`, on a button that [`name`] keeps from its content's text.
+const NAMED_KEY: &str = "big-gtk-kit-named";
+
 /// Announce `widget` as `name` to a screen reader, whatever it shows.
 ///
-/// A button built with a label is labeled by that label, which outranks a
-/// label property, so the relation goes; a label set on the button after this
-/// call relates it again.
-pub fn name(widget: &impl IsA<gtk::Accessible>, name: &str) {
+/// A button is labeled by the text it shows, which outranks a label property,
+/// so that relation goes. The name stays when the text changes: a button whose
+/// name says its text is named again with each new one.
+pub fn name(widget: &impl IsA<gtk::Widget>, name: &str) {
+    let widget = widget.upcast_ref::<gtk::Widget>();
     widget.reset_relation(gtk::AccessibleRelation::LabelledBy);
     widget.update_property(&[gtk::accessible::Property::Label(name)]);
+    if widget.is::<gtk::Button>()
+        && descendants(widget).any(|inside| inside.is::<adw::ButtonContent>())
+    {
+        // SAFETY: this function alone uses the key, always with a `bool`.
+        unsafe {
+            if widget.data::<bool>(NAMED_KEY).is_some() {
+                return;
+            }
+            widget.set_data(NAMED_KEY, true);
+        }
+        // An `AdwButtonContent` relates its text to the button at each rooting.
+        widget.connect_root_notify(|button| {
+            button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[gtk::test]
-    #[ignore = "needs a display"]
+    #[test]
     fn text_button_takes_given_name() {
-        gtk::init().expect("a display");
-        let button = gtk::Button::with_label("Remove");
-        let labeled = |button: &gtk::Button| {
-            gtk::test_accessible_has_relation(button, gtk::AccessibleRelation::LabelledBy)
-        };
-        assert!(labeled(&button), "GTK names it after its label");
-        name(&button, "Remove Downloads from the list");
-        assert!(!labeled(&button));
-        assert!(gtk::test_accessible_has_property(
-            &button,
-            gtk::AccessibleProperty::Label
-        ));
+        big_testkit::harness::require_gtk_test(|| {
+            let content = adw::ButtonContent::builder().label("Remove").build();
+            for button in [
+                gtk::Button::with_label("Remove"),
+                gtk::Button::builder().child(&content).build(),
+            ] {
+                name(&button, "Remove a.txt");
+                name(&button, "Remove b.txt");
+                let window = gtk::Window::builder().child(&button).build();
+                window.present();
+                big_testkit::harness::pump();
+                assert!(!gtk::test_accessible_has_relation(
+                    &button,
+                    gtk::AccessibleRelation::LabelledBy
+                ));
+                assert!(big_testkit::harness::has_named_descendant(
+                    &button,
+                    gtk::AccessibleRole::Button,
+                    "Remove b.txt"
+                ));
+                window.destroy();
+            }
+        });
     }
 
     #[gtk::test]
