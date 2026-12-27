@@ -595,13 +595,11 @@ mod tests {
         }
     }
 
-    /// The keys typed before the next frame go to the widget with the focus.
-    #[gtk::test]
-    #[ignore = "needs a display"]
-    fn focus_returns_with_the_content() {
-        init();
-        let (window, text) = narrowing_window(2);
-        let content = window.content().expect("the content");
+    /// The widget with the focus once the frame that maps `content` is over, which
+    /// gets the keys typed before the next one.
+    fn focus_after_each_map(
+        content: &impl IsA<gtk::Widget>,
+    ) -> Rc<RefCell<Vec<Option<gtk::Widget>>>> {
         let returned = Rc::new(RefCell::new(Vec::new()));
         content.connect_map({
             let returned = Rc::clone(&returned);
@@ -613,6 +611,15 @@ mod tests {
                 });
             }
         });
+        returned
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn focus_returns_with_the_content() {
+        init();
+        let (window, text) = narrowing_window(2);
+        let returned = focus_after_each_map(&window.content().expect("the content"));
         resize(&window, 400);
         assert_eq!(*returned.borrow(), [Some(text.upcast())]);
         window.destroy();
@@ -667,8 +674,14 @@ mod tests {
         pump();
         assert!(!row.is_mapped(), "the row is out of view");
         let place = adjustment.value();
+        let returned = focus_after_each_map(&scroller);
         for width in [400, 700] {
             resize(&window, width);
+            assert_eq!(
+                returned.take(),
+                [Some(row.clone())],
+                "the keys went elsewhere at {width}"
+            );
             assert_eq!(
                 gtk::prelude::RootExt::focus(&window).as_ref(),
                 Some(&row),
