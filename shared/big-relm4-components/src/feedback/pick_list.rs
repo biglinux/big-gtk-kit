@@ -10,6 +10,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use big_os_kit::text_fold::fold;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
@@ -443,15 +444,18 @@ fn row_factory() -> gtk::SignalListItemFactory {
 ///
 /// Every typed character has to appear, in order, but not next to each other:
 /// "gtl" finds "Go to Line…" the way a person expects a palette to work.
+/// Case and accents make no difference, on either side.
 /// An empty query matches everything, so the list opens showing all of it.
 #[must_use]
 pub fn matches(label: &str, query: &str) -> bool {
-    let mut wanted = query
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .flat_map(char::to_lowercase);
+    in_order(&fold(label), &fold(query))
+}
+
+/// [`matches`] for a label and a query already folded.
+fn in_order(label: &str, query: &str) -> bool {
+    let mut wanted = query.chars().filter(|c| !c.is_whitespace());
     let mut next = wanted.next();
-    for available in label.chars().flat_map(char::to_lowercase) {
+    for available in label.chars() {
         if next == Some(available) {
             next = wanted.next();
         }
@@ -465,11 +469,11 @@ pub fn matches(label: &str, query: &str) -> bool {
 /// sobre a seleção" for the query "sobre".
 #[must_use]
 pub fn rank(label: &str, query: &str) -> Option<u8> {
-    let query = query.trim().to_lowercase();
-    let label = label.to_lowercase();
+    let query = fold(query.trim());
     if query.is_empty() {
         return Some(4);
     }
+    let label = fold(label);
     let words_start = label
         .split(|c: char| !c.is_alphanumeric())
         .any(|word| word.starts_with(&query));
@@ -482,7 +486,7 @@ pub fn rank(label: &str, query: &str) -> Option<u8> {
     } else if label.contains(&query) {
         Some(3)
     } else {
-        matches(&label, &query).then_some(4)
+        in_order(&label, &query).then_some(4)
     }
 }
 
@@ -547,6 +551,15 @@ mod tests {
 
     use super::*;
     use crate::layout::widget_container::subtree;
+
+    #[test]
+    fn accents_make_no_difference() {
+        assert_eq!(rank("Configurações", "configuracoes"), Some(0));
+        assert_eq!(rank("Selecao", "seleção"), Some(0));
+        assert_eq!(rank("Ir para a página inicial", "pagina"), Some(2));
+        assert!(matches("Opções da área de trabalho", "opcarea"));
+        assert_eq!(rank("Sobre", "configurações"), None);
+    }
 
     #[test]
     fn chosen_action_runs_with_target() {

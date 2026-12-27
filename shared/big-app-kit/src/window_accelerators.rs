@@ -27,22 +27,48 @@ pub fn connect_activated(
     });
 }
 
-/// Publish a product's accelerators now and again each time `window` becomes
-/// the window in use ([`connect_activated`]).
+/// Publish a product's accelerators each time `window` becomes the window in use
+/// ([`connect_activated`]), and now unless another window of `app` is in use.
 ///
 /// An accelerator belongs to an action name for the whole application, and the
 /// products in a shared host spell several `win.` names alike (`win.preferences`,
 /// `win.quit`) with keys of their own. The last product to publish would take the
 /// keys of every other one; republishing when its window is focused gives the
 /// focused window its own product's keys.
+///
+/// While the window is in use, the `win.` accelerators are the ones `publish`
+/// sets and no other: a name only another product gives a key to loses it, since
+/// this window may have an action of that name.
 pub fn publish_while_active(
     window: &impl IsA<gtk::Window>,
     app: &gtk::Application,
     publish: impl Fn(&gtk::Application) + 'static,
 ) {
-    publish(app);
-    let app = app.clone();
-    connect_activated(window, move |_| publish(&app));
+    let take_over = {
+        let app = app.clone();
+        move || {
+            clear_window_accelerators(&app);
+            publish(&app);
+        }
+    };
+    let window = window.upcast_ref::<gtk::Window>();
+    if !app
+        .windows()
+        .iter()
+        .any(|other| other != window && other.is_active())
+    {
+        take_over();
+    }
+    connect_activated(window, move |_| take_over());
+}
+
+/// Take the accelerators from every `win.` action.
+fn clear_window_accelerators(app: &gtk::Application) {
+    for action in app.list_action_descriptions() {
+        if action.starts_with("win.") {
+            app.set_accels_for_action(&action, &[]);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -60,31 +86,60 @@ mod tests {
                 gtk::gio::ApplicationFlags::NON_UNIQUE,
             );
             app.register(gtk::gio::Cancellable::NONE).expect("register");
-            let make = |publish: fn(&gtk::Application)| {
+            let make = |publish: Box<dyn Fn(&gtk::Application)>| {
                 let window = gtk::Window::new();
                 window.set_application(Some(&app));
                 publish_while_active(&window, &app, publish);
                 window
             };
-            let files =
-                make(|app| app.set_accels_for_action("win.preferences", &["<Primary>comma"]));
-            let terminal = make(|app| {
+            app.set_accels_for_action("app.quit", &["<Primary>q"]);
+            // The person can take the key from an action in the settings.
+            let finds = Rc::new(Cell::new(true));
+            let asked = Rc::clone(&finds);
+            let files = make(Box::new(move |app| {
+                app.set_accels_for_action("win.preferences", &["<Primary>comma"]);
+                app.set_accels_for_action("win.split", &["F3"]);
+                if asked.get() {
+                    app.set_accels_for_action("win.find", &["F5"]);
+                }
+            }));
+            let terminal = make(Box::new(|app| {
                 app.set_accels_for_action("win.preferences", &["<Primary><Shift>comma"]);
-            });
+                app.set_accels_for_action("win.find", &["F4"]);
+            }));
             let keys = || app.accels_for_action("win.preferences");
+            let split = || app.accels_for_action("win.split");
 
             files.present();
             assert!(big_testkit::harness::pump_until(
                 || files.is_active() && keys() == ["<Control>comma"]
             ));
+            assert_eq!(split(), ["F3"]);
+            let _unseen = make(Box::new(|app| {
+                app.set_accels_for_action("win.preferences", &["F2"]);
+            }));
+            assert_eq!(
+                keys(),
+                ["<Control>comma"],
+                "the window in use keeps its key"
+            );
+            assert_eq!(split(), ["F3"]);
             terminal.present();
             assert!(big_testkit::harness::pump_until(
                 || terminal.is_active() && keys() == ["<Shift><Control>comma"]
             ));
+            assert!(split().is_empty(), "a key only the other product has");
+            assert_eq!(app.accels_for_action("app.quit"), ["<Control>q"]);
+            finds.set(false);
             files.present();
             assert!(big_testkit::harness::pump_until(
                 || files.is_active() && keys() == ["<Control>comma"]
             ));
+            assert_eq!(split(), ["F3"]);
+            assert!(
+                app.accels_for_action("win.find").is_empty(),
+                "the other product's key for an action of both"
+            );
         });
     }
 

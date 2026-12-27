@@ -428,6 +428,30 @@ fn tick_sits_in_its_corner() {
     assert_eq!(rtl.x() + 1.0, bg.x() + 6.5);
 }
 
+/// Over a small picture the selection tick's hotspot ends short of the
+/// picture's middle, from either corner and in either direction; a check, which
+/// is what its item is pressed for, keeps its size.
+#[test]
+fn small_picture_keeps_its_middle() {
+    for icon in [16, 22, 24, 32] {
+        let rows = |tick| Geometry {
+            tick,
+            padding: 6,
+            ..Geometry::rows(icon)
+        };
+        let geometry = rows(TickMode::Selection);
+        let size = (300.0, icon as f32 + 16.0);
+        for rtl in [false, true] {
+            let middle = icon_box(&geometry, size, rtl).center();
+            let spot = tick_box(&geometry, TICK, size, rtl);
+            assert!(!spot.contains_point(&middle), "{icon}, {rtl}: {spot:?}");
+            assert!(spot.width() >= SMALLEST_TICK + 2.0);
+        }
+        let check = tick_box(&rows(TickMode::Check), TICK, size, false);
+        assert_eq!(check.width(), 18.0, "{icon}");
+    }
+}
+
 /// A placed tick draws its disc where its hotspot is, at its size.
 #[gtk::test]
 #[ignore = "needs a display"]

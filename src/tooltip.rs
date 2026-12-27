@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use gtk::prelude::*;
 use gtk::{gdk, glib, graphene};
 
+use crate::immersion::is_faded;
 use crate::timer::OnceTimer;
 use crate::widget_tree::children;
 
@@ -53,6 +54,8 @@ const SHOW_WHEN_INACTIVE_KEY: &str = "big-gtk-kit-tooltip-show-when-inactive";
 const FOLLOW_POINTER_KEY: &str = "big-gtk-kit-tooltip-follow-pointer";
 /// `Rc<dyn Fn()>` on the display: [`hide_all`] for the copy that draws.
 const HIDE_ALL_KEY: &str = "big-gtk-kit-tooltip-hide-all";
+/// `Rc<dyn Fn()>` on the display: [`hide_until_motion`] for the copy that draws.
+const HIDE_UNTIL_MOTION_KEY: &str = "big-gtk-kit-tooltip-hide-until-motion";
 
 /// The tip at a point of a widget, in its own coordinates: the text and the
 /// area of the widget it covers.
@@ -62,7 +65,7 @@ type Area = Option<(String, gdk::Rectangle)>;
 
 thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
-    /// Every engine, for [`hide_all`].
+    /// Every engine, for [`hide_all`] and [`hide_until_motion`].
     static ENGINES: RefCell<Vec<Weak<Engine>>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -74,9 +77,13 @@ pub fn install() {
         return;
     }
     if let Some(display) = gdk::Display::default() {
-        let hide_all: Rc<dyn Fn()> = Rc::new(dismiss_every_card);
-        // SAFETY: HIDE_ALL_KEY holds an `Rc<dyn Fn()>` (see its definition).
-        unsafe { display.set_data(HIDE_ALL_KEY, hide_all) };
+        let hide_all: Rc<dyn Fn()> = Rc::new(|| for_every_engine(Engine::dismiss));
+        let hide_until_motion: Rc<dyn Fn()> = Rc::new(|| for_every_engine(Engine::fade));
+        // SAFETY: both keys hold an `Rc<dyn Fn()>` (see their definitions).
+        unsafe {
+            display.set_data(HIDE_ALL_KEY, hide_all);
+            display.set_data(HIDE_UNTIL_MOTION_KEY, hide_until_motion);
+        }
         // Process-wide: the card is the same in every window.
         crate::css::install(
             include_str!("tooltip.css"),
@@ -139,21 +146,32 @@ pub fn set_follow_pointer(follow: bool) {
 /// Close every card now, as a press would: something no input event announced
 /// (a popup, a window preview) is about to take its place.
 pub fn hide_all() {
+    ask_drawing_copy(HIDE_ALL_KEY);
+}
+
+/// Close the card of a control that fades under a resting pointer. The pointer
+/// shows it again as it moves over the control once that is back.
+pub(crate) fn hide_until_motion() {
+    ask_drawing_copy(HIDE_UNTIL_MOTION_KEY);
+}
+
+/// Run the closure that the copy that installed the cards left under `key`.
+fn ask_drawing_copy(key: &str) {
     let Some(display) = gdk::Display::default() else {
         return;
     };
-    // SAFETY: HIDE_ALL_KEY holds an `Rc<dyn Fn()>` (see its definition).
-    let hide_all = unsafe { display.data::<Rc<dyn Fn()>>(HIDE_ALL_KEY) }
-        .map(|hide_all| unsafe { hide_all.as_ref() }.clone());
-    if let Some(hide_all) = hide_all {
-        hide_all();
+    // SAFETY: both keys passed here hold an `Rc<dyn Fn()>` (see their definitions).
+    let ask =
+        unsafe { display.data::<Rc<dyn Fn()>>(key) }.map(|ask| unsafe { ask.as_ref() }.clone());
+    if let Some(ask) = ask {
+        ask();
     }
 }
 
-fn dismiss_every_card() {
+fn for_every_engine(act: fn(&Engine)) {
     ENGINES.with_borrow(|engines| {
         for engine in engines.iter().filter_map(Weak::upgrade) {
-            engine.dismiss();
+            act(&engine);
         }
     });
 }
@@ -187,6 +205,7 @@ fn attach(native: &gtk::Widget) {
         shown: Cell::new(false),
         hidden_at: Cell::new(None),
         pressed: Cell::new(false),
+        faded: Cell::new(false),
         pointer: Cell::default(),
         controllers: RefCell::default(),
         handlers: RefCell::default(),
@@ -296,6 +315,9 @@ struct Engine {
     hidden_at: Cell<Option<Instant>>,
     /// Pressed on the current owner: no card until the pointer moves to another.
     pressed: Cell<bool>,
+    /// Closed because the current owner faded: motion over it asks for the card
+    /// again, unless a press came first.
+    faded: Cell<bool>,
     /// Last pointer position, in the native's coordinates.
     pointer: Cell<(f64, f64)>,
     controllers: RefCell<Vec<gtk::EventController>>,
@@ -313,7 +335,7 @@ impl Engine {
         let Some(native) = self.native.upgrade() else {
             return;
         };
-        self.pointer.set((x, y));
+        let moved = self.pointer.replace((x, y)) != (x, y);
         let (owner, area) = tip_owner(&native, x, y).unzip();
         let area = area.flatten();
         if let Some(owner) = &owner
@@ -322,7 +344,15 @@ impl Engine {
             // Before GTK's own hover timer can fire for it.
             silence(owner);
         }
-        if owner == self.owner() && area == *self.area.borrow() {
+        // GTK repeats the motion of a resting pointer. One that moved may bring
+        // the bar back, which hears of it after this.
+        let faded = owner.as_ref().is_some_and(is_faded);
+        if faded && !moved {
+            self.fade();
+            return;
+        }
+        let returns = self.faded.replace(false) && !self.pressed.get();
+        if !returns && owner == self.owner() && area == *self.area.borrow() {
             if display_flag(FOLLOW_POINTER_KEY)
                 && self.shown.get()
                 && let Some(owner) = &owner
@@ -353,7 +383,7 @@ impl Engine {
         };
         self.owner.replace(Some(owner.downgrade()));
         self.area.replace(area);
-        if browsing {
+        if browsing && !faded {
             self.show(true);
             return;
         }
@@ -373,7 +403,9 @@ impl Engine {
     }
 
     fn show(self: &Rc<Self>, instant: bool) {
-        if !self.present(instant) {
+        if self.owner().as_ref().is_some_and(is_faded) {
+            self.fade();
+        } else if !self.present(instant) {
             self.popdown();
         }
     }
@@ -518,6 +550,16 @@ impl Engine {
         self.hidden_at.set(None);
     }
 
+    /// Close the card of an owner that faded, which shows it again once it is
+    /// back, unless a press closed it.
+    fn fade(&self) {
+        if !self.pressed.get() {
+            self.timer.cancel();
+            self.popdown();
+            self.faded.set(true);
+        }
+    }
+
     fn hide(&self) {
         self.release();
         self.popdown();
@@ -575,7 +617,7 @@ fn tip_owner(native: &gtk::Widget, x: f64, y: f64) -> Option<(gtk::Widget, Area)
     None
 }
 
-fn area_tips(widget: &gtk::Widget) -> Option<Rc<AreaTips>> {
+pub(crate) fn area_tips(widget: &gtk::Widget) -> Option<Rc<AreaTips>> {
     // SAFETY: AREA_KEY holds an `Rc<AreaTips>` (see its definition).
     unsafe {
         widget
@@ -704,16 +746,11 @@ fn popover_open(native: &gtk::Widget, owner: &gtk::Widget) -> bool {
 }
 
 /// Give `widget` one name: the tooltip a person reads and the label a screen
-/// reader announces.
-///
-/// A button built with a label is labeled by that label, which outranks a
-/// label property, so the relation goes; a label set on the button after this
-/// call relates it again.
+/// reader announces, as [`accessible::name`](crate::accessible::name) sets it.
 pub fn name_control(widget: &impl IsA<gtk::Widget>, label: &str) {
     let widget = widget.upcast_ref::<gtk::Widget>();
     widget.set_tooltip_text(Some(label));
-    widget.reset_relation(gtk::AccessibleRelation::LabelledBy);
-    widget.update_property(&[gtk::accessible::Property::Label(label)]);
+    crate::accessible::name(widget, label);
 }
 
 /// Build an icon-only button with tooltip and accessible label set together.
@@ -832,7 +869,59 @@ mod tests {
         hide_all();
         pump();
         assert!(!engine.shown.get(), "hide_all closed it");
+        engine.show(true);
+        assert!(!engine.shown.get(), "for good on this owner");
         set_follow_pointer(false);
+        window.destroy();
+        pump();
+    }
+
+    /// A bar that faded under a resting pointer gives its card back when the
+    /// pointer moves; a press does not.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn faded_control_shows_card_again() {
+        gtk::init().expect("a display");
+        install();
+        set_show_when_inactive(true);
+        let owner = gtk::Button::with_label("Next");
+        owner.set_tooltip_text(Some("Next picture"));
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        bar.append(&owner);
+        let window = gtk::Window::builder().child(&bar).build();
+        window.present();
+        pump();
+        let engine = engine(window.upcast_ref()).expect("attached at realize");
+        let bounds = owner.compute_bounds(&window).expect("in the window");
+        let (x, y) = (
+            f64::from(bounds.center().x()),
+            f64::from(bounds.center().y()),
+        );
+        engine.hovered(x, y);
+        engine.show(true);
+        assert!(engine.shown.get());
+
+        let waited = || big_testkit::harness::pump_until(|| !engine.timer.is_pending());
+        let shown_after_fading = |then_pressed: bool| {
+            bar.add_css_class(crate::immersion::BIG_MEDIA_CHROME_IDLE_CSS_CLASS);
+            hide_until_motion();
+            if then_pressed {
+                hide_all();
+            }
+            engine.hovered(x + 1.0, y);
+            assert!(waited() && !engine.shown.get(), "a tremble shows no card");
+            // The motion that brings the bar back reaches the card before it.
+            engine.hovered(x, y);
+            bar.remove_css_class(crate::immersion::BIG_MEDIA_CHROME_IDLE_CSS_CLASS);
+            waited() && engine.shown.get()
+        };
+        assert!(shown_after_fading(false), "the bar is back");
+        assert!(!shown_after_fading(true), "a press on the faded control");
+        engine.hovered(-1.0, -1.0);
+        engine.hovered(x, y);
+        assert!(waited() && engine.shown.get(), "the pointer came back");
+        hide_all();
+        assert!(!shown_after_fading(false), "a press closes it for good");
         window.destroy();
         pump();
     }

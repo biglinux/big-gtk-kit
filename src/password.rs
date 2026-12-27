@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 BigLinux contributors
 // SPDX-License-Identifier: MIT
 
-//! `AdwPasswordEntryRow` without the buffer it leaks.
+//! Password fields that leave no copy of the password behind.
 
 use adw::prelude::*;
 use gtk::glib;
+use gtk::glib::translate::ToGlibPtr;
 
 /// Build a password row and release the extra reference libadwaita keeps on its
 /// buffer.
@@ -34,6 +35,25 @@ pub fn password_row(builder: adw::builders::PasswordEntryRowBuilder) -> adw::Pas
     row
 }
 
+/// Take the text of `field`, which is then empty. The returned copy is the
+/// caller's to wipe, and the only one made here.
+///
+/// `EditableExt::text` returns a `GString`, which is freed with the password
+/// still in it. GTK keeps what it holds itself (the undo history and the
+/// input method's state), which cannot be wiped from outside.
+pub fn take_text(field: &impl IsA<gtk::Editable>) -> String {
+    // SAFETY: gtk_editable_get_text returns a NUL-terminated string owned by
+    // the field and valid until its next change, after the copy is made.
+    let text = unsafe {
+        std::ffi::CStr::from_ptr(gtk::ffi::gtk_editable_get_text(
+            field.upcast_ref::<gtk::Editable>().to_glib_none().0,
+        ))
+    };
+    let taken = text.to_str().unwrap_or_default().to_owned();
+    field.set_text("");
+    taken
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -57,5 +77,16 @@ mod tests {
             }
         }
         assert_eq!(finalized.get(), 75, "password buffers outlived their rows");
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn taken_text_leaves_the_field_empty() {
+        init();
+        let field = gtk::PasswordEntry::new();
+        field.set_text("s3cret ç");
+        assert_eq!(take_text(&field), "s3cret ç");
+        assert_eq!(field.text(), "");
+        assert_eq!(take_text(&field), "");
     }
 }

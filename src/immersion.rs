@@ -11,8 +11,9 @@ use gtk::prelude::*;
 
 use crate::timer::OnceTimer;
 
-/// On registered bars while they are idle: transparent, and out of the
-/// pointer's way, but still in the focus chain and the accessibility tree.
+/// On registered bars while they are idle: transparent, and out of the way of
+/// a pointer that is not on them, but still in the focus chain and the
+/// accessibility tree.
 pub const BIG_MEDIA_CHROME_IDLE_CSS_CLASS: &str = "big-media-chrome-idle";
 
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -352,9 +353,22 @@ fn show_bar(revealer: &gtk::Revealer, targets: bool) {
 
 /// Kept revealed: a hidden revealer's controls leave the focus chain and the
 /// accessibility tree, and the keyboard could not reach them.
+///
+/// The bar the pointer rests on keeps taking it: a person who stopped on a
+/// button and then clicks means that button. Moving off shows the bars again.
 fn hide_bar(revealer: &gtk::Revealer) {
     revealer.add_css_class(BIG_MEDIA_CHROME_IDLE_CSS_CLASS);
-    revealer.set_can_target(false);
+    if revealer.state_flags().contains(gtk::StateFlags::PRELIGHT) {
+        crate::tooltip::hide_until_motion();
+    } else {
+        revealer.set_can_target(false);
+    }
+}
+
+/// Whether `widget` is in a bar that faded.
+pub(crate) fn is_faded(widget: &gtk::Widget) -> bool {
+    std::iter::successors(Some(widget.clone()), gtk::Widget::parent)
+        .any(|widget| widget.has_css_class(BIG_MEDIA_CHROME_IDLE_CSS_CLASS))
 }
 
 fn moved_beyond_epsilon(last: (f64, f64), now: (f64, f64)) -> bool {
@@ -502,6 +516,22 @@ mod tests {
             assert!(next.grab_focus());
             controller.show_and_schedule_hide();
             assert!(revealer.can_target() && !hidden(&revealer));
+            window.destroy();
+        });
+    }
+
+    /// A person whose head moves the pointer clicks without moving it.
+    #[test]
+    fn resting_pointer_still_clicks() {
+        require_gtk_test(|| {
+            let (window, revealer, controller) = bar_with(&gtk::Button::with_label("Next"));
+            revealer.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+            controller.hide_now();
+            assert!(hidden(&revealer) && revealer.can_target());
+            revealer.unset_state_flags(gtk::StateFlags::PRELIGHT);
+            controller.show_and_schedule_hide();
+            controller.hide_now();
+            assert!(!revealer.can_target(), "the pointer left the bar");
             window.destroy();
         });
     }

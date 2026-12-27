@@ -18,7 +18,7 @@ use crate::{Composition, Corner, Geometry, ItemContent, ItemControl, ItemPresent
 const HEADING_AIR: f32 = 16.0;
 /// The sizes a tick's disc may take, in pixels: a smaller one would sit on
 /// the item's edge, a larger one cover much of its picture.
-const TICK_SIZES: std::ops::RangeInclusive<i32> = 8..=64;
+const TICK_SIZES: std::ops::RangeInclusive<i32> = draw::SMALLEST_TICK as i32..=64;
 const HEADING_BELOW: f32 = 4.0;
 
 /// A press deferred to its release: what it does depends on whether the pointer
@@ -155,8 +155,9 @@ impl ItemView {
 
     /// Put each item's tick in `corner` of its background, its disc `size`
     /// pixels across, from 8 to 64 (a size outside is held to that range);
-    /// a 16 pixel disc at the top start unless set. Its colors are the
-    /// `tick-*` probes'.
+    /// a 16 pixel disc at the top start unless set. A selection tick is drawn
+    /// smaller over a small picture, whose middle it leaves free. Its colors
+    /// are the `tick-*` probes'.
     pub fn set_tick_placement(&self, corner: Corner, size: i32) {
         let imp = self.imp();
         let tick = draw::TickPlace {
@@ -240,6 +241,16 @@ impl ItemView {
         crate::input::bring_into_view(self, position);
     }
 
+    /// Scroll to `offset` pixels from the start, once the items the model
+    /// holds are laid out: for a consumer that puts a listing back where it was
+    /// left, before the view knows how long the listing is. In a page that
+    /// scrolls the whole view along, the page keeps its own position.
+    pub fn scroll_to_offset(&self, offset: f64) {
+        self.imp().reveal_after_layout.set(None);
+        self.imp().offset_after_layout.set(Some(offset));
+        self.queue_allocate();
+    }
+
     /// Forget the keyboard cursor and scroll back to the first item: for a
     /// consumer that shows a different listing in the same view (another
     /// category), where following the old cursor's item would land mid-list.
@@ -248,6 +259,7 @@ impl ItemView {
         imp.set_cursor(None);
         imp.anchor.set(None);
         imp.reveal_after_layout.set(None);
+        imp.offset_after_layout.set(None);
         if let Some(adjustment) = imp.adjustment_along() {
             adjustment.set_value(adjustment.lower());
         }
@@ -751,7 +763,8 @@ impl ItemView {
     }
 
     /// Run `f` when a context menu is asked for at `(x, y)`, on an item or on
-    /// empty space (`gtk::INVALID_LIST_POSITION`).
+    /// empty space (`gtk::INVALID_LIST_POSITION`). A pointer or a finger asking
+    /// for it has moved the cursor to the item, and a Shift range goes on from it.
     pub fn connect_context_menu<F: Fn(&Self, u32, f64, f64) + 'static>(
         &self,
         f: F,

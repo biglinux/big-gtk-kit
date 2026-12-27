@@ -105,31 +105,38 @@ This turns on what needs no change at the call sites:
   its window is suspended (screens off, covered): GTK changes a switch's state
   on the last frame of its slide, so a key or a screen reader's action on it
   waited until the window was seen again (GTK 4.22 through 4.25.0, still so on
-  `main`).
+  `main`);
+- 4 px around a `boxed-list` that is alone in a scrolled window, which cuts the
+  outline of the card without them. They add to the list's own margins, so a
+  program drops the ones it set for this. A scrolled window with the `card`
+  class gets none.
 
 ## Workarounds
 
 Clippy enforces the ones that stand in for a single call: copy the entries of
 this repository's `clippy.toml` into the program's own. `dialog::present_kept`,
-`popover` and `timer` change how a call is used, which a lint cannot see; the
-ast-grep rules under `rules/` find the hand-made copies of the last two.
+`popover`, `timer` and `accessible::name` change how a call is used, which a
+lint cannot see; the ast-grep rules under `rules/` find the hand-made copies of
+the last three.
 
 | Use | Instead of | Why (measured) |
 |---|---|---|
+| `accessible::name` | `update_property` with a label, on a button that shows text | GTK names the button after its text, by a relation that outranks the property: the given name is never announced |
 | `accessible::relate` | `update_relation` | gtk-rs 0.11 leaks the target list on every call |
 | `alert::choose`, `choose_future` | `AlertDialogExtManual::choose` | libadwaita-rs 0.9 keeps every dialog asked that way |
 | `alert::Alert` | `adw::AlertDialog::new`, `builder` | libadwaita 1.9 leaves three breakpoints of every dialog shown as a sheet behind, about 1.8 KB an opening; an `Alert` made for a parent in an `AdwWindow` asks again with a dialog already made; add responses, connect `closed` and downgrade through it (a `WeakAlert` from an earlier question stops upgrading) |
-| `breakpoint::add` | `add_breakpoint` | libadwaita up to 1.10 never releases a window's breakpoints, and leaves their handlers aimed at the freed window; it also moves the keyboard to the header when a breakpoint changes, and writes into freed memory when the widget that had it outlives the window |
+| `breakpoint::add` | `add_breakpoint` | libadwaita up to 1.10 never releases a window's breakpoints, and leaves their handlers aimed at the freed window; it also moves the keyboard to the header when a breakpoint changes, and writes into freed memory when the widget that had it outlives the window; an `sp` length grows with the text scale alone, not with a larger interface font |
 | `css::add_provider_for_widget_lifetime` | `style_context_add_provider_for_display` per widget | the display keeps the provider and its rules |
 | `css::install`, `css::DisplaySheet` | `style_context_add_provider_for_display` | the display keeps every provider it is given: a sheet added again restyles every window for nothing |
 | `css::provider` | `CssProvider::new` | a program's provider answers `prefers-color-scheme`, `prefers-contrast` and `prefers-reduced-motion` from its own properties, light and no preference, whatever the system says |
 | `dialog::Dialog` | `adw::Dialog::new`, `builder` | the same three breakpoints per opening; a `Dialog` shows one already made, as `Alert` does; one kept and presented again stays an `adw::Dialog` |
 | `dialog::present_kept` | building `AdwShortcutsDialog` per opening | its sections and models outlive it (libadwaita 1.9) |
-| `dropdown::build`, `build_drop_down`, `from_strings`, `named_drop_down` | `adw::ComboRow::new`, `ComboRowBuilder::build`, `DropDown::new`, `from_strings`, `DropDownBuilder::build` | the default factories of GTK and libadwaita leave each choice unnamed for a screen reader, and `AdwComboRow` cuts it at 20 characters; `named_drop_down` reads the field and its choice where GTK names a drop-down after its choice alone |
+| `dropdown::build`, `build_drop_down`, `from_strings`, `named_drop_down` | `adw::ComboRow::new`, `ComboRowBuilder::build`, `DropDown::new`, `from_strings`, `DropDownBuilder::build` | the default factories of GTK and libadwaita leave each choice unnamed for a screen reader, and `AdwComboRow` cuts it at 20 characters; their search asks for the accents of a choice, and lists every choice whatever is typed where no expression is given; `named_drop_down` reads the field and its choice where GTK names a drop-down after its choice alone |
 | `file_dialog::present`, `present_multiple` | `gtk::FileDialog::new`, `builder` | GTK 4.24 asks the desktop's picker through the portal too, but never answers when that call fails; these ask the portal themselves, so a refusal comes back as an error and no portal falls back to GTK's dialog |
 | `directory::unwatched` | `gtk::DirectoryList::new`, `builder` | GTK 4.22 to 4.24 (still so on `main`) frees a watched list's queued change while its file lookup runs, and the answer reads freed memory: a crash when lists are rebuilt while files arrive; the list does not follow its folder, so make it again when the folder changes |
 | `menu::append_shared_section`, `append_refilled_section` (items vary per build) | `gio::Menu::append_section` | GTK 4.22's menu tracker keeps every section it shows |
 | `password::password_row` | `PasswordEntryRow::new`, `build()` | libadwaita 1.9 keeps the buffer, and the password |
+| `password::take_text` | `EditableExt::text` on a password field | its `GString` is freed with the password in it |
 | `popover::auto_unparent_on_close` | a popover left on `set_parent` | GTK pins it, and its tree, to the widget forever |
 | `print::preview_in_viewer` | a `gtk::PrintOperation` with no `preview` handler | GTK 4.24's own preview frees its surface twice when the operation does not block, and aborts the program |
 | `slider::with_range`, `slider::build` | `Scale::new`, `with_range`, `ScaleBuilder::build` | a `GtkScale` takes every wheel turn over it, so scrolling a page moves the slider under the pointer |
@@ -236,9 +243,10 @@ keeps its plain sidebar.
 camera view on activity and fades them out once the person has only watched
 for a moment. An open popover or a guard the program gives pins them; the
 pointer resting on a bar and the keyboard focus in one do not. Idle bars stay
-in the focus chain and the accessibility tree, out of the pointer's way, and,
-fully transparent, draw nothing, so a video under them can still go to a
-hardware plane.
+in the focus chain and the accessibility tree, and out of the pointer's way
+unless it rests on them: a click there still reaches the control it stopped
+on. Fully transparent, they draw nothing, so a video under them can still go
+to a hardware plane.
 
 `floating::install()` gives those bars their look by style class: `big-float`
 (the plate and its edge, on a popover too), `big-float-island` and

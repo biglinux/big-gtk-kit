@@ -330,6 +330,9 @@ pub(crate) struct TickPlace {
     pub(crate) size: f32,
 }
 
+/// The smallest disc a tick is drawn as.
+pub(crate) const SMALLEST_TICK: f32 = 8.0;
+
 /// Where a tick goes unless the consumer says otherwise.
 pub(crate) const TICK: TickPlace = TickPlace {
     corner: Corner::TopStart,
@@ -360,6 +363,29 @@ fn corner_spot(
     graphene::Rect::new(x, y, side, side)
 }
 
+/// How wide the tick's disc is on this item. A selection tick over a small
+/// picture shrinks until its hotspot ends short of the picture's middle, where
+/// a press takes or opens the item.
+fn tick_side(geometry: &Geometry, tick: TickPlace, size: (f32, f32)) -> f32 {
+    if geometry.tick != TickMode::Selection {
+        return tick.size;
+    }
+    let bg = background(geometry, size);
+    let middle = icon_box(geometry, size, false).center();
+    let across = match tick.corner {
+        Corner::TopStart | Corner::BottomStart => middle.x() - bg.x(),
+        Corner::TopEnd | Corner::BottomEnd | Corner::Trailing => bg.x() + bg.width() - middle.x(),
+    };
+    let down = match tick.corner {
+        Corner::TopStart | Corner::TopEnd => middle.y() - bg.y(),
+        Corner::BottomStart | Corner::BottomEnd => bg.y() + bg.height() - middle.y(),
+        Corner::Trailing => 0.0,
+    };
+    // The hotspot ends 1.25 discs and a pixel in from the corner (`tick_box`).
+    let most = ((across.max(down) - 2.0) / 1.25).floor();
+    tick.size.min(most.max(SMALLEST_TICK))
+}
+
 /// The tick's hotspot: a pixel around its disc, which sits a quarter of its
 /// size in from the item's corner.
 pub(crate) fn tick_box(
@@ -369,13 +395,8 @@ pub(crate) fn tick_box(
     rtl: bool,
 ) -> graphene::Rect {
     let bg = background(geometry, size);
-    corner_spot(
-        &bg,
-        tick.corner,
-        tick.size + 2.0,
-        tick.size / 4.0 - 1.0,
-        rtl,
-    )
+    let side = tick_side(geometry, tick, size);
+    corner_spot(&bg, tick.corner, side + 2.0, side / 4.0 - 1.0, rtl)
 }
 
 /// The tick's hotspot, where items carry a tick.
@@ -1397,7 +1418,7 @@ fn symbolic_at(
 fn draw_tick(snapshot: &gtk::Snapshot, item: &Item<'_>, on: bool) {
     let palette = item.palette;
     let spot = tick_box(item.geometry, item.tick, item.primary.1, item.rtl);
-    let d = item.tick.size;
+    let d = spot.width() - 2.0;
     let disc = graphene::Rect::new(spot.x() + 1.0, spot.y() + 1.0, d, d);
     let edge = (d / 16.0).round().max(1.0);
     let round = rounded(&disc, d / 2.0);

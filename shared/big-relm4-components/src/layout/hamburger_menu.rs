@@ -315,8 +315,7 @@ fn name_menu_items(menu: &gtk::Widget) {
         let label = big_gtk_kit::widget_tree::children(&item)
             .find_map(|part| part.downcast::<gtk::Label>().ok());
         if is_menu_item && let Some(label) = label {
-            item.reset_relation(gtk::AccessibleRelation::LabelledBy);
-            item.update_property(&[gtk::accessible::Property::Label(&label.text())]);
+            big_gtk_kit::accessible::name(&item, &label.text());
         }
     }
 }

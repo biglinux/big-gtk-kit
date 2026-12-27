@@ -29,29 +29,30 @@ pub struct BigShortcutEntry {
     pub title: String,
     /// Stable action id used by persistence.
     pub action: String,
-    /// Default GTK accelerator.
-    pub default_accel: String,
-    /// Current GTK accelerator after custom overrides.
-    pub current_accel: String,
+    /// Default GTK accelerators.
+    pub default_accels: Vec<String>,
+    /// Current GTK accelerators after custom overrides; none when the shortcut
+    /// is off.
+    pub current_accels: Vec<String>,
     /// Keys accepted by this row's capture dialog.
     pub capture_policy: BigShortcutCapturePolicy,
 }
 
 impl BigShortcutEntry {
-    /// Create an editable shortcut entry.
+    /// Create an editable shortcut entry; an empty accelerator is left out.
     pub fn new(
         section: impl Into<String>,
         title: impl Into<String>,
         action: impl Into<String>,
-        default_accel: impl Into<String>,
-        current_accel: impl Into<String>,
+        default_accels: impl IntoIterator<Item = impl Into<String>>,
+        current_accels: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
         Self {
             section: section.into(),
             title: title.into(),
             action: action.into(),
-            default_accel: default_accel.into(),
-            current_accel: current_accel.into(),
+            default_accels: written_accels(default_accels),
+            current_accels: written_accels(current_accels),
             capture_policy: BigShortcutCapturePolicy::Any,
         }
     }
@@ -62,6 +63,14 @@ impl BigShortcutEntry {
         self.capture_policy = capture_policy;
         self
     }
+}
+
+fn written_accels(accels: impl IntoIterator<Item = impl Into<String>>) -> Vec<String> {
+    accels
+        .into_iter()
+        .map(Into::into)
+        .filter(|accel| !accel.is_empty())
+        .collect()
 }
 
 /// Key shape accepted by one shortcut editor row.
@@ -145,10 +154,8 @@ impl BigShortcutEditorLabels {
 pub struct BigShortcutChange {
     /// Action id being changed.
     pub action: String,
-    /// New accelerator; empty turns the shortcut off.
-    pub accel: String,
-    /// Default accelerator for this action.
-    pub default_accel: String,
+    /// Every accelerator it has from here on; none turns the shortcut off.
+    pub accels: Vec<String>,
 }
 
 /// One shortcut that participates in conflict detection without being editable.
@@ -222,13 +229,13 @@ impl BigShortcutEditorInit {
 pub enum BigShortcutEditorInput {
     /// Begin keyboard capture for one stable action ID.
     BeginCapture(String),
-    /// Reset one action to its default accelerator.
+    /// Reset one action to its default accelerators.
     Reset(String),
     /// Commit an accelerator captured by the shared dialog; empty turns the
     /// shortcut off.
     CommitCapture(String),
-    /// Give the captured accelerator to the active row and turn off the row
-    /// that had it.
+    /// Give the captured accelerator to the active row and take it from the
+    /// row that had it, which keeps its other ones.
     ReplaceConflict,
     /// Cancel the active keyboard capture.
     CancelCapture,
@@ -269,13 +276,36 @@ pub struct BigShortcutEditor {
 
 struct BigShortcutRow {
     action: String,
-    default_accel: String,
+    default_accels: Vec<String>,
     title: String,
     capture_policy: BigShortcutCapturePolicy,
     row: adw::ActionRow,
     current_label: gtk::Label,
     reset_button: gtk::Button,
-    current_accel: String,
+    current_accels: Vec<String>,
+}
+
+impl BigShortcutRow {
+    fn holds(&self, pressed: &AccelMatch) -> bool {
+        self.current_accels
+            .iter()
+            .any(|accel| accel_match(accel).as_ref() == Some(pressed))
+    }
+
+    /// Show the row's accelerators, and Reset while they are not its defaults.
+    fn show_accels(&self, labels: &BigShortcutEditorLabels) {
+        let is_default = self.current_accels.len() == self.default_accels.len()
+            && std::iter::zip(&self.current_accels, &self.default_accels)
+                .all(|(current, default)| same_accel(current, default));
+        self.reset_button.set_visible(!is_default);
+        self.current_label
+            .set_label(&if self.current_accels.is_empty() {
+                labels.disabled.clone()
+            } else {
+                shown_keys(&self.current_accels)
+            });
+        keep_accels(&self.row, self.current_accels.clone());
+    }
 }
 
 /// Internal widget collection maintained by the Relm4 component runtime.
@@ -325,12 +355,7 @@ impl Component for BigShortcutEditor {
                 has_rows = true;
             }
             for fixed in init.fixed_rows.iter().filter(|row| row.section == section) {
-                let accels: Vec<String> = fixed
-                    .accels
-                    .iter()
-                    .filter(|accel| !accel.is_empty())
-                    .map(|accel| accelerator_label(accel, &init.labels))
-                    .collect();
+                let accels = written_accels(fixed.accels.iter().cloned());
                 if accels.is_empty() {
                     continue;
                 }
@@ -338,10 +363,10 @@ impl Component for BigShortcutEditor {
                     .use_markup(false)
                     .title(fixed.title.as_str())
                     .build();
-                let label = gtk::Label::new(Some(&accels.join("  ")));
+                let label = gtk::Label::new(Some(&shown_keys(&accels)));
                 label.add_css_class("dimmed");
                 row.add_suffix(&label);
-                keep_accels(&row, fixed.accels.clone());
+                keep_accels(&row, accels);
                 group.add(&row);
                 has_rows = true;
             }
@@ -401,10 +426,7 @@ fn shortcut_row(
         .use_markup(false)
         .title(entry.title.as_str())
         .build();
-    let current_label = gtk::Label::builder()
-        .label(accelerator_label(&entry.current_accel, labels))
-        .xalign(1.0)
-        .build();
+    let current_label = gtk::Label::builder().xalign(1.0).build();
     current_label.add_css_class("dimmed");
 
     let change_button = gtk::Button::builder()
@@ -418,7 +440,6 @@ fn shortcut_row(
         .valign(gtk::Align::Center)
         .build();
     name_control(&reset_button, &labels.reset);
-    reset_button.set_visible(!same_accel(&entry.current_accel, &entry.default_accel));
 
     let action = entry.action.clone();
     let sender_for_change = sender.input_sender().clone();
@@ -431,22 +452,23 @@ fn shortcut_row(
         let _ = sender_for_reset.send(BigShortcutEditorInput::Reset(action.clone()));
     });
 
-    keep_accels(&row, vec![entry.current_accel.clone()]);
     row.add_suffix(&current_label);
     row.add_suffix(&change_button);
     row.add_suffix(&reset_button);
     // Activating the row changes the shortcut, as its button does.
     row.set_activatable_widget(Some(&change_button));
-    BigShortcutRow {
+    let editor_row = BigShortcutRow {
         action: entry.action.clone(),
-        default_accel: entry.default_accel.clone(),
+        default_accels: entry.default_accels.clone(),
         title: entry.title.clone(),
         capture_policy: entry.capture_policy,
         row,
         current_label,
         reset_button,
-        current_accel: entry.current_accel.clone(),
-    }
+        current_accels: entry.current_accels.clone(),
+    };
+    editor_row.show_accels(labels);
+    editor_row
 }
 
 fn keep_accels(row: &adw::ActionRow, accels: Vec<String>) {
@@ -644,33 +666,28 @@ impl BigShortcutEditor {
         let Some(index) = self.rows.iter().position(|row| row.action == action) else {
             return;
         };
-        let default_accel = self.rows[index].default_accel.clone();
-        if let Some(owner) = conflict_title(&self.rows, &self.reservations, action, &default_accel)
-        {
-            set_conflict_text(&self.rows[index], &self.labels.conflict, &owner);
+        let row = &self.rows[index];
+        if let Some(owner) = defaults_owner(&self.rows, &self.reservations, row) {
+            set_conflict_text(row, &self.labels.conflict, &owner);
             let _ = sender.output(BigShortcutEditorOutput::ConflictRejected {
                 action: action.to_owned(),
                 owner,
             });
             return;
         }
-        self.set_accel(sender, index, &default_accel);
+        let defaults = row.default_accels.clone();
+        self.set_accels(sender, index, defaults);
     }
 
-    /// Give row `index` the accelerator `accel` and tell the application.
-    fn set_accel(&mut self, sender: &ComponentSender<Self>, index: usize, accel: &str) {
+    /// Give row `index` these accelerators alone and tell the application.
+    fn set_accels(&mut self, sender: &ComponentSender<Self>, index: usize, accels: Vec<String>) {
         let row = &mut self.rows[index];
-        row.current_accel = accel.to_owned();
-        keep_accels(&row.row, vec![accel.to_owned()]);
-        row.current_label
-            .set_label(&accelerator_label(accel, &self.labels));
-        row.reset_button
-            .set_visible(!same_accel(accel, &row.default_accel));
+        row.current_accels = accels;
+        row.show_accels(&self.labels);
         clear_conflict_text(row);
         let _ = sender.output(BigShortcutEditorOutput::Changed(BigShortcutChange {
             action: row.action.clone(),
-            accel: accel.to_owned(),
-            default_accel: row.default_accel.clone(),
+            accels: row.current_accels.clone(),
         }));
         refresh_conflicts(&self.rows, &self.reservations, &self.labels.conflict);
     }
@@ -704,14 +721,17 @@ impl BigShortcutEditor {
         }
         // A reservation first: a row may hold a reserved key, and Replace
         // would hand that key on.
-        if let Some(owner) = accel_match(&accel)
-            .and_then(|pressed| reservation_conflict_title(&self.reservations, &pressed))
+        let pressed = accel_match(&accel);
+        if let Some(owner) = pressed
+            .as_ref()
+            .and_then(|pressed| reservation_conflict_title(&self.reservations, pressed))
         {
             show_capture_error(widgets, &conflict_message(&self.labels.conflict, &owner));
             let _ = sender.output(BigShortcutEditorOutput::ConflictRejected { action, owner });
             return;
         }
-        if let Some(owner) = conflict_action_for_rows(&self.rows, &action, &accel) {
+        if let Some(owner) = pressed.and_then(|pressed| other_holder(&self.rows, &action, &pressed))
+        {
             let owner = self.rows[owner].title.clone();
             show_capture_error(widgets, &conflict_message(&self.labels.conflict, &owner));
             // The focus stays on the capture box, so Space or Enter is captured
@@ -722,7 +742,7 @@ impl BigShortcutEditor {
         }
         self.active_action = None;
         close_capture(widgets);
-        self.set_accel(sender, index, &accel);
+        self.set_accels(sender, index, written_accels([accel]));
     }
 
     fn replace_conflict(
@@ -737,12 +757,16 @@ impl BigShortcutEditor {
         let Some(index) = self.rows.iter().position(|row| row.action == action) else {
             return;
         };
-        if let Some(owner) = conflict_action_for_rows(&self.rows, &action, &accel) {
-            self.set_accel(sender, owner, "");
+        if let Some(pressed) = accel_match(&accel)
+            && let Some(owner) = other_holder(&self.rows, &action, &pressed)
+        {
+            let mut kept = self.rows[owner].current_accels.clone();
+            kept.retain(|accel| accel_match(accel).as_ref() != Some(&pressed));
+            self.set_accels(sender, owner, kept);
         }
         self.active_action = None;
         close_capture(widgets);
-        self.set_accel(sender, index, &accel);
+        self.set_accels(sender, index, vec![accel]);
     }
 
     /// End a capture still running, saying so; `false` when none was.
@@ -800,14 +824,38 @@ fn accel_has_modifiers(accel: &str) -> bool {
     parse_accel(accel).is_some_and(|(_, modifiers)| modifiers.intersects(captured))
 }
 
-fn accelerator_label(accel: &str, labels: &BigShortcutEditorLabels) -> String {
-    if accel.is_empty() {
-        return labels.disabled.clone();
-    }
+fn accelerator_label(accel: &str) -> String {
     gtk::accelerator_parse(accel).map_or_else(
         || accel.to_owned(),
         |(key, modifiers)| gtk::accelerator_get_label(key, modifiers).to_string(),
     )
+}
+
+/// The keys of a row; a run of digits such as Alt+1 to Alt+0 by its ends.
+fn shown_keys(accels: &[String]) -> String {
+    let labels: Vec<String> = accels
+        .iter()
+        .map(|accel| accelerator_label(accel))
+        .collect();
+    match labels.as_slice() {
+        [first, .., last] if labels.len() > 3 && labels.array_windows().all(is_next_digit) => {
+            let last = last.rsplit('+').next().unwrap_or_default();
+            format!("{first}…{last}")
+        }
+        _ => labels.join("  "),
+    }
+}
+
+/// Whether the second label is the first with the digit to its right on the
+/// keyboard, where 0 follows 9.
+fn is_next_digit([one, next]: &[String; 2]) -> bool {
+    let digit = |label: &str| label.chars().next_back()?.to_digit(10);
+    match (digit(one), digit(next)) {
+        (Some(before), Some(after)) => {
+            one[..one.len() - 1] == next[..next.len() - 1] && (before + 1) % 10 == after
+        }
+        _ => false,
+    }
 }
 
 fn clear_conflict_text(row: &BigShortcutRow) {
@@ -833,34 +881,33 @@ fn refresh_conflicts(
         .iter()
         .filter(|row| row.row.subtitle().is_some_and(|line| !line.is_empty()));
     for row in refused {
-        match conflict_title(rows, reservations, &row.action, &row.default_accel) {
+        match defaults_owner(rows, reservations, row) {
             Some(owner) => set_conflict_text(row, template, &owner),
             None => clear_conflict_text(row),
         }
     }
 }
 
-/// The index of the other row that holds `accel`.
-fn conflict_action_for_rows(rows: &[BigShortcutRow], action: &str, accel: &str) -> Option<usize> {
-    let pressed = accel_match(accel)?;
-    rows.iter().position(|row| {
-        row.action != action && accel_match(&row.current_accel).as_ref() == Some(&pressed)
-    })
+/// The index of the row other than `action`'s that holds `pressed`.
+fn other_holder(rows: &[BigShortcutRow], action: &str, pressed: &AccelMatch) -> Option<usize> {
+    rows.iter()
+        .position(|row| row.action != action && row.holds(pressed))
 }
 
-fn conflict_title(
+/// The title of who else holds one of `row`'s default accelerators.
+fn defaults_owner(
     rows: &[BigShortcutRow],
     reservations: &[BigShortcutReservation],
-    action: &str,
-    accel: &str,
+    row: &BigShortcutRow,
 ) -> Option<String> {
-    let pressed = accel_match(accel)?;
-    rows.iter()
-        .find(|row| {
-            row.action != action && accel_match(&row.current_accel).as_ref() == Some(&pressed)
+    row.default_accels
+        .iter()
+        .filter_map(|accel| accel_match(accel))
+        .find_map(|pressed| {
+            other_holder(rows, &row.action, &pressed)
+                .map(|other| rows[other].title.clone())
+                .or_else(|| reservation_conflict_title(reservations, &pressed))
         })
-        .map(|row| row.title.clone())
-        .or_else(|| reservation_conflict_title(reservations, &pressed))
 }
 
 /// What two accelerators are compared by. GTK matches one press to `<Ctrl>plus`
@@ -1172,10 +1219,11 @@ mod tests {
     /// An editor with Play on Space, Next on N and Zoom In, which takes only a
     /// modified key, on Ctrl++, shown in a window.
     fn shown_editor() -> (relm4::Controller<BigShortcutEditor>, gtk::Window, Outputs) {
-        shown_editor_with(Vec::new())
+        shown_editor_with(&["n"], Vec::new())
     }
 
     fn shown_editor_with(
+        next: &[&str],
         reservations: Vec<BigShortcutReservation>,
     ) -> (relm4::Controller<BigShortcutEditor>, gtk::Window, Outputs) {
         use relm4::{Component, ComponentController};
@@ -1186,14 +1234,20 @@ mod tests {
                 BigShortcutEditorInit::new(
                     "Shortcuts",
                     vec![
-                        BigShortcutEntry::new("Playback", "Play", "play", "space", "space"),
-                        BigShortcutEntry::new("Playback", "Next", "next", "n", "n"),
+                        BigShortcutEntry::new("Playback", "Play", "play", ["space"], ["space"]),
+                        BigShortcutEntry::new(
+                            "Playback",
+                            "Next",
+                            "next",
+                            next.iter().copied(),
+                            next.iter().copied(),
+                        ),
                         BigShortcutEntry::new(
                             "View",
                             "Zoom In",
                             "zoom-in",
-                            "<Primary>plus",
-                            "<Primary>plus",
+                            ["<Primary>plus"],
+                            ["<Primary>plus"],
                         )
                         .with_capture_policy(BigShortcutCapturePolicy::ModifiedKey),
                     ],
@@ -1230,16 +1284,10 @@ mod tests {
             .unwrap_or_else(|| panic!("no button {name}"))
     }
 
-    fn changed(action: &str, accel: &str) -> BigShortcutEditorOutput {
-        let default_accel = match action {
-            "play" => "space",
-            "zoom-in" => "<Primary>plus",
-            _ => "n",
-        };
+    fn changed(action: &str, accels: &[&str]) -> BigShortcutEditorOutput {
         BigShortcutEditorOutput::Changed(BigShortcutChange {
             action: action.to_owned(),
-            accel: accel.to_owned(),
-            default_accel: default_accel.to_owned(),
+            accels: written_accels(accels.iter().copied()),
         })
     }
 
@@ -1275,7 +1323,7 @@ mod tests {
             editor.emit(BigShortcutEditorInput::CommitCapture(String::new()));
             big_testkit::harness::pump();
             assert_eq!(editor.model().rows[1].current_label.label(), "Disabled");
-            assert_eq!(*outputs.borrow(), [changed("next", "")]);
+            assert_eq!(*outputs.borrow(), [changed("next", &[])]);
             window.destroy();
         });
     }
@@ -1334,7 +1382,7 @@ mod tests {
                     BigShortcutEditorOutput::CaptureCancelled {
                         action: "next".to_owned()
                     },
-                    changed("play", "p"),
+                    changed("play", &["p"]),
                 ]
             );
             window.destroy();
@@ -1355,7 +1403,7 @@ mod tests {
             big_testkit::harness::pump();
             assert_eq!(
                 *outputs.borrow(),
-                [changed("play", ""), changed("next", "space")]
+                [changed("play", &[]), changed("next", &["space"])]
             );
             assert_eq!(editor.model().rows[0].current_label.label(), "Disabled");
             window.destroy();
@@ -1385,7 +1433,7 @@ mod tests {
         big_testkit::harness::require_gtk_test(|| {
             use relm4::ComponentController;
             let reservation = BigShortcutReservation::new("Main Menu", "space");
-            let (editor, window, outputs) = shown_editor_with(vec![reservation]);
+            let (editor, window, outputs) = shown_editor_with(&["n"], vec![reservation]);
             editor.emit(BigShortcutEditorInput::BeginCapture("next".to_owned()));
             editor.emit(BigShortcutEditorInput::CommitCapture("space".to_owned()));
             big_testkit::harness::pump();
@@ -1397,7 +1445,64 @@ mod tests {
                 }]
             );
             assert!(!editor.widgets().replace_button.is_visible());
-            assert_eq!(editor.model().rows[1].current_accel, "n");
+            assert_eq!(editor.model().rows[1].current_accels, ["n"]);
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn run_of_keys_shown_by_ends() {
+        big_testkit::harness::require_gtk_test(|| {
+            let keys = |accels: &[&str]| shown_keys(&written_accels(accels.iter().copied()));
+            let run = ["<Alt>7", "<Alt>8", "<Alt>9", "<Alt>0"];
+            assert_eq!(keys(&run), "Alt+7…0");
+            let apart = ["F5", "<Ctrl>r", "<Ctrl><Shift>r", "F6"];
+            assert_eq!(keys(&apart), "F5  Ctrl+R  Shift+Ctrl+R  F6");
+        });
+    }
+
+    /// A captured key takes the place of every key the action had, one of its
+    /// own included; Reset brings all the default ones back.
+    #[test]
+    fn reset_returns_every_default_key() {
+        big_testkit::harness::require_gtk_test(|| {
+            use relm4::ComponentController;
+            let defaults = ["n", "<Primary>m"];
+            let (editor, window, outputs) = shown_editor_with(&defaults, Vec::new());
+            let shown = || editor.model().rows[1].current_label.label();
+            assert_eq!(shown(), "N  Ctrl+M");
+            editor.emit(BigShortcutEditorInput::BeginCapture("next".to_owned()));
+            editor.emit(BigShortcutEditorInput::CommitCapture(
+                "<Primary>m".to_owned(),
+            ));
+            big_testkit::harness::pump();
+            assert_eq!(shown(), "Ctrl+M");
+            let row = editor.model().rows[1].row.clone();
+            button(&row, "Reset shortcut").emit_clicked();
+            big_testkit::harness::pump();
+            assert_eq!(shown(), "N  Ctrl+M");
+            assert!(!button(&row, "Reset shortcut").is_visible());
+            assert_eq!(
+                *outputs.borrow(),
+                [changed("next", &["<Primary>m"]), changed("next", &defaults)]
+            );
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn replace_takes_one_key_alone() {
+        big_testkit::harness::require_gtk_test(|| {
+            use relm4::ComponentController;
+            let (editor, window, outputs) = shown_editor_with(&["n", "<Primary>m"], Vec::new());
+            editor.emit(BigShortcutEditorInput::BeginCapture("play".to_owned()));
+            editor.emit(BigShortcutEditorInput::CommitCapture("n".to_owned()));
+            editor.emit(BigShortcutEditorInput::ReplaceConflict);
+            big_testkit::harness::pump();
+            assert_eq!(
+                *outputs.borrow(),
+                [changed("next", &["<Primary>m"]), changed("play", &["n"])]
+            );
             window.destroy();
         });
     }
@@ -1414,11 +1519,11 @@ mod tests {
                 editor.emit(BigShortcutEditorInput::CommitCapture(written.to_owned()));
                 big_testkit::harness::pump();
                 assert!(outputs.borrow().is_empty(), "{written}");
-                assert_eq!(editor.model().rows[1].current_accel, "n");
+                assert_eq!(editor.model().rows[1].current_accels, ["n"]);
             }
             editor.emit(BigShortcutEditorInput::CommitCapture("m".to_owned()));
             big_testkit::harness::pump();
-            assert_eq!(*outputs.borrow(), [changed("next", "m")]);
+            assert_eq!(*outputs.borrow(), [changed("next", &["m"])]);
             window.destroy();
         });
     }
@@ -1438,7 +1543,7 @@ mod tests {
                 widgets.conflict_label.label(),
                 "Press a shortcut with Ctrl, Alt, or Shift."
             );
-            assert_eq!(editor.model().rows[2].current_accel, "<Primary>plus");
+            assert_eq!(editor.model().rows[2].current_accels, ["<Primary>plus"]);
             window.destroy();
         });
     }
@@ -1488,7 +1593,7 @@ mod tests {
                 }]
             );
             let next = &editor.model().rows[1];
-            assert_eq!(next.current_accel, "");
+            assert!(next.current_accels.is_empty());
             assert_eq!(
                 next.row.subtitle().as_deref(),
                 Some("“Play” already uses this shortcut.")

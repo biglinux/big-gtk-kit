@@ -558,6 +558,177 @@ fn laid_widgets_hide_items_from_input() {
     window.destroy();
 }
 
+/// Rows that replace the ones the keyboard was on put the cursor on the first
+/// of them, wherever a later sort takes it, until the person moves it; then it
+/// follows its item.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn new_rows_take_the_keyboard() {
+    let (view, selection, window) = shown_view();
+    view.grab_focus();
+    pump();
+    assert_eq!(view.cursor(), Some(0), "the focus placed the cursor");
+    let list = gtk::gio::ListStore::new::<gtk::StringObject>();
+    selection.set_model(Some(&list));
+    let rows: Vec<gtk::StringObject> = ["z", "x", "y"].map(gtk::StringObject::new).to_vec();
+    list.extend_from_slice(&rows);
+    assert_eq!(view.cursor(), Some(0));
+    assert_eq!(selection.selection().size(), 0, "nothing is selected");
+    let sort = |down: bool| {
+        list.sort(|a, b| {
+            let name = |item: &glib::Object| {
+                item.downcast_ref::<gtk::StringObject>()
+                    .expect("a string")
+                    .string()
+            };
+            let order = name(a).cmp(&name(b));
+            if down { order.reverse() } else { order }
+        });
+    };
+    sort(false);
+    assert_eq!(view.cursor(), Some(0), "still the first row");
+    move_cursor(&view, Step::Down, false, false);
+    assert!(selection.is_selected(0), "the first arrow takes it");
+    sort(true);
+    assert_eq!(
+        view.cursor(),
+        Some(2),
+        "a cursor somebody moved follows its item"
+    );
+    window.destroy();
+}
+
+/// The item that takes the place of the removed one takes its cursor too.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn removed_item_leaves_cursor_in_place() {
+    let (view, selection, window) = shown_view();
+    let list = selection
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("strings");
+    list.splice(0, list.n_items(), &["a", "b", "c", "d"]);
+    view.grab_focus();
+    view.imp().set_cursor(Some(2));
+    list.remove(2);
+    assert_eq!(view.cursor(), Some(2));
+    list.remove(2);
+    assert_eq!(view.cursor(), Some(1), "the last one left");
+
+    list.splice(0, list.n_items(), &["a", "b", "c", "d"]);
+    selection.select_item(0, true);
+    move_cursor(&view, Step::Down, true, false);
+    move_cursor(&view, Step::Down, true, false);
+    list.remove(2);
+    assert_eq!(view.cursor(), Some(2), "walked away from the selection");
+    window.destroy();
+}
+
+/// Keys start from what the program selected in the rows that replaced the
+/// ones with the keyboard, and from the first where it selected none.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn keys_follow_the_selection_of_new_rows() {
+    let (view, selection, window) = shown_view();
+    let list = selection
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("strings");
+    let activated = Rc::new(std::cell::Cell::new(None));
+    let heard = Rc::clone(&activated);
+    view.connect_activate(move |_, position| heard.set(Some(position)));
+    view.grab_focus();
+    list.splice(0, list.n_items(), &["a", "b", "c", "d", "e"]);
+    selection.select_item(2, true);
+    pump();
+    assert_eq!(view.cursor(), Some(2), "the ring is where Enter acts");
+    key(&view, gdk::Key::Return);
+    assert_eq!(activated.take(), Some(2));
+    move_cursor(&view, Step::Down, false, false);
+    assert_eq!(view.cursor(), Some(3));
+
+    list.splice(0, list.n_items(), &["m", "n"]);
+    list.splice(0, 0, &["a", "b"]);
+    pump();
+    move_cursor(&view, Step::Down, false, false);
+    assert_eq!(view.cursor(), Some(0), "rows still arriving");
+
+    list.splice(0, list.n_items(), &["m", "n"]);
+    selection.select_item(0, true);
+    list.splice(0, 0, &["a", "b"]);
+    assert_eq!(view.cursor(), Some(2), "moved with the selected row");
+    window.destroy();
+}
+
+/// Space gives back what it took, on the item the focus came to.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn space_stays_on_its_item() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_all();
+    place_unvisited_cursor(&view, 0);
+    key(&view, gdk::Key::space);
+    assert!(!selection.is_selected(0));
+    key(&view, gdk::Key::space);
+    assert!(selection.is_selected(0) && selection.is_selected(1));
+    window.destroy();
+}
+
+/// The menu key asks for the selection's menu when nobody moved the cursor.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn menu_key_keeps_a_selection() {
+    let (view, selection, window) = shown_view();
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let heard = Rc::clone(&asked);
+    view.connect_context_menu(move |_, position, _, _| heard.borrow_mut().push(position));
+    selection.select_item(1, true);
+    emit_menu_at_cursor(&view);
+    place_unvisited_cursor(&view, 0);
+    selection.select_item(2, true);
+    emit_menu_at_cursor(&view);
+    view.imp().set_cursor(Some(0));
+    emit_menu_at_cursor(&view);
+    assert_eq!(*asked.borrow(), [1, 2, 0]);
+    window.destroy();
+}
+
+/// A position asked for as the rows arrive is kept until they are laid out.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn offset_waits_for_the_rows() {
+    let (view, selection, window) = shown_view();
+    window.set_child(gtk::Widget::NONE);
+    let scroller = gtk::ScrolledWindow::builder().child(&view).build();
+    window.set_child(Some(&scroller));
+    pump();
+    let names: Vec<String> = (0..300).map(|row| row.to_string()).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let list = selection
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("strings");
+    list.splice(0, 3, &names);
+    view.scroll_to(0, gtk::ListScrollFlags::NONE);
+    view.scroll_to_offset(1000.0);
+    pump();
+    let adjustment = scroller.vadjustment();
+    assert_eq!(adjustment.value(), 1000.0);
+
+    let middle = f64::from(view.height()) / 2.0;
+    let shown = view.position_at(1.0, middle).expect("an item there");
+    view.scroll_to_offset(1000.0);
+    view.scroll_to(shown, gtk::ListScrollFlags::NONE);
+    pump();
+    assert_eq!(adjustment.value(), 1000.0, "the item is on that page");
+    view.scroll_to_offset(1000.0);
+    view.scroll_to(0, gtk::ListScrollFlags::NONE);
+    pump();
+    assert_eq!(adjustment.value(), 0.0, "asked for after the position");
+    window.destroy();
+}
+
 /// Where an arrow selects nothing the first one already moves: the ring is on
 /// the first item since the focus came.
 #[gtk::test]
@@ -1047,6 +1218,18 @@ fn opened_after(
     change: impl FnOnce(&ItemView, &gtk::gio::ListStore),
     release_at: u32,
 ) -> Vec<u32> {
+    opened_by(selected_first, change, |view| {
+        (middle(view, 1), middle(view, release_at))
+    })
+}
+
+/// [`opened_after`] with the press and the release where `points` says, the
+/// release asked for after the change.
+fn opened_by(
+    selected_first: bool,
+    change: impl FnOnce(&ItemView, &gtk::gio::ListStore),
+    points: impl Fn(&ItemView) -> ((f64, f64), (f64, f64)),
+) -> Vec<u32> {
     let list = gtk::gio::ListStore::new::<gtk::StringObject>();
     for name in ["a", "b", "c"] {
         list.append(&gtk::StringObject::new(name));
@@ -1071,21 +1254,43 @@ fn opened_after(
         move |_, position| opened.borrow_mut().push(position)
     });
     let click: gtk::GestureClick = controller(&view);
-    let (x, y) = middle(&view, 1);
+    let ((x, y), _) = points(&view);
     primary_pressed(&view, &click, 1, Some(1), x, y);
     change(&view, &list);
-    let (x, y) = middle(&view, release_at);
+    let (_, (x, y)) = points(&view);
     primary_released(&view, &click, 1, x, y);
     window.destroy();
     opened.take()
 }
 
-/// With no change to the model, a release opens the item under it, as for
-/// a press that slid from one item to the next.
+/// A press that slipped a few pixels onto the next item opens the one it
+/// pressed and selected.
 #[gtk::test]
 #[ignore = "needs a display"]
-fn slid_press_opens_item_under_release() {
-    assert_eq!(opened_after(false, |_, _| {}, 2), [2]);
+fn slipped_press_opens_pressed_item() {
+    let border = |view: &ItemView| {
+        let next = view.item_rect(2).expect("the next item");
+        let (x, top) = (f64::from(next.x()) + 40.0, f64::from(next.y()));
+        ((x, top - 2.0), (x, top + 2.0))
+    };
+    assert_eq!(opened_by(false, |_, _| {}, border), [1]);
+}
+
+/// A notice laid over the item between the press and the release keeps it shut.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn covered_press_opens_nothing() {
+    let cover = |view: &ItemView, _: &gtk::gio::ListStore| {
+        view.cover(1, &gtk::Button::with_label("Undo"));
+    };
+    assert_eq!(opened_after(false, cover, 1), []);
+}
+
+/// A press dragged onto another item is given up, as on a button.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn dragged_press_opens_nothing() {
+    assert_eq!(opened_after(false, |_, _| {}, 2), []);
 }
 
 /// After an insertion, a release over the pressed item opens it.
@@ -1440,8 +1645,8 @@ fn cell_button_needs_its_words() {
     window.destroy();
 }
 
-/// A finger held on an item asks for its menu and leaves nothing for the
-/// finger's lift to do.
+/// A finger held on an item asks for its menu, takes the keyboard to it and
+/// leaves nothing for the finger's lift to do.
 #[gtk::test]
 #[ignore = "needs a display"]
 fn held_finger_asks_for_the_menu() {
@@ -1473,6 +1678,8 @@ fn held_finger_asks_for_the_menu() {
 
     assert_eq!(*asked.borrow(), [1, gtk::INVALID_LIST_POSITION]);
     assert!(view.imp().pending.take().is_none());
+    assert_eq!(view.cursor(), Some(1));
+    assert_eq!(view.imp().anchor.get(), Some(1));
     window.destroy();
 }
 

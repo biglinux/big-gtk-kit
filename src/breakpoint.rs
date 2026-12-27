@@ -25,11 +25,15 @@ const FOCUS_KEPT_KEY: &str = "big-gtk-kit-breakpoint-focus-kept";
 /// left alone.
 ///
 /// The focus stays where it was when the breakpoint applies or stops applying.
+/// A length in `sp` grows with the desktop's interface font too, which makes
+/// text larger without the text scale libadwaita converts `sp` by; one in a
+/// condition set later does not.
 ///
 /// Breakpoints in a `.ui` file, and the three an adaptive `AdwDialog` makes
 /// for itself, cannot be reached from here.
 pub fn add(owner: &impl IsA<gtk::Widget>, breakpoint: adw::Breakpoint) {
     let owner = owner.as_ref();
+    follow_font_size(owner, &breakpoint);
     let weak = breakpoint.downgrade();
     let leaks = BINS_LEAK_BREAKPOINTS.with(|leak| *leak);
     // The handler libadwaita connects is the one `notify::condition` handler
@@ -101,6 +105,78 @@ pub fn add(owner: &impl IsA<gtk::Widget>, breakpoint: adw::Breakpoint) {
     });
 }
 
+/// The points of the interface font libadwaita's lengths are drawn for.
+const DRAWN_FOR_POINTS: f64 = 11.0;
+
+/// Keep the `sp` lengths of `breakpoint`'s condition in step with the size of
+/// the interface font while `owner` lives.
+fn follow_font_size(owner: &gtk::Widget, breakpoint: &adw::Breakpoint) {
+    let Some(condition) = breakpoint
+        .condition()
+        .map(|it| it.to_str())
+        .filter(|it| with_grown_lengths(it, 2.0) != it.as_str())
+    else {
+        return;
+    };
+    // Another condition than the last one set here is the program's.
+    let last = RefCell::new(condition.clone());
+    let fit = move |breakpoint: &adw::Breakpoint, settings: &gtk::Settings| {
+        let now = breakpoint.condition().map(|it| it.to_str());
+        let grown = with_grown_lengths(&condition, font_growth(settings));
+        if now.as_ref() != Some(&*last.borrow()) || *last.borrow() == grown {
+            return;
+        }
+        if let Ok(condition) = adw::BreakpointCondition::parse(&grown) {
+            last.replace(condition.to_str());
+            breakpoint.set_condition(Some(&condition));
+        }
+    };
+    let settings = owner.settings();
+    fit(breakpoint, &settings);
+    let breakpoint = breakpoint.downgrade();
+    settings.connect_closure(
+        "notify::gtk-font-name",
+        false,
+        glib::closure_local!(
+            #[watch]
+            owner,
+            move |settings: &gtk::Settings, _: &glib::ParamSpec| {
+                let _ = owner;
+                if let Some(breakpoint) = breakpoint.upgrade() {
+                    fit(&breakpoint, settings);
+                }
+            }
+        ),
+    );
+}
+
+/// How much larger than drawn for the interface font is, 1 for a smaller one.
+fn font_growth(settings: &gtk::Settings) -> f64 {
+    let points = settings.gtk_font_name().map_or(0, |name| {
+        gtk::pango::FontDescription::from_string(&name).size()
+    });
+    (f64::from(points) / f64::from(gtk::pango::SCALE) / DRAWN_FOR_POINTS).max(1.0)
+}
+
+/// `condition` with each length in `sp` times `growth`.
+fn with_grown_lengths(condition: &str, growth: f64) -> String {
+    let mut grown = String::with_capacity(condition.len());
+    let mut rest = condition;
+    while let Some(unit) = rest.find("sp") {
+        let (before, after) = rest.split_at(unit);
+        let words = before.trim_end_matches(|it: char| it.is_ascii_digit() || it == '.');
+        grown.push_str(words);
+        // "aspect-ratio" has the letters of the unit and no number before them.
+        match before[words.len()..].parse::<f64>() {
+            Ok(length) => grown.push_str(&(length * growth).round().to_string()),
+            Err(_) => grown.push_str(&before[words.len()..]),
+        }
+        grown.push_str("sp");
+        rest = &after["sp".len()..];
+    }
+    grown + rest
+}
+
 /// Give the focus back after each change of `owner`'s breakpoint.
 ///
 /// libadwaita up to 1.10 hides the content for a frame then, which loses the
@@ -134,7 +210,7 @@ fn keep_focus(owner: &gtk::Widget) {
             {
                 return glib::ControlFlow::Continue;
             }
-            if focus.is_mapped()
+            if holds_keyboard(&focus)
                 && focus.is_ancestor(&bin)
                 && let Some(root) = focus.root()
             {
@@ -151,6 +227,26 @@ fn keep_focus(owner: &gtk::Widget) {
     });
     // After the program's own handlers, which may move the focus.
     owner.connect_closure("notify::current-breakpoint", true, changed);
+}
+
+/// Whether `focus` is on screen, or in a row its list only scrolled out of view,
+/// which GTK unmaps and leaves with the keyboard.
+fn holds_keyboard(focus: &gtk::Widget) -> bool {
+    if focus.is_mapped() {
+        return true;
+    }
+    let mut shown = focus.clone();
+    while let Some(parent) = shown.parent() {
+        if parent.is::<gtk::ListBase>() {
+            return focus.is_visible() && parent.is_mapped();
+        }
+        // Hidden inside the row, by a stack or a revealer.
+        if !shown.is_child_visible() {
+            return false;
+        }
+        shown = parent;
+    }
+    false
 }
 
 /// Keep the bin of `owner` for the widgets it is left with a pointer to.
@@ -321,6 +417,45 @@ mod tests {
         assert_eq!(finalized.get(), 25);
     }
 
+    #[test]
+    fn only_text_lengths_grow() {
+        for (condition, grown) in [
+            ("max-width: 860sp", "max-width: 1290sp"),
+            (
+                "(min-width: 500px) and (max-height: 300sp)",
+                "(min-width: 500px) and (max-height: 450sp)",
+            ),
+            ("min-aspect-ratio: 4/3", "min-aspect-ratio: 4/3"),
+        ] {
+            assert_eq!(with_grown_lengths(condition, 1.5), grown);
+        }
+    }
+
+    /// The desktop's text size, in a window already open.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn larger_font_folds_sooner() {
+        init();
+        let settings = gtk::Settings::default().expect("a display");
+        settings.set_gtk_font_name(Some("Sans 10"));
+        let window = adw::Window::new();
+        let condition = adw::BreakpointCondition::parse("max-width: 500sp").expect("valid");
+        let breakpoint = adw::Breakpoint::new(condition);
+        add(&window, breakpoint.clone());
+        let shown = || breakpoint.condition().expect("kept").to_str();
+        assert_eq!(shown(), "max-width: 500sp");
+        settings.set_gtk_font_name(Some("Sans 22"));
+        assert_eq!(shown(), "max-width: 1000sp");
+        settings.set_gtk_font_name(Some("Sans 10"));
+        assert_eq!(shown(), "max-width: 500sp");
+        let own = adw::BreakpointCondition::parse("max-width: 700px").expect("valid");
+        breakpoint.set_condition(Some(&own));
+        settings.set_gtk_font_name(Some("Sans 22"));
+        assert_eq!(shown(), "max-width: 700px", "set by the program since");
+        settings.set_gtk_font_name(Some("Sans 10"));
+        window.destroy();
+    }
+
     #[gtk::test]
     #[ignore = "needs a display"]
     fn a_breakpoint_the_program_keeps_stays() {
@@ -466,6 +601,82 @@ mod tests {
         });
         resize(&window, 400);
         assert_eq!(gtk::prelude::RootExt::focus(&window), Some(other));
+        window.destroy();
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn scrolled_out_row_keeps_focus() {
+        init();
+        let names: Vec<String> = (0..200).map(|row| row.to_string()).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let factory = gtk::SignalListItemFactory::new();
+        factory.connect_setup(|_, item| {
+            let item = item.downcast_ref::<gtk::ListItem>().expect("a list item");
+            item.set_child(Some(&gtk::Label::new(Some("row"))));
+        });
+        let model = gtk::SingleSelection::new(Some(gtk::StringList::new(&names)));
+        let list = gtk::ListView::new(Some(model), Some(factory));
+        let scroller = gtk::ScrolledWindow::builder().child(&list).build();
+        let window = adw::Window::builder()
+            .content(&scroller)
+            .default_width(700)
+            .default_height(300)
+            .width_request(300)
+            .height_request(200)
+            .build();
+        let condition = adw::BreakpointCondition::parse("max-width: 500px").expect("valid");
+        add(&window, adw::Breakpoint::new(condition));
+        window.present();
+        pump();
+        list.grab_focus();
+        let row = gtk::prelude::RootExt::focus(&window).expect("a focused row");
+        let adjustment = scroller.vadjustment();
+        adjustment.set_value(adjustment.upper() / 2.0);
+        pump();
+        assert!(!row.is_mapped(), "the row is out of view");
+        let place = adjustment.value();
+        for width in [400, 700] {
+            resize(&window, width);
+            assert_eq!(
+                gtk::prelude::RootExt::focus(&window).as_ref(),
+                Some(&row),
+                "the focus moved at {width}"
+            );
+            assert!(
+                (adjustment.value() - place).abs() < 1.0,
+                "the list scrolled at {width}"
+            );
+        }
+        window.destroy();
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn hidden_page_in_row_loses_focus() {
+        init();
+        let pages = [(); 2].map(|()| gtk::Entry::new());
+        let stack = gtk::Stack::new();
+        for page in &pages {
+            stack.add_child(page);
+        }
+        let factory = gtk::SignalListItemFactory::new();
+        factory.connect_setup({
+            let stack = stack.clone();
+            move |_, item| {
+                let item = item.downcast_ref::<gtk::ListItem>().expect("a list item");
+                item.set_child(Some(&stack));
+            }
+        });
+        let model = gtk::NoSelection::new(Some(gtk::StringList::new(&["row"])));
+        let list = gtk::ListView::new(Some(model), Some(factory));
+        let window = gtk::Window::builder().child(&list).build();
+        window.present();
+        pump();
+        assert!(holds_keyboard(pages[0].upcast_ref()));
+        stack.set_visible_child(&pages[1]);
+        pump();
+        assert!(!holds_keyboard(pages[0].upcast_ref()));
         window.destroy();
     }
 

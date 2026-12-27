@@ -10,6 +10,7 @@
 
 use crate::widget_tree::{children, descendants, subtree};
 use adw::prelude::*;
+use gtk::gdk;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -60,6 +61,7 @@ pub fn build(builder: adw::builders::ComboRowBuilder) -> adw::ComboRow {
         }
     });
     focus_chosen_item_on_open(&row, |row| row.selected());
+    search_without_accents(&row, |row| (row.expression(), row.search_match_mode()));
     row
 }
 
@@ -91,6 +93,9 @@ pub fn build_drop_down(builder: gtk::builders::DropDownBuilder) -> gtk::DropDown
         }
     });
     focus_chosen_item_on_open(&dropdown, gtk::DropDown::selected);
+    search_without_accents(&dropdown, |dropdown| {
+        (dropdown.expression(), dropdown.search_match_mode())
+    });
     dropdown
 }
 
@@ -110,9 +115,6 @@ pub fn from_strings(labels: &[&str]) -> gtk::DropDown {
 #[must_use]
 pub fn named_drop_down(builder: gtk::builders::DropDownBuilder, name: &str) -> gtk::DropDown {
     let dropdown = build_drop_down(builder);
-    // GTK names the drop-down, and through it its button, after the item the
-    // button shows, by a labelled-by relation that outranks any label.
-    dropdown.reset_relation(gtk::AccessibleRelation::LabelledBy);
     let field: Rc<str> = name.into();
     // The shown text also changes when a property the expression reads
     // changes on the chosen item, which neither notify below reports.
@@ -158,21 +160,13 @@ pub fn named_drop_down(builder: gtk::builders::DropDownBuilder, name: &str) -> g
 fn label_with_choice(dropdown: &gtk::DropDown, name: &str) {
     let shown = dropdown
         .selected_item()
-        .and_then(|item| match dropdown.expression() {
-            Some(expression) => expression
-                .evaluate(Some(&item))
-                .and_then(|value| value.get::<Option<String>>().ok().flatten()),
-            None => item
-                .downcast::<gtk::StringObject>()
-                .ok()
-                .map(|choice| choice.string().into()),
-        })
+        .and_then(|item| choice_text(&item, dropdown.expression().as_ref()))
         .filter(|shown| !shown.is_empty());
     let label = match shown {
         Some(shown) => format!("{name}: {shown}"),
         None => name.to_owned(),
     };
-    dropdown.update_property(&[gtk::accessible::Property::Label(&label)]);
+    crate::accessible::name(dropdown, &label);
 }
 
 /// The widest a choice in the open list grows before it wraps, in characters.
@@ -272,6 +266,11 @@ fn first_dressing(
     })
 }
 
+/// A choice this short is never cut: the row's title wraps instead.
+const VALUE_WHOLE_CHARS: usize = 12;
+/// The room, in characters, a longer choice keeps before it.
+const VALUE_LEAST_CHARS: i32 = 12;
+
 /// Take a label of `AdwComboRow`'s factory, which ellipsizes at 20 characters,
 /// and let it show its whole text; any other label is left as it is.
 fn show_whole(label: &gtk::Label) {
@@ -279,35 +278,73 @@ fn show_whole(label: &gtk::Label) {
         return;
     }
     label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    label.set_has_tooltip(true);
-    label.connect_query_tooltip(|label, _, _, _, tooltip| {
-        let cut = label.layout().is_ellipsized();
-        if cut {
-            tooltip.set_text(Some(&label.text()));
-        }
-        cut
-    });
     fit_where_shown(label);
     label.connect_root_notify(fit_where_shown);
+    label.connect_label_notify(fit_where_shown);
+}
+
+/// Say the whole choice in the tooltip of `row` while the row cuts it: the few
+/// letters left of it are too small to point at. A row with a tooltip of its own
+/// shows that one beside them.
+fn tell_cut_choice(row: &adw::ComboRow) {
+    if crate::tooltip::area_tips(row.upcast_ref()).is_some() {
+        return;
+    }
+    crate::tooltip::set_area_tips(row, |row, x, y| {
+        let cut = descendants(row)
+            .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+            .filter(|label| {
+                // The row draws its choice in a list; the title is outside it.
+                label
+                    .ancestor(gtk::ListView::static_type())
+                    .is_some_and(|list| list.is_ancestor(row))
+            })
+            .find(|label| label.is_mapped() && label.layout().is_ellipsized())?;
+        if !row.has_tooltip() {
+            let whole_row = gdk::Rectangle::new(0, 0, row.width(), row.height());
+            return Some((cut.text().into(), whole_row));
+        }
+        let bounds = cut.compute_bounds(row)?;
+        let choice = gdk::Rectangle::new(
+            bounds.x() as i32,
+            bounds.y() as i32,
+            bounds.width() as i32,
+            bounds.height() as i32,
+        );
+        choice
+            .contains_point(x as i32, y as i32)
+            .then(|| (cut.text().into(), choice))
+    });
 }
 
 /// Wrapped in the open list, one line on the row: the same factory draws both.
 /// The list is the popover inside the row, not one the row itself sits in.
 fn fit_where_shown(label: &gtk::Label) {
-    let in_list = match (
-        label.ancestor(gtk::Popover::static_type()),
-        label.ancestor(adw::ComboRow::static_type()),
-    ) {
-        (Some(popover), Some(row)) => popover.is_ancestor(&row),
+    let row = label
+        .ancestor(adw::ComboRow::static_type())
+        .and_downcast::<adw::ComboRow>();
+    let in_list = match (label.ancestor(gtk::Popover::static_type()), &row) {
+        (Some(popover), Some(row)) => popover.is_ancestor(row),
         _ => false,
     };
     label.set_wrap(in_list);
     if in_list {
         label.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        label.set_width_chars(-1);
         label.set_max_width_chars(LIST_WRAP_CHARS);
     } else {
-        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let short = label.text().chars().count() <= VALUE_WHOLE_CHARS;
+        let (cut, least) = if short {
+            (gtk::pango::EllipsizeMode::None, -1)
+        } else {
+            (gtk::pango::EllipsizeMode::End, VALUE_LEAST_CHARS)
+        };
+        label.set_ellipsize(cut);
+        label.set_width_chars(least);
         label.set_max_width_chars(-1);
+        if let Some(row) = row {
+            tell_cut_choice(&row);
+        }
     }
 }
 
@@ -323,6 +360,9 @@ fn focus_chosen_item_on_open<W: IsA<gtk::Widget>>(owner: &W, selected: fn(&W) ->
         let Some(owner) = owner.upgrade() else {
             return;
         };
+        if owner.is_mapped() && !popover.is_mapped() {
+            show_refused_popup(popover);
+        }
         let chosen = selected(&owner);
         if chosen != gtk::INVALID_LIST_POSITION
             && let Some(list) = first_descendant::<gtk::ListView>(popover.upcast_ref())
@@ -337,6 +377,114 @@ fn focus_chosen_item_on_open<W: IsA<gtk::Widget>>(owner: &W, selected: fn(&W) ->
             list.scroll_to(chosen, flags, None);
         }
     });
+}
+
+/// Let the list's search find a choice by its letters without their accents,
+/// and search also the strings of an owner without an expression, for which GTK
+/// and libadwaita go on listing every choice.
+fn search_without_accents<W: IsA<gtk::Widget>>(
+    owner: &W,
+    searched: fn(&W) -> (Option<gtk::Expression>, gtk::StringFilterMatchMode),
+) {
+    let Some(popover) = first_descendant::<gtk::Popover>(owner.upcast_ref()) else {
+        return;
+    };
+    let Some(search) = first_descendant::<gtk::SearchEntry>(popover.upcast_ref()) else {
+        return;
+    };
+    let owner = owner.downgrade();
+    let own = RefCell::new(None::<gtk::StringFilter>);
+    // After the owner's own handler, which filters by the text as typed.
+    search.connect_search_changed(move |search| {
+        let Some(owner) = owner.upgrade() else {
+            return;
+        };
+        let Some(choices) = first_descendant::<gtk::Popover>(owner.upcast_ref())
+            .and_then(|popover| first_descendant::<gtk::ListView>(popover.upcast_ref()))
+            .and_then(|list| list.model())
+            .and_downcast::<gtk::SingleSelection>()
+            .and_then(|selection| selection.model())
+            .and_downcast::<gtk::FilterListModel>()
+        else {
+            return;
+        };
+        let (expression, match_mode) = searched(&owner);
+        let first = choices.model().and_then(|all| all.item(0));
+        if expression.is_none() && !first.is_some_and(|choice| choice.is::<gtk::StringObject>()) {
+            return;
+        }
+        let typed = plain_letters(&search.text());
+        // The owner puts in a filter of its own when what it searches changes.
+        // Kept otherwise, a longer search without accents goes on from what the
+        // last one found.
+        if let Some(filter) = &*own.borrow()
+            && choices.filter().as_ref() == Some(filter.upcast_ref())
+        {
+            filter.set_search(Some(&typed));
+            return;
+        }
+        let plain = gtk::ClosureExpression::with_callback(gtk::Expression::NONE, move |values| {
+            let choice = values.first().and_then(|item| item.get().ok());
+            choice
+                .and_then(|choice| choice_text(&choice, expression.as_ref()))
+                .map(|text| plain_letters(&text))
+                .unwrap_or_default()
+        });
+        // A string filter, which the owner clears before it reads the
+        // position of the choice picked.
+        let filter = gtk::StringFilter::new(Some(plain));
+        filter.set_match_mode(match_mode);
+        filter.set_search(Some(&typed));
+        choices.set_filter(Some(&filter));
+        own.replace(Some(filter));
+    });
+}
+
+/// The text of the choice `item`: what `expression` gives for it, else a
+/// [`gtk::StringObject`]'s string.
+fn choice_text(item: &gtk::glib::Object, expression: Option<&gtk::Expression>) -> Option<String> {
+    match expression {
+        Some(expression) => expression
+            .evaluate(Some(item))
+            .and_then(|value| value.get::<Option<String>>().ok().flatten()),
+        None => item
+            .downcast_ref::<gtk::StringObject>()
+            .map(|choice| choice.string().into()),
+    }
+}
+
+/// `text` without its accents; the filter itself ignores case.
+fn plain_letters(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_owned();
+    }
+    gtk::glib::normalize(text, gtk::glib::NormalizeMode::Default)
+        .chars()
+        .filter(|character| !('\u{300}'..='\u{36f}').contains(character))
+        .collect()
+}
+
+/// Close the other open popups and show `popover`, which GDK refused.
+///
+/// GDK refuses a popup that takes the grab while one it does not hang from is
+/// open, and keeps the grab it took for it: no window of the program answers a
+/// click after that. A press outside closes the first popup by itself; a
+/// screen reader opens the second one with the first still up.
+fn show_refused_popup(popover: &gtk::Popover) {
+    let others: Vec<gtk::Popover> = gtk::Window::list_toplevels()
+        .iter()
+        .flat_map(subtree)
+        .filter_map(|widget| widget.downcast::<gtk::Popover>().ok())
+        .filter(|other| other.is_mapped() && other.is_autohide() && !popover.is_ancestor(other))
+        .collect();
+    if others.is_empty() {
+        return;
+    }
+    for other in others {
+        other.popdown();
+    }
+    popover.map();
+    popover.child_focus(gtk::DirectionType::TabForward);
 }
 
 fn first_descendant<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
@@ -457,6 +605,64 @@ mod tests {
         });
     }
 
+    /// A narrow row gives its choice room to be read before the title takes it,
+    /// and a longer choice is said whole by the row's tooltip.
+    #[test]
+    fn narrow_row_keeps_choice_readable() {
+        big_testkit::harness::require_gtk_test(|| {
+            let long = "Follow the system's appearance";
+            let row = choice_row("A title long enough to fill a narrow row", &[long, "Dark"]);
+            let list = gtk::ListBox::new();
+            list.append(&row);
+            let window = gtk::Window::builder()
+                .child(&list)
+                .default_width(300)
+                .build();
+            window.present();
+            let shown = || {
+                descendants(&row)
+                    .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+                    .find(|label| label.width() > 0 && label.text() == row_choice(&row))
+            };
+            assert!(big_testkit::harness::pump_until(|| shown().is_some()));
+            let label = shown().expect("the row shows its choice");
+            let told = || {
+                let tips = crate::tooltip::area_tips(row.upcast_ref())?;
+                tips(row.upcast_ref(), 0.0, 0.0).map(|(text, _)| text)
+            };
+            assert_eq!(told().as_deref(), Some(long));
+            row.set_tooltip_text(Some("Used by every window"));
+            assert_eq!(told(), None, "the row's own away from the choice");
+            let tips = crate::tooltip::area_tips(row.upcast_ref()).expect("tips");
+            let middle = label.compute_bounds(&row).expect("in the row").center();
+            let (text, _) = tips(row.upcast_ref(), middle.x().into(), middle.y().into())
+                .expect("the choice over it");
+            assert_eq!(text, long);
+            row.set_tooltip_text(None);
+            let (_, whole) = label.create_pango_layout(Some(long)).pixel_extents();
+            assert!(label.width() * 3 > whole.width(), "{}", label.width());
+            row.set_selected(1);
+            assert!(big_testkit::harness::pump_until(
+                || shown().is_some_and(|label| !label.layout().is_ellipsized())
+            ));
+            assert_eq!(told(), None, "a whole choice needs no tooltip");
+            crate::tooltip::set_area_tips(&row, |_, _, _| {
+                Some(("Help".to_owned(), gdk::Rectangle::new(0, 0, 1, 1)))
+            });
+            row.set_selected(0);
+            assert!(big_testkit::harness::pump_until(|| shown().is_some()));
+            assert_eq!(told().as_deref(), Some("Help"), "the program's own stay");
+            window.destroy();
+        });
+    }
+
+    fn row_choice(row: &adw::ComboRow) -> gtk::glib::GString {
+        row.selected_item()
+            .and_downcast::<gtk::StringObject>()
+            .expect("a chosen item")
+            .string()
+    }
+
     #[test]
     fn drop_down_names_its_choices() {
         big_testkit::harness::require_gtk_test(|| {
@@ -479,6 +685,141 @@ mod tests {
                 assert_named(&list, &[c"Light", c"Dark"]);
                 window.destroy();
             }
+        });
+    }
+
+    /// A search finds a choice by its words without their accents, also when no
+    /// expression was given, and the choice picked from it is the one chosen.
+    #[test]
+    fn search_finds_choice_without_accents() {
+        big_testkit::harness::require_gtk_test(|| {
+            let cities = ["Belém", "Santos", "São Paulo", "São Luís"];
+            let model = gtk::StringList::new(&cities);
+            let row = build(adw::ComboRow::builder().model(&model).enable_search(true));
+            let dropdown = build_drop_down(
+                gtk::DropDown::builder()
+                    .model(&model)
+                    .enable_search(true)
+                    .search_match_mode(gtk::StringFilterMatchMode::Substring)
+                    .expression(gtk::PropertyExpression::new(
+                        gtk::StringObject::static_type(),
+                        gtk::Expression::NONE,
+                        "string",
+                    )),
+            );
+            let content = gtk::ListBox::new();
+            content.append(&row);
+            content.append(&dropdown);
+            let window = gtk::Window::builder().child(&content).build();
+            window.present();
+            for (owner, typed, found, city) in [
+                (row.upcast_ref::<gtk::Widget>(), "SAO", 2, 2),
+                (dropdown.upcast_ref(), "luis", 1, 3),
+                (dropdown.upcast_ref(), "são p", 1, 2),
+            ] {
+                let popup = first_descendant::<gtk::Popover>(owner).expect("popup");
+                popup.popup();
+                let search = first_descendant::<gtk::SearchEntry>(owner).expect("search");
+                let list = first_descendant::<gtk::ListView>(popup.upcast_ref()).expect("list");
+                let shown = || list.model().map_or(0, |model| model.n_items());
+                search.set_text(typed);
+                assert!(
+                    big_testkit::harness::pump_until(|| shown() == found),
+                    "{typed}: {}",
+                    shown()
+                );
+                list.emit_by_name::<()>("activate", &[&0_u32]);
+                let chosen = owner.property::<u32>("selected");
+                assert_eq!(chosen, city, "{typed}");
+                assert!(big_testkit::harness::pump_until(|| shown() == 4));
+            }
+
+            // A new expression applies to the next search.
+            row.set_expression(Some(gtk::ConstantExpression::new("Olá")));
+            dropdown.set_expression(Some(gtk::ConstantExpression::new("Olá")));
+            for owner in [row.upcast_ref::<gtk::Widget>(), dropdown.upcast_ref()] {
+                let popup = first_descendant::<gtk::Popover>(owner).expect("popup");
+                popup.popup();
+                let search = first_descendant::<gtk::SearchEntry>(owner).expect("search");
+                let list = first_descendant::<gtk::ListView>(popup.upcast_ref()).expect("list");
+                let shown = || list.model().map_or(0, |model| model.n_items());
+                for (typed, found) in [("luis", 0), ("ola", 4)] {
+                    search.set_text(typed);
+                    assert!(
+                        big_testkit::harness::pump_until(|| shown() == found),
+                        "{typed}: {}",
+                        shown()
+                    );
+                }
+                popup.popdown();
+            }
+            window.destroy();
+        });
+    }
+
+    /// Choices no expression reads stay listed whatever is typed.
+    #[test]
+    fn unreadable_choices_stay_listed() {
+        big_testkit::harness::require_gtk_test(|| {
+            let choices = [1.0, 2.0].map(|value| gtk::Adjustment::builder().value(value).build());
+            let choices = gtk::gio::ListStore::from_iter(choices);
+            let row = build(adw::ComboRow::builder().model(&choices).enable_search(true));
+            let window = gtk::Window::builder().child(&row).build();
+            window.present();
+            let popup = first_descendant::<gtk::Popover>(row.upcast_ref()).expect("popup");
+            popup.popup();
+            let search = first_descendant::<gtk::SearchEntry>(popup.upcast_ref()).expect("search");
+            let searched = Rc::new(std::cell::Cell::new(false));
+            let heard = Rc::clone(&searched);
+            search.connect_search_changed(move |_| heard.set(true));
+            search.set_text("a");
+            assert!(big_testkit::harness::pump_until(|| searched.get()));
+            let list = first_descendant::<gtk::ListView>(popup.upcast_ref()).expect("list");
+            assert_eq!(list.model().map_or(0, |model| model.n_items()), 2);
+            window.destroy();
+        });
+    }
+
+    /// A drop-down a screen reader opens while another one is open takes its
+    /// place, in the same window and in another one.
+    #[test]
+    fn second_popup_replaces_the_first() {
+        big_testkit::harness::require_gtk_test(|| {
+            let first = from_strings(&["Light", "Dark"]);
+            let second = from_strings(&["Left", "Right"]);
+            let row = choice_row("Corner", &["Round", "Square"]);
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            content.append(&first);
+            content.append(&second);
+            let group = adw::PreferencesGroup::new();
+            group.add(&row);
+            content.append(&group);
+            let window = gtk::Window::builder().child(&content).build();
+            window.present();
+            big_testkit::harness::pump();
+            let popup = |owner: &gtk::Widget| {
+                first_descendant::<gtk::Popover>(owner).expect("the owner's popup")
+            };
+            let mut before: Option<gtk::Popover> = None;
+            for owner in [
+                first.upcast_ref::<gtk::Widget>(),
+                second.upcast_ref(),
+                row.upcast_ref(),
+            ] {
+                let popup = popup(owner);
+                let maps = big_testkit::harness::count_maps(&popup);
+                if let Some(before) = &before {
+                    assert!(before.is_mapped(), "still open under {owner:?}");
+                }
+                owner.activate();
+                assert!(
+                    big_testkit::harness::pump_until(|| maps.get() > 0),
+                    "{owner:?}"
+                );
+                assert!(before.is_none_or(|before| !before.is_visible()));
+                before = Some(popup);
+            }
+            window.destroy();
         });
     }
 

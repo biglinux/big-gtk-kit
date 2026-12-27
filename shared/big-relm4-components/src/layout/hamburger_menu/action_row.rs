@@ -72,6 +72,15 @@ pub(super) fn build_action_menu_row(
             let _ = activate_detailed_action(&action_context, &action);
         }
     });
+    // The row runs its action itself: the popover's refresh finds no name on it.
+    if item.accel.is_none() {
+        let action = item.action.clone();
+        row.connect_map(move |row| {
+            if let Some(application) = application_of(row) {
+                show_application_accelerator(row, &action, &application);
+            }
+        });
+    }
     row
 }
 
@@ -316,11 +325,7 @@ pub(super) fn install_menu_accelerator_refresh(popover: &gtk::Popover, stack: &g
         let Some(stack) = weak_stack.upgrade() else {
             return;
         };
-        let Some(application) = popover
-            .root()
-            .and_downcast::<gtk::Window>()
-            .and_then(|window| window.application())
-        else {
+        let Some(application) = application_of(popover) else {
             return;
         };
         refresh_action_row_accelerators(stack.upcast_ref(), &application);
@@ -336,10 +341,16 @@ pub(super) fn install_menu_accelerator_refresh(popover: &gtk::Popover, stack: &g
     });
 }
 
+/// The application of the window `widget` is in.
+fn application_of(widget: &impl IsA<gtk::Widget>) -> Option<gtk::Application> {
+    widget
+        .root()
+        .and_downcast::<gtk::Window>()
+        .and_then(|window| window.application())
+}
+
 /// Show and name the application's primary accelerator on each action row
-/// under `widget`, as `GtkModelButton` does: one key, while the application
-/// may bind several, two of them under one name (Return and KP_Enter are both
-/// "Enter"). A row with its model's own accel keeps it.
+/// under `widget`. A row with its model's own accel keeps it.
 pub(super) fn refresh_action_row_accelerators(
     widget: &gtk::Widget,
     application: &gtk::Application,
@@ -357,26 +368,38 @@ pub(super) fn refresh_action_row_accelerators(
         ) else {
             continue;
         };
-        let primary = application
-            .accels_for_action(&detailed_action)
-            .into_iter()
-            .find_map(|accelerator| gtk::accelerator_parse(&accelerator));
-        match primary {
-            Some((key, modifiers)) => {
-                button.update_property(&[gtk::accessible::Property::KeyShortcuts(
-                    &gtk::accelerator_get_accessible_label(key.into_glib(), modifiers),
-                )])
-            }
-            None => button.reset_property(gtk::AccessibleProperty::KeyShortcuts),
+        show_application_accelerator(&button, &detailed_action, application);
+    }
+}
+
+/// Show and name on `button` the application's primary accelerator for
+/// `detailed_action`, as `GtkModelButton` does: one key, while the application
+/// may bind several, two of them under one name (Return and KP_Enter are both
+/// "Enter").
+fn show_application_accelerator(
+    button: &gtk::Button,
+    detailed_action: &str,
+    application: &gtk::Application,
+) {
+    let primary = application
+        .accels_for_action(detailed_action)
+        .into_iter()
+        .find_map(|accelerator| gtk::accelerator_parse(&accelerator));
+    match primary {
+        Some((key, modifiers)) => {
+            button.update_property(&[gtk::accessible::Property::KeyShortcuts(
+                &gtk::accelerator_get_accessible_label(key.into_glib(), modifiers),
+            )])
         }
-        if let Some(shortcut) = descendant_action_accelerator(button.upcast_ref()) {
-            shortcut.set_visible(primary.is_some());
-            shortcut.set_label(
-                &primary
-                    .map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers))
-                    .unwrap_or_default(),
-            );
-        }
+        None => button.reset_property(gtk::AccessibleProperty::KeyShortcuts),
+    }
+    if let Some(shortcut) = descendant_action_accelerator(button.upcast_ref()) {
+        shortcut.set_visible(primary.is_some());
+        shortcut.set_label(
+            &primary
+                .map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers))
+                .unwrap_or_default(),
+        );
     }
 }
 

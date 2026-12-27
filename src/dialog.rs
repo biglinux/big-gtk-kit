@@ -208,17 +208,22 @@ fn first_field(dialog: &adw::Dialog) -> Option<gtk::Widget> {
     })
 }
 
-/// Give the keyboard, at each map of `dialog`, to its field, else its default
-/// answer, else its first control that is not a destructive answer:
-/// libadwaita's own grab leaves a sheet asked again on the sheet around it,
-/// and takes the first answer, destructive or not.
+/// Give the keyboard, each time `dialog` opens, to the control its caller
+/// focused, else its field, else its default answer, else the answer its caller
+/// focused, else its first control. A destructive answer gives it to the one
+/// beside it.
+///
+/// It is given a frame after the map, when the sheet is open and a breakpoint
+/// of the content has been applied: a focus taken sooner never reaches a screen
+/// reader, and the breakpoint drops it. libadwaita gives one then too, except
+/// to a dialog that was once closed by force, as every alert is.
 pub(crate) fn focus_on_map(dialog: &impl IsA<adw::Dialog>) {
-    // The frames that take the focus again, for the opening that asked for them.
-    let retry: Rc<Cell<Option<gtk::TickCallbackId>>> = Rc::default();
+    // The frames that give the focus, for the opening that asked for them.
+    let waiting: Rc<Cell<Option<gtk::TickCallbackId>>> = Rc::default();
     let cancel = {
-        let retry = Rc::clone(&retry);
+        let waiting = Rc::clone(&waiting);
         move || {
-            if let Some(id) = retry.take() {
+            if let Some(id) = waiting.take() {
                 id.remove();
             }
         }
@@ -229,62 +234,144 @@ pub(crate) fn focus_on_map(dialog: &impl IsA<adw::Dialog>) {
     dialog.as_ref().connect_unmap(move |_| cancel_unmap());
     dialog.as_ref().connect_map(move |dialog| {
         cancel();
-        let field = dialog
+        let target = dialog
             .focus()
             .filter(|focus| !focus.is::<gtk::Button>())
-            .or_else(|| first_field(dialog));
-        if let Some(target) = field.or_else(|| dialog.default_widget()) {
-            target.grab_focus();
-            return;
-        }
-        dialog.grab_focus();
-        spare_destructive(dialog);
-        if dialog.focus().is_some() {
-            return;
-        }
-        // A sheet asked again has nothing focusable until it opens, so the grab
-        // lands on the sheet around it: taken again over the first frames of its
-        // opening, which draws them anyway.
-        let frames = Cell::new(0_u8);
-        let done = Rc::clone(&retry);
-        let id = dialog.add_tick_callback(move |dialog, _| {
-            dialog.grab_focus();
-            let tries = frames.get() + 1;
-            frames.set(tries);
-            let focused = dialog.focus().is_some();
-            if focused {
-                spare_destructive(dialog);
-            }
-            if focused || tries == 5 {
-                // Returning Break removes the callback: forget its id.
-                done.take();
-                return glib::ControlFlow::Break;
-            }
-            glib::ControlFlow::Continue
+            .or_else(|| first_field(dialog))
+            .or_else(|| {
+                let default = dialog.default_widget().filter(WidgetExt::is_sensitive)?;
+                if is_destructive(&default) {
+                    safe_answer_beside(&default)
+                } else {
+                    Some(default)
+                }
+            })
+            .or_else(|| {
+                dialog
+                    .focus()
+                    .filter(|answer| answer.is_sensitive() && !is_destructive(answer))
+            });
+        dialog.set_focus(target.as_ref());
+        let first = RefCell::new(FirstFocus {
+            target,
+            selection: None,
         });
-        retry.set(Some(id));
+        let frames = Cell::new(0_u8);
+        let done = Rc::clone(&waiting);
+        let id = dialog.add_tick_callback(move |dialog, _| {
+            let frame = frames.get() + 1;
+            frames.set(frame);
+            let is_settled = if frame == 1 {
+                first.borrow_mut().adopt_early(dialog);
+                false
+            } else {
+                first.borrow_mut().give(dialog) && frame > 2
+            };
+            if !is_settled && frame < 6 {
+                return glib::ControlFlow::Continue;
+            }
+            // Returning Break removes the callback: forget its id.
+            done.take();
+            glib::ControlFlow::Break
+        });
+        waiting.set(Some(id));
     });
 }
 
-/// Move the keyboard off a destructive answer to the first other answer beside
-/// it. With no other, libadwaita would take the destructive one back.
-fn spare_destructive(dialog: &adw::Dialog) {
-    let Some(focus) = dialog
-        .focus()
-        .filter(|focus| focus.has_css_class("destructive-action"))
-    else {
-        return;
-    };
-    let other = focus.parent().and_then(|answers| {
-        crate::widget_tree::children(&answers).find(|answer| {
-            answer.is::<gtk::Button>()
-                && answer.is_sensitive()
-                && !answer.has_css_class("destructive-action")
-        })
-    });
-    if let Some(other) = other {
-        other.grab_focus();
+/// What the keyboard goes to as a dialog opens.
+struct FirstFocus {
+    target: Option<gtk::Widget>,
+    /// What the caller selected in it, which the focus given later replaces
+    /// with the whole text.
+    selection: Option<(i32, i32)>,
+}
+
+impl FirstFocus {
+    /// Take up the focus the caller grabbed right after presenting `dialog`:
+    /// off a sheet not open yet, for libadwaita to give as it opens.
+    fn adopt_early(&mut self, dialog: &adw::Dialog) {
+        // A window that opens focuses its first control by itself.
+        if self.target.is_none() {
+            spare_destructive(dialog);
+        }
+        let Some(early) = focus_inside(dialog) else {
+            return;
+        };
+        self.selection = early
+            .dynamic_cast_ref::<gtk::Editable>()
+            .and_then(EditableExt::selection_bounds);
+        if !early.is_mapped()
+            && let Some(root) = dialog.root()
+        {
+            root.set_focus(gtk::Widget::NONE);
+            dialog.set_focus(Some(&early));
+        }
+        self.target = Some(early);
     }
+
+    /// Give the focus unless `dialog` holds it; whether it does now.
+    fn give(&mut self, dialog: &adw::Dialog) -> bool {
+        if focus_inside(dialog).is_none() {
+            if let Some(target) = &self.target {
+                if !target.is_mapped() {
+                    return false;
+                }
+                if !target.grab_focus() {
+                    self.target = None;
+                    dialog.set_focus(gtk::Widget::NONE);
+                }
+            }
+            if self.target.is_none() {
+                dialog.grab_focus();
+            }
+        }
+        if self.target.is_none() {
+            spare_destructive(dialog);
+        }
+        let Some(focus) = focus_inside(dialog) else {
+            return false;
+        };
+        if let Some((start, end)) = self.selection.take()
+            && self.target.as_ref() == Some(&focus)
+            && let Some(field) = focus.dynamic_cast_ref::<gtk::Editable>()
+        {
+            field.select_region(start, end);
+        }
+        true
+    }
+}
+
+/// The focus of `dialog`'s window while it is in the dialog's content, which
+/// the sheet around it is not.
+fn focus_inside(dialog: &adw::Dialog) -> Option<gtk::Widget> {
+    let content = dialog.child()?;
+    dialog
+        .root()?
+        .focus()
+        .filter(|focus| *focus == content || focus.is_ancestor(&content))
+}
+
+/// Move the keyboard off a destructive answer. With no other beside it,
+/// libadwaita would take the destructive one back.
+fn spare_destructive(dialog: &adw::Dialog) {
+    let safe = dialog
+        .focus()
+        .filter(is_destructive)
+        .and_then(|focus| safe_answer_beside(&focus));
+    if let Some(safe) = safe {
+        safe.grab_focus();
+    }
+}
+
+fn is_destructive(answer: &gtk::Widget) -> bool {
+    answer.has_css_class("destructive-action")
+}
+
+fn safe_answer_beside(destructive: &gtk::Widget) -> Option<gtk::Widget> {
+    let answers = destructive.parent()?;
+    crate::widget_tree::children(&answers).find(|answer| {
+        answer.is::<gtk::Button>() && answer.is_sensitive() && !is_destructive(answer)
+    })
 }
 
 /// Hand `dialog` to `give_back` once it has closed and left its window: at the
@@ -345,8 +432,9 @@ pub(crate) fn give_back_once_left<D: IsA<adw::Dialog> + IsA<gtk::Widget>>(
 ///
 /// Each opening as a sheet puts the focus on the field set as the dialog's
 /// focus, else on the first shown field that takes typing, else on the
-/// default widget; a button set as the focus is passed over, as libadwaita
-/// sets one itself.
+/// default widget while it can be pressed; a button set as the focus is passed
+/// over, as libadwaita sets one itself, and so is a `destructive-action` button
+/// with another beside it.
 ///
 /// Content sizes go through [`Self::set_content_width`],
 /// [`Self::set_content_height`] or [`Self::builder`]: [`present`](Self::present)
@@ -647,6 +735,166 @@ mod tests {
             shown.windows(2).all(|pair| pair[0] == pair[1]),
             "one dialog asked"
         );
+        window.destroy();
+        pump();
+    }
+
+    /// A default answer that destroys leaves the keyboard on the other one.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn destructive_default_never_focused() {
+        init();
+        install();
+        FREE.with_borrow_mut(Vec::clear);
+        let window = adw::Window::new();
+        window.present();
+        let keep = gtk::Button::with_label("Keep");
+        let delete = gtk::Button::with_label("Delete");
+        delete.add_css_class("destructive-action");
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        content.append(&delete);
+        content.append(&keep);
+        let dialog = Dialog::builder(Some(&window)).child(&content).build();
+        dialog.set_default_widget(Some(&delete));
+        let focused = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&focused);
+        let handler = window.connect_focus_widget_notify(move |window| {
+            seen.borrow_mut().extend(GtkWindowExt::focus(window));
+        });
+        dialog.present();
+        for _ in 0..10 {
+            pump();
+        }
+        assert!(GtkWindowExt::focus(&window).is_some_and(|focus| focus == keep));
+        assert!(!focused.borrow().contains(delete.upcast_ref()));
+        window.disconnect(handler);
+        window.destroy();
+        pump();
+    }
+
+    /// The answer the caller focused keeps the keyboard before a control that
+    /// comes first, at each opening of the dialog they share.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn focused_answer_keeps_the_keyboard() {
+        init();
+        install();
+        FREE.with_borrow_mut(Vec::clear);
+        let window = adw::Window::new();
+        window.present();
+        for round in 0..2 {
+            let forever = gtk::Switch::new();
+            let keep = gtk::Button::with_label("Keep");
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+            content.append(&forever);
+            content.append(&keep);
+            let dialog = Dialog::builder(Some(&window)).child(&content).build();
+            dialog.set_focus(Some(&keep));
+            dialog.present();
+            for _ in 0..10 {
+                pump();
+            }
+            assert!(
+                GtkWindowExt::focus(&window).is_some_and(|focus| focus == keep),
+                "round {round}"
+            );
+            dialog.close();
+            while dialog.parent().is_some() {
+                pump();
+            }
+            pump();
+        }
+        window.destroy();
+        pump();
+    }
+
+    /// What the caller selects in a field as the dialog opens stays selected, in
+    /// that field alone.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn early_selection_stays_in_its_field() {
+        init();
+        install();
+        FREE.with_borrow_mut(Vec::clear);
+        let window = adw::Window::new();
+        window.present();
+        for moves_on in [false, true] {
+            let [name, copy] = ["report.txt", "report copy.txt"]
+                .map(|text| gtk::Entry::builder().text(text).build());
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+            content.append(&name);
+            content.append(&copy);
+            let dialog = Dialog::builder(Some(&window)).child(&content).build();
+            dialog.present();
+            name.grab_focus();
+            name.select_region(0, 6);
+            if moves_on {
+                let (dialog, copy) = (dialog.dialog().clone(), copy.clone());
+                let frames = Cell::new(0);
+                dialog.add_tick_callback(move |_, _| {
+                    frames.set(frames.get() + 1);
+                    if frames.get() == 2 {
+                        copy.grab_focus();
+                        copy.select_region(7, 11);
+                    }
+                    glib::ControlFlow::from(frames.get() < 2)
+                });
+            }
+            for _ in 0..10 {
+                pump();
+            }
+            let (field, selected) = if moves_on {
+                (&copy, (7, 11))
+            } else {
+                (&name, (0, 6))
+            };
+            assert!(
+                GtkWindowExt::focus(&window).is_some_and(|focus| focus.is_ancestor(field)),
+                "{moves_on}"
+            );
+            assert_eq!(field.selection_bounds(), Some(selected), "{moves_on}");
+            dialog.close();
+            while dialog.parent().is_some() {
+                pump();
+            }
+            pump();
+        }
+        window.destroy();
+        pump();
+    }
+
+    /// A default answer that waits for a choice leaves the keyboard on the choice.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn waiting_default_is_passed_over() {
+        init();
+        install();
+        FREE.with_borrow_mut(Vec::clear);
+        let window = adw::Window::new();
+        window.present();
+        for round in 0..2 {
+            let choice = gtk::CheckButton::with_label("This one");
+            let go = gtk::Button::with_label("Go");
+            go.set_sensitive(false);
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+            content.append(&choice);
+            content.append(&go);
+            let dialog = Dialog::builder(Some(&window)).child(&content).build();
+            dialog.set_default_widget(Some(&go));
+            dialog.present();
+            for _ in 0..10 {
+                pump();
+            }
+            assert!(
+                GtkWindowExt::focus(&window).is_some_and(|focus| focus == choice),
+                "round {round}"
+            );
+            dialog.close();
+            while dialog.parent().is_some() {
+                pump();
+            }
+            pump();
+        }
         window.destroy();
         pump();
     }

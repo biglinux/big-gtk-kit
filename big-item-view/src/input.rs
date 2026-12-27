@@ -290,9 +290,15 @@ fn install_long_press(view: &ItemView) {
     view.add_controller(hold);
 }
 
-/// Ask for the menu of what lies at `(x, y)`.
+/// Ask for the menu of what lies at `(x, y)`. The arrows and a Shift range go
+/// on from the item it is of.
 fn ask_for_menu(view: &ItemView, x: f64, y: f64) {
-    let position = view.position_at(x, y).unwrap_or(gtk::INVALID_LIST_POSITION);
+    let position = view.position_at(x, y);
+    if position.is_some() {
+        view.imp().set_cursor(position);
+        view.imp().anchor.set(position);
+    }
+    let position = position.unwrap_or(gtk::INVALID_LIST_POSITION);
     view.emit_by_name::<()>("context-menu", &[&position, &x, &y]);
 }
 
@@ -312,6 +318,8 @@ fn primary_pressed(
     imp.pending.set(None);
     let pressed = position.and_then(|position| view.model()?.item(position));
     imp.press_item.set(pressed.as_ref());
+    imp.press_position.set(position);
+    imp.press_point.set((x, y));
     imp.press_disturbed.set(false);
     let Some(position) = position else {
         if !ctrl
@@ -417,20 +425,30 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
     disturbed |= imp.press_disturbed.replace(false);
     let pressed = imp.press_item.upgrade();
     imp.press_item.set(None);
-    let opens = |position: u32| {
-        !disturbed
-            || pressed.as_ref().is_some_and(|pressed| {
-                view.model().and_then(|model| model.item(position)).as_ref() == Some(pressed)
-            })
-    };
+    // A hand's tremor may slip off the item it pressed, which opens all the
+    // same; a press dragged further opens it only when released over it.
+    let (press_x, press_y) = imp.press_point.get();
+    let dragged = view.drag_check_threshold(press_x as i32, press_y as i32, x as i32, y as i32);
+    let opened = view
+        .position_at(x, y)
+        .filter(|position| {
+            pressed.is_some() && view.model().and_then(|model| model.item(*position)) == pressed
+        })
+        .or_else(|| {
+            // Unless something was laid over it since.
+            let pressed = imp
+                .press_position
+                .get()
+                .filter(|_| !disturbed && !dragged)?;
+            (view.position_at(press_x, press_y) == Some(pressed)).then_some(pressed)
+        });
     let (ctrl, shift) = modifiers(gesture);
     if imp.single_click.get()
         && !imp.toggle_selection.get()
         && n_press == 1
         && !ctrl
         && !shift
-        && let Some(position) = view.position_at(x, y)
-        && opens(position)
+        && let Some(position) = opened
         && !on_tick(view, position, x, y)
         && row_control_at(view, position, x, y).is_none()
         && item_control_at(view, position, x, y).is_none()
@@ -638,9 +656,10 @@ fn install_motion(view: &ItemView) {
 /// Scroll just enough for the item at `position` to be wholly on screen.
 pub(crate) fn bring_into_view(view: &ItemView, position: u32) {
     let imp = view.imp();
-    // Laid out for another number of items, the rectangle is one the next
-    // allocation moves, and the scroll would be lost with it.
-    if imp.metrics.borrow().n_items() != imp.n_items() {
+    // The next allocation moves the rectangle of a view laid out for another
+    // number of items, and applies an offset asked for earlier: the scroll
+    // would be lost with either.
+    if imp.metrics.borrow().n_items() != imp.n_items() || imp.offset_after_layout.get().is_some() {
         imp.reveal_after_layout.set(Some(position));
         return;
     }
@@ -707,15 +726,11 @@ fn move_cursor(view: &ItemView, step: Step, ctrl: bool, shift: bool) -> bool {
     if n == 0 {
         return false;
     }
-    // With no cursor the first arrow starts from the selected item, else the
-    // first. Starting on an item nobody chose (no cursor, or one only the
-    // focus placed), it takes that item; from a chosen one it walks on, and so
-    // it does where it selects nothing, the ring being on that item already.
-    let from = imp
-        .cursor
-        .get()
-        .or_else(|| first_selected(view))
-        .unwrap_or(0);
+    // Starting on an item nobody chose (no cursor, or one only the focus
+    // placed), the first arrow takes that item; from a chosen one it walks on,
+    // and so it does where it selects nothing, the ring being on that item
+    // already.
+    let from = keyboard_item(view).unwrap_or(0);
     let selects = (shift || !ctrl)
         && !view
             .model()
@@ -861,7 +876,7 @@ fn install_keys(view: &ItemView) {
                 glib::Propagation::Proceed
             };
         }
-        let cursor = view.cursor();
+        let cursor = keyboard_item(&view);
         match key {
             gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
                 if let Some(position) = cursor {
@@ -875,6 +890,7 @@ fn install_keys(view: &ItemView) {
             }
             gdk::Key::space if ctrl || view.imp().toggle_selection.get() => {
                 if let Some(position) = cursor {
+                    view.imp().set_cursor(cursor);
                     toggle(&view, position);
                     return glib::Propagation::Stop;
                 }
@@ -889,6 +905,7 @@ fn install_keys(view: &ItemView) {
             }
             gdk::Key::a | gdk::Key::A if ctrl => {
                 if let Some(model) = view.model() {
+                    view.imp().set_cursor(cursor);
                     if shift {
                         model.unselect_all();
                     } else {
@@ -904,8 +921,14 @@ fn install_keys(view: &ItemView) {
     view.add_controller(keys);
 }
 
+/// The item keys act on: the cursor's, or before the view had the keyboard, the
+/// first selected one.
+fn keyboard_item(view: &ItemView) -> Option<u32> {
+    view.cursor().or_else(|| first_selected(view))
+}
+
 fn emit_menu_at_cursor(view: &ItemView) {
-    let (position, x, y) = match view.cursor().and_then(|p| Some((p, view.item_rect(p)?))) {
+    let (position, x, y) = match keyboard_item(view).and_then(|p| Some((p, view.item_rect(p)?))) {
         Some((position, rect)) => (
             position,
             f64::from(rect.x() + rect.width() / 2.0),
@@ -1011,17 +1034,24 @@ fn install_focus(view: &ItemView) {
         let Some(view) = weak.upgrade() else {
             return;
         };
-        let imp = view.imp();
-        if imp.cursor.get().is_none() && imp.n_items() > 0 {
-            // The first selected item, or the first item: never selecting it.
-            imp.set_cursor(Some(first_selected(&view).unwrap_or(0)));
-            imp.cursor_unvisited.set(true);
+        if view.imp().cursor.get().is_none() {
+            place_unvisited_cursor(&view, 0);
         }
     });
     view.add_controller(focus);
 }
 
-fn first_selected(view: &ItemView) -> Option<u32> {
+/// Put the cursor where the keyboard starts: on the first selected item, else
+/// on the one at `place`, or the last before it, which it never selects.
+pub(crate) fn place_unvisited_cursor(view: &ItemView, place: u32) {
+    let imp = view.imp();
+    if let Some(last) = imp.n_items().checked_sub(1) {
+        imp.set_cursor(Some(first_selected(view).unwrap_or(place.min(last))));
+        imp.cursor_unvisited.set(true);
+    }
+}
+
+pub(crate) fn first_selected(view: &ItemView) -> Option<u32> {
     let model = view.model()?;
     gtk::BitsetIter::init_first(&model.selection()).map(|(_, first)| first)
 }

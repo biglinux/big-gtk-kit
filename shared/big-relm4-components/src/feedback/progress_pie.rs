@@ -44,6 +44,8 @@ mod imp {
     #[glib::object_subclass]
     impl ObjectSubclass for ProgressPie {
         const NAME: &'static str = "BigProgressPie";
+        // Each hosted module links its own copy of this crate into one process.
+        const ALLOW_NAME_CONFLICT: bool = true;
         type Type = super::ProgressPie;
         type ParentType = gtk::Widget;
 
