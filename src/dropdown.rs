@@ -754,8 +754,7 @@ mod tests {
         });
     }
 
-    /// A drop-down a screen reader opens while another one is open takes its
-    /// place, in the same window and in another one.
+    /// A screen reader opens a drop-down with another one still open.
     #[test]
     fn second_popup_replaces_the_first() {
         big_testkit::harness::require_gtk_test(|| {

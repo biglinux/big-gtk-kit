@@ -196,63 +196,41 @@ fn keep_focus(owner: &gtk::Widget) {
         let Some((bin, focus)) = hidden_focus(&owner) else {
             return;
         };
-        let Some(content) = bin.child() else {
-            return;
-        };
         let caret = focus
             .downcast_ref::<gtk::Text>()
             .map(|text| (text.selection_bound(), text.position()));
-        let (bin, focus) = (bin.downgrade(), focus.downgrade());
-        // A frame later the keys typed meanwhile would have gone elsewhere.
-        once_mapped(&content, move || {
-            let (Some(bin), Some(focus)) = (bin.upgrade(), focus.upgrade()) else {
-                return;
-            };
-            return_focus(&bin, &focus, caret);
-            // The layout to come takes it from a row out of view again.
-            if !focus.is_mapped() {
-                let focus = focus.downgrade();
-                bin.add_tick_callback(move |bin, _| {
-                    if let Some(focus) = focus.upgrade() {
-                        return_focus(bin, &focus, caret);
-                    }
-                    glib::ControlFlow::Break
-                });
+        let focus = focus.downgrade();
+        bin.add_tick_callback(move |bin, _| {
+            if bin
+                .child()
+                .is_some_and(|content| !content.is_child_visible())
+            {
+                return glib::ControlFlow::Continue;
             }
+            // Once libadwaita, which moves the focus forward as it shows the
+            // content, is done, and before the keys typed meanwhile.
+            let (bin, focus) = (bin.downgrade(), focus.clone());
+            glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                if let (Some(bin), Some(focus)) = (bin.upgrade(), focus.upgrade())
+                    && holds_keyboard(&focus)
+                    && focus.is_ancestor(&bin)
+                    && let Some(root) = focus.root()
+                {
+                    root.set_focus(Some(&focus));
+                    // A focus that lands on a text on its way selects all of it.
+                    if let (Some(text), Some((bound, position))) =
+                        (focus.downcast_ref::<gtk::Text>(), caret)
+                    {
+                        text.select_region(bound, position);
+                    }
+                }
+                glib::ControlFlow::Break
+            });
+            glib::ControlFlow::Break
         });
     });
     // After the program's own handlers, which may move the focus.
     owner.connect_closure("notify::current-breakpoint", true, changed);
-}
-
-/// Give the focus back to `focus` inside `bin`, a text with its selection too.
-fn return_focus(bin: &adw::BreakpointBin, focus: &gtk::Widget, caret: Option<(i32, i32)>) {
-    if holds_keyboard(focus)
-        && focus.is_ancestor(bin)
-        && let Some(root) = focus.root()
-    {
-        root.set_focus(Some(focus));
-        // A focus that lands on a text on its way selects all of it.
-        if let (Some(text), Some((bound, position))) = (focus.downcast_ref::<gtk::Text>(), caret) {
-            text.select_region(bound, position);
-        }
-    }
-}
-
-/// Call `mapped` the next time `widget` is mapped.
-fn once_mapped(widget: &gtk::Widget, mapped: impl FnOnce() + 'static) {
-    let pending = Rc::new(RefCell::new(None));
-    let handler = widget.connect_map({
-        let pending = Rc::clone(&pending);
-        move |widget| {
-            if let Some((handler, mapped)) = pending.take() {
-                widget.disconnect(handler);
-                let mapped: Box<dyn FnOnce()> = mapped;
-                mapped();
-            }
-        }
-    });
-    pending.replace(Some((handler, Box::new(mapped))));
 }
 
 /// Whether `focus` is on screen, or in a row its list only scrolled out of view,
@@ -561,6 +539,10 @@ mod tests {
         let text = gtk::Text::new();
         text.set_text("typed");
         content.append(&text);
+        // Room for a focus that wanders forward.
+        for _ in 0..2 {
+            content.append(&gtk::Text::new());
+        }
         let window = adw::Window::builder()
             .content(&content)
             .default_width(700)
@@ -613,13 +595,11 @@ mod tests {
         }
     }
 
-    /// The keys typed before the next frame go to the widget with the focus.
-    #[gtk::test]
-    #[ignore = "needs a display"]
-    fn focus_returns_with_the_content() {
-        init();
-        let (window, text) = narrowing_window(2);
-        let content = window.content().expect("the content");
+    /// The widget with the focus once the frame that maps `content` is over, which
+    /// gets the keys typed before the next one.
+    fn focus_after_each_map(
+        content: &impl IsA<gtk::Widget>,
+    ) -> Rc<RefCell<Vec<Option<gtk::Widget>>>> {
         let returned = Rc::new(RefCell::new(Vec::new()));
         content.connect_map({
             let returned = Rc::clone(&returned);
@@ -631,6 +611,15 @@ mod tests {
                 });
             }
         });
+        returned
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn focus_returns_with_the_content() {
+        init();
+        let (window, text) = narrowing_window(2);
+        let returned = focus_after_each_map(&window.content().expect("the content"));
         resize(&window, 400);
         assert_eq!(*returned.borrow(), [Some(text.upcast())]);
         window.destroy();
@@ -685,8 +674,14 @@ mod tests {
         pump();
         assert!(!row.is_mapped(), "the row is out of view");
         let place = adjustment.value();
+        let returned = focus_after_each_map(&scroller);
         for width in [400, 700] {
             resize(&window, width);
+            assert_eq!(
+                returned.take(),
+                [Some(row.clone())],
+                "the keys went elsewhere at {width}"
+            );
             assert_eq!(
                 gtk::prelude::RootExt::focus(&window).as_ref(),
                 Some(&row),
@@ -761,7 +756,7 @@ mod tests {
         add(&dialog, adw::Breakpoint::new(condition));
         dialog.present(Some(&window));
         pump();
-        texts[2].grab_focus();
+        texts[0].grab_focus();
         for width in [480, 700] {
             resize(&window, width);
             assert_eq!(
@@ -771,7 +766,7 @@ mod tests {
             );
             assert_eq!(
                 gtk::prelude::RootExt::focus(&window).as_ref(),
-                Some(texts[2].upcast_ref()),
+                Some(texts[0].upcast_ref()),
                 "the focus moved at {width}"
             );
         }

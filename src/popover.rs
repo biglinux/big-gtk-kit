@@ -16,7 +16,7 @@ type Show = unsafe extern "C" fn(*mut gtk::ffi::GtkWidget);
 static GTK_SHOW: OnceLock<Show> = OnceLock::new();
 
 thread_local! {
-    /// The popovers shown with the grab, closed ones until the next is shown.
+    /// The popovers shown with the grab; closed ones leave when the next is shown.
     static SHOWN: RefCell<Vec<glib::WeakRef<gtk::Popover>>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -25,10 +25,9 @@ thread_local! {
 ///
 /// GDK refuses a popup that takes the grab while one it does not hang from is
 /// open, and keeps the grab it took for it: no window of the program answers a
-/// click after that. A press outside closes the first popover by itself; a
-/// screen reader opens the second one with the first still up.
+/// click after that.
 pub(crate) fn install() {
-    // SAFETY: the class of a registered type is a `GtkWidgetClass`, alive for
+    // SAFETY: a `GtkPopoverClass` starts with a `GtkWidgetClass`, and lives for
     // the whole program since nothing releases the reference taken here. GTK
     // reads it on the main thread alone, where this runs.
     unsafe {
@@ -42,7 +41,7 @@ pub(crate) fn install() {
     }
 }
 
-/// `GtkPopover`'s `show`, which the subclasses that have their own call too.
+/// `GtkPopover`'s `show`; a subclass with its own chains up to it.
 unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
     // SAFETY: GTK shows a live popover through its own class.
     let popover: gtk::Popover = unsafe { from_glib_none(widget.cast::<gtk::ffi::GtkPopover>()) };
@@ -61,15 +60,13 @@ fn close_beside(popover: &gtk::Popover) {
         shown
             .iter()
             .filter_map(glib::WeakRef::upgrade)
-            .find(|it| it != popover && it.is_visible() && !popover.is_ancestor(it))
+            .find(|it| it.is_visible() && !popover.is_ancestor(it))
     }) {
-        other.popdown();
+        // `popdown` would close the menu both hang from too.
+        other.set_visible(false);
     }
     SHOWN.with_borrow_mut(|shown| {
-        shown.retain(|it| {
-            it.upgrade()
-                .is_some_and(|it| it != *popover && it.is_visible())
-        });
+        shown.retain(|it| it.upgrade().is_some_and(|it| it.is_visible()));
         shown.push(popover.downgrade());
     });
 }
@@ -106,8 +103,6 @@ mod tests {
     use super::*;
     use crate::testing::{pump, watch};
 
-    /// A popover opened from the keyboard or by a screen reader takes the
-    /// place of the open one, and one inside another leaves it open.
     #[gtk::test]
     #[ignore = "needs a display"]
     fn second_popover_closes_the_first() {
@@ -127,18 +122,23 @@ mod tests {
         pump();
         let first = popover_of(left.upcast_ref());
         let second = popover_of(right.upcast_ref());
-        let inside = popover_of(&second.child().expect("the entry"));
+        let inside = [(); 2].map(|()| popover_of(&second.child().expect("the entry")));
+        // As every menu does: closing what hangs from it by hand closes it too.
+        second.set_cascade_popdown(true);
         first.popup();
         pump();
         second.popup();
         pump();
         assert!(second.is_mapped() && !first.is_visible());
-        inside.popup();
+        inside[0].popup();
         pump();
-        assert!(inside.is_mapped() && second.is_mapped());
+        assert!(inside[0].is_mapped() && second.is_mapped());
+        inside[1].popup();
+        pump();
+        assert!(inside[1].is_mapped() && !inside[0].is_visible() && second.is_mapped());
         first.popup();
         pump();
-        assert!(first.is_mapped() && !second.is_visible() && !inside.is_visible());
+        assert!(first.is_mapped() && !second.is_visible() && !inside[1].is_visible());
         let opened_on_close = popover_of(right.upcast_ref());
         first.connect_closed({
             let opened_on_close = opened_on_close.clone();
@@ -147,7 +147,7 @@ mod tests {
         second.popup();
         pump();
         assert!(second.is_mapped() && !opened_on_close.is_visible());
-        for popover in [inside, first, second, opened_on_close] {
+        for popover in inside.into_iter().chain([first, second, opened_on_close]) {
             popover.unparent();
         }
         window.destroy();
