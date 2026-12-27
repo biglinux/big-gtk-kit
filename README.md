@@ -114,7 +114,8 @@ This turns on what needs no change at the call sites:
   leaves no font chosen and the first arrow moves only the focus to the list, so
   Enter there answers with no font and no error, and gtk-rs crashes the program
   reading it (GTK 4.24, still so on `main`);
-- closing the open menu or popover before another one opens beside it. A screen
+- closing the open menu or popover before another one opens beside it; one with
+  `autohide` off stays. A screen
   reader opens the second with the first still up; GDK refuses it, keeps the grab
   it took for it, and no window of the program answers a click after that
   (GTK 4.24).

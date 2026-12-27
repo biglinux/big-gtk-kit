@@ -352,6 +352,7 @@ fn fit_where_shown(label: &gtk::Label) {
 /// shown, the chosen item takes it, or only scrolls into view where a search
 /// field keeps the keyboard.
 fn focus_chosen_item_on_open<W: IsA<gtk::Widget>>(owner: &W, selected: fn(&W) -> u32) {
+    crate::popover::install();
     let Some(popover) = first_descendant::<gtk::Popover>(owner.upcast_ref()) else {
         return;
     };
@@ -758,7 +759,6 @@ mod tests {
     #[test]
     fn second_popup_replaces_the_first() {
         big_testkit::harness::require_gtk_test(|| {
-            crate::popover::install();
             let first = from_strings(&["Light", "Dark"]);
             let second = from_strings(&["Left", "Right"]);
             let row = choice_row("Corner", &["Round", "Square"]);

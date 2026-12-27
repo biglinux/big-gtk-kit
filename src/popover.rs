@@ -21,12 +21,16 @@ thread_local! {
 }
 
 /// Close the popover that has the grab before another one opens beside it.
-/// Called by [`crate::install`].
+/// Called by [`crate::install`] and for every drop-down of [`crate::dropdown`].
 ///
-/// GDK refuses a popup that takes the grab while one it does not hang from is
-/// open, and keeps the grab it took for it: no window of the program answers a
-/// click after that.
+/// GDK refuses a popup that takes the grab unless its parent is the popup that
+/// took it last, and keeps the grab it took for it: no window of the program
+/// answers a click after that. A popover inside one without `autohide`, itself
+/// inside a menu, is still refused: closing the menu would close it too.
 pub(crate) fn install() {
+    if GTK_SHOW.get().is_some() {
+        return;
+    }
     // SAFETY: a `GtkPopoverClass` starts with a `GtkWidgetClass`, and lives for
     // the whole program since nothing releases the reference taken here. GTK
     // reads it on the main thread alone, where this runs.
@@ -47,6 +51,9 @@ unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
     let popover: gtk::Popover = unsafe { from_glib_none(widget.cast::<gtk::ffi::GtkPopover>()) };
     if popover.is_autohide() {
         close_beside(&popover);
+        if popover.is_visible() {
+            return; // Shown by what closed.
+        }
     }
     if let Some(gtk_show) = GTK_SHOW.get() {
         // SAFETY: the function this one stands in for, with its own argument.
@@ -55,18 +62,23 @@ unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
 }
 
 fn close_beside(popover: &gtk::Popover) {
-    // Looked up again after each one: what closes may open another.
+    let mut spared = vec![popover.clone()];
+    // Looked up again after each one: what closes may open another. Once each:
+    // one that opens itself again would never end this.
     while let Some(other) = SHOWN.with_borrow(|shown| {
-        shown
-            .iter()
-            .filter_map(glib::WeakRef::upgrade)
-            .find(|it| it.is_visible() && it.is_autohide() && !popover.is_ancestor(it))
+        shown.iter().filter_map(glib::WeakRef::upgrade).find(|it| {
+            it.is_visible() && it.is_autohide() && !popover.is_ancestor(it) && !spared.contains(it)
+        })
     }) {
         // `popdown` would close the menu both hang from too.
         other.set_visible(false);
+        spared.push(other);
     }
     SHOWN.with_borrow_mut(|shown| {
-        shown.retain(|it| it.upgrade().is_some_and(|it| it.is_visible()));
+        shown.retain(|it| {
+            it.upgrade()
+                .is_some_and(|it| it.is_visible() && it.is_autohide())
+        });
         shown.push(popover.downgrade());
     });
 }
@@ -148,6 +160,40 @@ mod tests {
         pump();
         assert!(second.is_mapped() && !opened_on_close.is_visible());
         for popover in inside.into_iter().chain([first, second, opened_on_close]) {
+            popover.unparent();
+        }
+        window.destroy();
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn popover_reopening_itself_ends() {
+        gtk::init().expect("a display");
+        install();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let window = gtk::Window::builder().child(&content).build();
+        window.present();
+        pump();
+        let [stubborn, other] = [(); 2].map(|()| {
+            let popover = gtk::Popover::builder().child(&gtk::Entry::new()).build();
+            popover.set_parent(&content);
+            popover
+        });
+        stubborn.popup();
+        pump();
+        let reopened = Rc::new(Cell::new(0));
+        let handler = stubborn.connect_closed({
+            let reopened = Rc::clone(&reopened);
+            move |stubborn| {
+                reopened.set(reopened.get() + 1);
+                assert!(reopened.get() < 10, "closed and opened without end");
+                stubborn.popup();
+            }
+        });
+        other.popup();
+        assert_eq!(reopened.get(), 1);
+        stubborn.disconnect(handler);
+        for popover in [stubborn, other] {
             popover.unparent();
         }
         window.destroy();
