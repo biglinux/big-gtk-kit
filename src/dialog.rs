@@ -78,11 +78,28 @@ pub fn present_kept<D: IsA<adw::Dialog>>(
         let dialog = build();
         // Presented again, a dialog is given no focus and ignores Escape.
         focus_on_map(&dialog);
+        let holder = window.downgrade();
+        let kept_as = key.clone();
+        dialog.as_ref().connect_closed(move |dialog| {
+            if !sheet_came_up(dialog)
+                && let Some(window) = holder.upgrade()
+            {
+                // SAFETY: as above; the caller of the signal holds the dialog.
+                drop(unsafe { window.steal_data::<D>(&kept_as) });
+            }
+        });
         // SAFETY: as above; the window drops it when it finalizes.
         unsafe { window.set_data(&key, dialog.clone()) };
         dialog
     });
     dialog.present(Some(parent));
+}
+
+/// Whether the content of `dialog`, which is closing, was on screen. libadwaita
+/// raises the sheet when it is first mapped, some frames after it is presented,
+/// and one closed before that is never raised again: it cannot be kept.
+fn sheet_came_up(dialog: &adw::Dialog) -> bool {
+    dialog.child().is_some_and(|child| child.is_mapped())
 }
 
 /// Whether `adw_dialog_present` on `parent` shows the dialog as a sheet inside
@@ -400,7 +417,7 @@ pub(crate) fn give_back_once_left<D: IsA<adw::Dialog> + IsA<gtk::Widget>>(
         .connect_closed(move |dialog| {
             let windowed =
                 WidgetExt::parent(dialog).is_some_and(|parent| parent.is::<gtk::Window>());
-            closing.reusable.set(!windowed);
+            closing.reusable.set(!windowed && sheet_came_up(dialog));
         });
     let give_back = Rc::new(give_back);
     let leaving = Rc::clone(opening);
@@ -1128,6 +1145,64 @@ mod tests {
         drop(window);
         pump();
         assert_eq!(finalized.get(), 1, "the kept dialog outlived its window");
+    }
+
+    /// One closed before its sheet came up shows its content at the next
+    /// opening.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn dialog_closed_early_shows_again() {
+        init();
+        install();
+        for frames in 0..4 {
+            for kept in [true, false] {
+                FREE.with_borrow_mut(Vec::clear);
+                let window = adw::Window::builder()
+                    .default_width(900)
+                    .default_height(700)
+                    .content(&gtk::Button::with_label("Behind"))
+                    .build();
+                window.present();
+                pump();
+                let open = || {
+                    if kept {
+                        present_kept(&window, adw::ShortcutsDialog::new);
+                    } else {
+                        let content = gtk::Label::new(Some("Ready"));
+                        Dialog::builder(Some(&window))
+                            .child(&content)
+                            .build()
+                            .present();
+                    }
+                    window.visible_dialog().expect("a dialog")
+                };
+                let first = open();
+                let seen = Rc::new(Cell::new(0));
+                let count = Rc::clone(&seen);
+                window.add_tick_callback(move |_, _| {
+                    count.set(count.get() + 1);
+                    glib::ControlFlow::Continue
+                });
+                while seen.get() < frames {
+                    glib::MainContext::default().iteration(true);
+                }
+                first.close();
+                drop(first);
+                for _ in 0..10 {
+                    pump();
+                }
+                let again = open();
+                for _ in 0..10 {
+                    pump();
+                }
+                assert!(
+                    again.child().is_some_and(|child| child.is_mapped()),
+                    "closed after {frames} frames, kept {kept}: the content is hidden"
+                );
+                window.destroy();
+                pump();
+            }
+        }
     }
 
     /// Without the focus inside it a dialog does not answer Escape.
