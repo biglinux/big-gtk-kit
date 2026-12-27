@@ -72,6 +72,7 @@ unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
             // Releases the button that asked for it, once: what answers `closed`
             // may ask again.
             if !REFUSING.with_borrow(|refusing| refusing.contains(&popover)) {
+                release_button(&popover);
                 REFUSING.with_borrow_mut(|refusing| refusing.push(popover.clone()));
                 popover.emit_by_name::<()>("closed", &[]);
                 REFUSING.with_borrow_mut(Vec::pop);
@@ -87,6 +88,22 @@ unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
         // SAFETY: the function this one stands in for, with its own argument.
         unsafe { gtk_show(widget) };
     }
+}
+
+/// Leave the menu button the refused `popover` hangs from as a closed one, to
+/// the eye and to screen readers. In an idle: `GtkMenuButton` says it is open
+/// once the call that asked for its popover returns, shown or not.
+fn release_button(popover: &gtk::Popover) {
+    let Some(button) = popover.parent().and_downcast::<gtk::MenuButton>() else {
+        return;
+    };
+    glib::idle_add_local_once(move || {
+        if button.popover().is_none_or(|own| !own.is_visible()) {
+            button.reset_state(gtk::AccessibleState::Expanded);
+            // Last: what hears it may open the menu.
+            button.set_active(false);
+        }
+    });
 }
 
 fn has_grab(popover: &gtk::Popover) -> bool {
@@ -290,14 +307,21 @@ mod tests {
         menu.popup();
         pinned.popup();
         pump();
-        let asks_beside = beside.clone();
+        let (asks_itself, asks_beside) = (button.clone(), beside.clone());
         let asked_again = inner.connect_closed(move |inner| {
             inner.popup();
+            asks_itself.popup();
             asks_beside.popup();
         });
         button.popup();
         pump();
         assert!(!inner.is_visible() && !button.is_active() && !beside.is_active());
+        for button in [&button, &beside] {
+            assert!(
+                !gtk::test_accessible_has_state(button, gtk::AccessibleState::Expanded),
+                "a button whose menu stayed closed says it is open"
+            );
+        }
         inner.disconnect(asked_again);
         assert!(menu.is_mapped() && pinned.is_mapped());
         menu.popdown();
