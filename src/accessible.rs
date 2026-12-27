@@ -46,8 +46,9 @@ const NAMED_KEY: &str = "big-gtk-kit-named";
 /// Announce `widget` as `name` to a screen reader, whatever it shows.
 ///
 /// A button is labeled by the text it shows, which outranks a label property,
-/// so that relation goes. The name stays when the text changes: a button whose
-/// name says its text is named again with each new one.
+/// so that relation goes. The name stays when that text changes: a button whose
+/// name says its text is named again with each new one. A button that showed
+/// none is labeled by the first text it is given after this call.
 pub fn name(widget: &impl IsA<gtk::Widget>, name: &str) {
     let widget = widget.upcast_ref::<gtk::Widget>();
     widget.reset_relation(gtk::AccessibleRelation::LabelledBy);
