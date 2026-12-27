@@ -12,10 +12,10 @@ thread_local! {
 
 /// Choose the font Enter is pressed on. Called by [`crate::install`].
 ///
-/// A search that hides the chosen font leaves none chosen, and the arrows then
-/// move only the focus. Enter closed the dialog with no font and no error
-/// (GTK 4.24, still so on `main`), which gtk-rs 0.11 reads as a font: the
-/// program crashed. The hook runs before the dialog's own handler.
+/// A search that hides the chosen font leaves none chosen, and the first arrow
+/// moves only the focus to the list. Enter there closes the dialog with no font
+/// and no error (GTK 4.24, still so on `main`), which gtk-rs 0.11 reads as a
+/// font: the program crashes. The hook runs before the dialog's own handler.
 pub(crate) fn install() {
     if INSTALLED.replace(true) {
         return;
