@@ -56,17 +56,22 @@ unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
 }
 
 fn close_beside(popover: &gtk::Popover) {
-    let shown = SHOWN.replace(vec![popover.downgrade()]);
-    for other in shown.iter().filter_map(glib::WeakRef::upgrade) {
-        if !other.is_visible() || other == *popover {
-            continue;
-        }
-        if popover.is_ancestor(&other) {
-            SHOWN.with_borrow_mut(|shown| shown.push(other.downgrade()));
-        } else {
-            other.popdown();
-        }
+    // Looked up again after each one: what closes may open another.
+    while let Some(other) = SHOWN.with_borrow(|shown| {
+        shown
+            .iter()
+            .filter_map(glib::WeakRef::upgrade)
+            .find(|it| it != popover && it.is_visible() && !popover.is_ancestor(it))
+    }) {
+        other.popdown();
     }
+    SHOWN.with_borrow_mut(|shown| {
+        shown.retain(|it| {
+            it.upgrade()
+                .is_some_and(|it| it != *popover && it.is_visible())
+        });
+        shown.push(popover.downgrade());
+    });
 }
 
 /// Unparent `popover` once it closes, so a menu made per click does not pin
@@ -134,7 +139,15 @@ mod tests {
         first.popup();
         pump();
         assert!(first.is_mapped() && !second.is_visible() && !inside.is_visible());
-        for popover in [inside, first, second] {
+        let opened_on_close = popover_of(right.upcast_ref());
+        first.connect_closed({
+            let opened_on_close = opened_on_close.clone();
+            move |_| opened_on_close.popup()
+        });
+        second.popup();
+        pump();
+        assert!(second.is_mapped() && !opened_on_close.is_visible());
+        for popover in [inside, first, second, opened_on_close] {
             popover.unparent();
         }
         window.destroy();
