@@ -23,3 +23,9 @@ reason = "glycin needs zbus 5"
 id = "RUSTSEC-2026-0372"
 ignoreUntil = 2027-01-19
 reason = "glycin needs zbus 5"
+
+# zbus: one message with an unknown header field cuts a program off the bus.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0724"
+ignoreUntil = 2027-01-19
+reason = "fixed in zbus 6.9 only, and glycin 3.1 needs zbus 5"
