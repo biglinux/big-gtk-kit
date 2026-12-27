@@ -27,7 +27,7 @@ rule:
         regex: 'Property::Label\('
       any:
         - follows:
-            stopBy: end
+            stopBy: {kind: let_declaration, has: {field: pattern, pattern: $B}}
             kind: let_declaration
             all:
               - has: {field: pattern, pattern: $B}
@@ -35,7 +35,7 @@ rule:
         - inside:
             stopBy: end
             follows:
-              stopBy: end
+              stopBy: {kind: let_declaration, has: {field: pattern, pattern: $B}}
               kind: let_declaration
               all:
                 - has: {field: pattern, pattern: $B}
