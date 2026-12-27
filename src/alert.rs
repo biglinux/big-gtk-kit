@@ -256,14 +256,18 @@ impl Alert {
         crate::dialog::focus_on_map(&dialog);
         if pooled {
             let handed = Rc::clone(&kept);
-            crate::dialog::give_back_once_left(&dialog, &kept.opening, move |dialog, number| {
-                Alert {
-                    dialog,
-                    kept: Rc::clone(&handed),
-                    number,
-                }
-                .give_back();
-            });
+            crate::dialog::give_back_once_left(
+                &dialog,
+                &kept.opening,
+                move |dialog, number, reusable| {
+                    Alert {
+                        dialog,
+                        kept: Rc::clone(&handed),
+                        number,
+                    }
+                    .give_back(reusable);
+                },
+            );
         }
         Self {
             dialog,
@@ -272,8 +276,8 @@ impl Alert {
         }
     }
 
-    /// Forget this question and wait for the next.
-    fn give_back(self) {
+    /// Forget this question and, when `reusable`, wait for the next.
+    fn give_back(self, reusable: bool) {
         let dialog = &self.dialog;
         self.kept.opening.end(dialog);
         // Every one, `choose`'s and those connected through the deref too:
@@ -320,7 +324,9 @@ impl Alert {
         dialog.set_content_width(-1);
         dialog.set_content_height(-1);
         dialog.set_presentation_mode(adw::DialogPresentationMode::Floating);
-        FREE.with_borrow_mut(|free| free.push(self));
+        if reusable {
+            FREE.with_borrow_mut(|free| free.push(self));
+        }
     }
 
     /// The dialog itself, for what takes an `adw::AlertDialog`.

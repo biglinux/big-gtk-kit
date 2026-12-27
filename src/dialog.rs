@@ -49,7 +49,8 @@ pub(crate) fn install() {
 /// `AdwShortcutsDialog` (libadwaita 1.9) keeps its sections, their shortcuts
 /// and its filter models after disposal, so one built per opening grows the
 /// program by a whole set every time. Kept, it costs one set for as long as
-/// the window lives. A dialog that releases cleanly should be built per
+/// the window lives; one closed before its sheet came up cannot be shown again
+/// and is built anew. A dialog that releases cleanly should be built per
 /// opening instead: kept, it would cost memory while closed.
 ///
 /// Each opening as a sheet places the focus as a [`Dialog`] does.
@@ -81,9 +82,13 @@ pub fn present_kept<D: IsA<adw::Dialog>>(
         let holder = window.downgrade();
         let kept_as = key.clone();
         dialog.as_ref().connect_closed(move |dialog| {
-            if !sheet_came_up(dialog)
-                && let Some(window) = holder.upgrade()
-            {
+            let Some(window) = holder.upgrade().filter(|_| !sheet_came_up(dialog)) else {
+                return;
+            };
+            // SAFETY: as above.
+            let kept = unsafe { window.data::<D>(&kept_as).map(|kept| kept.as_ref().clone()) };
+            // One evicted before may close again beside the one that took its place.
+            if kept.is_some_and(|kept| kept.as_ref() == dialog) {
                 // SAFETY: as above; the caller of the signal holds the dialog.
                 drop(unsafe { window.steal_data::<D>(&kept_as) });
             }
@@ -395,9 +400,9 @@ fn safe_answer_beside(destructive: &gtk::Widget) -> Option<gtk::Widget> {
     })
 }
 
-/// End `opening` once `dialog` has closed and left its window, and hand the
-/// dialog to `give_back` when it can be shown again: at the end of its closing,
-/// or with its window. Not at `closed`, which comes as the closing starts and
+/// Hand `dialog` to `give_back` once it has closed and left its window, with
+/// the number of the opening that ended and whether it can be shown again: at
+/// the end of its closing, or with its window. Not at `closed`, which comes as the closing starts and
 /// before the `response` that closed an alert; in an idle, because one closing
 /// without animation leaves before that `response` too.
 ///
@@ -410,7 +415,7 @@ fn safe_answer_beside(destructive: &gtk::Widget) -> Option<gtk::Widget> {
 pub(crate) fn give_back_once_left<D: IsA<adw::Dialog> + IsA<gtk::Widget>>(
     dialog: &D,
     opening: &Rc<Opening>,
-    give_back: impl Fn(D, u64) + 'static,
+    give_back: impl Fn(D, u64, bool) + 'static,
 ) {
     let closing = Rc::clone(opening);
     let came_up = Rc::new(Cell::new(false));
@@ -431,15 +436,11 @@ pub(crate) fn give_back_once_left<D: IsA<adw::Dialog> + IsA<gtk::Widget>>(
         }
         // Held from here: the window was its last owner.
         let (dialog, opening) = (dialog.clone(), Rc::clone(&leaving));
-        let give_back = came_up.get().then(|| Rc::clone(&give_back));
+        let (give_back, came_up) = (Rc::clone(&give_back), came_up.get());
         let number = opening.number();
         glib::idle_add_local_once(move || {
-            if WidgetExt::parent(&dialog).is_some() || opening.number() != number {
-                return;
-            }
-            match give_back {
-                Some(give_back) => give_back(dialog, number),
-                None => opening.end(&dialog),
+            if WidgetExt::parent(&dialog).is_none() && opening.number() == number {
+                give_back(dialog, number, came_up);
             }
         });
     });
@@ -528,13 +529,13 @@ impl Dialog {
         if pooled {
             focus_on_map(&dialog);
             let kept = Rc::clone(&opening);
-            give_back_once_left(&dialog, &opening, move |dialog, number| {
+            give_back_once_left(&dialog, &opening, move |dialog, number, reusable| {
                 Dialog {
                     dialog,
                     opening: Rc::clone(&kept),
                     number,
                 }
-                .give_back();
+                .give_back(reusable);
             });
         }
         Self {
@@ -594,8 +595,8 @@ impl Dialog {
         }
     }
 
-    /// Forget this opening and wait for the next.
-    fn give_back(self) {
+    /// Forget this opening and, when `reusable`, wait for the next.
+    fn give_back(self, reusable: bool) {
         let dialog = &self.dialog;
         self.opening.end(dialog);
         dialog.set_child(gtk::Widget::NONE);
@@ -604,7 +605,9 @@ impl Dialog {
         dialog.set_follows_content_size(false);
         dialog.set_can_close(true);
         dialog.set_presentation_mode(adw::DialogPresentationMode::Auto);
-        FREE.with_borrow_mut(|free| free.push(self));
+        if reusable {
+            FREE.with_borrow_mut(|free| free.push(self));
+        }
     }
 
     /// The dialog itself, for what takes an `adw::Dialog`.
@@ -1195,12 +1198,12 @@ mod tests {
                     glib::MainContext::default().iteration(true);
                 }
                 first.close();
-                drop(first);
                 for _ in 0..10 {
                     pump();
                 }
                 assert!(
-                    made.take().is_none_or(|dialog| !dialog.is_current()),
+                    made.take()
+                        .is_none_or(|dialog| !dialog.is_current() && dialog.child().is_none()),
                     "closed after {frames} frames: the opening goes on"
                 );
                 let again = open();
@@ -1211,6 +1214,14 @@ mod tests {
                     again.child().is_some_and(|child| child.is_mapped()),
                     "closed after {frames} frames, kept {kept}: the content is hidden"
                 );
+                if kept {
+                    first.force_close();
+                    again.close();
+                    for _ in 0..10 {
+                        pump();
+                    }
+                    assert_eq!(open(), again, "closed after {frames} frames: built again");
+                }
                 window.destroy();
                 pump();
             }

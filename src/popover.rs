@@ -4,7 +4,7 @@
 //! One popover with the grab at a time, and transient ones that unparent
 //! themselves.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::sync::OnceLock;
 
 use gtk::glib::translate::{IntoGlib, from_glib_none};
@@ -21,7 +21,8 @@ static GTK_SHOW: OnceLock<Show> = OnceLock::new();
 thread_local! {
     /// The popovers shown with the grab; closed ones leave when the next is shown.
     static SHOWN: RefCell<Vec<glib::WeakRef<gtk::Popover>>> = const { RefCell::new(Vec::new()) };
-    static REFUSING: Cell<bool> = const { Cell::new(false) };
+    /// The refused popovers whose `closed` is being answered.
+    static REFUSING: RefCell<Vec<gtk::Popover>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Let one popover have the grab at a time, with the ones inside it. A drop-down
@@ -70,9 +71,10 @@ unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
         if !free {
             // Releases the button that asked for it, once: what answers `closed`
             // may ask again.
-            if !REFUSING.replace(true) {
+            if !REFUSING.with_borrow(|refusing| refusing.contains(&popover)) {
+                REFUSING.with_borrow_mut(|refusing| refusing.push(popover.clone()));
                 popover.emit_by_name::<()>("closed", &[]);
-                REFUSING.set(false);
+                REFUSING.with_borrow_mut(Vec::pop);
             }
             return;
         }
@@ -268,13 +270,18 @@ mod tests {
         let window = gtk::Window::builder().child(&content).build();
         window.present();
         pump();
-        let button = gtk::MenuButton::builder()
-            .popover(&gtk::Popover::builder().child(&gtk::Entry::new()).build())
-            .build();
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let [button, beside] = [(); 2].map(|()| {
+            let button = gtk::MenuButton::builder()
+                .popover(&gtk::Popover::builder().child(&gtk::Entry::new()).build())
+                .build();
+            buttons.append(&button);
+            button
+        });
         let inner = button.popover().expect("the popover of the button");
         let pinned = gtk::Popover::builder()
             .autohide(false)
-            .child(&button)
+            .child(&buttons)
             .build();
         let entry = gtk::Entry::new();
         let menu = gtk::Popover::builder().child(&entry).build();
@@ -283,10 +290,14 @@ mod tests {
         menu.popup();
         pinned.popup();
         pump();
-        let asked_again = inner.connect_closed(gtk::Popover::popup);
+        let asks_beside = beside.clone();
+        let asked_again = inner.connect_closed(move |inner| {
+            inner.popup();
+            asks_beside.popup();
+        });
         button.popup();
         pump();
-        assert!(!inner.is_visible() && !button.is_active());
+        assert!(!inner.is_visible() && !button.is_active() && !beside.is_active());
         inner.disconnect(asked_again);
         assert!(menu.is_mapped() && pinned.is_mapped());
         menu.popdown();
