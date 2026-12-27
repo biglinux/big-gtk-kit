@@ -24,7 +24,7 @@ pub struct BigBreadcrumbBar {
 }
 
 /// Room for the overflow button and the first letters of the current location.
-const MIN_TRAIL_WIDTH: i32 = 112;
+const MIN_TRAIL_WIDTH: i32 = 80;
 
 impl BigBreadcrumbBar {
     /// `overflow_label` is the translated name of the ancestor-menu action.
