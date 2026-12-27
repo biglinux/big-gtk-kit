@@ -650,9 +650,10 @@ fn install_motion(view: &ItemView) {
 /// Scroll just enough for the item at `position` to be wholly on screen.
 pub(crate) fn bring_into_view(view: &ItemView, position: u32) {
     let imp = view.imp();
-    // Laid out for another number of items, the rectangle is one the next
-    // allocation moves, and the scroll would be lost with it.
-    if imp.metrics.borrow().n_items() != imp.n_items() {
+    // The next allocation moves the rectangle of a view laid out for another
+    // number of items, and applies an offset asked for earlier: the scroll
+    // would be lost with either.
+    if imp.metrics.borrow().n_items() != imp.n_items() || imp.offset_after_layout.get().is_some() {
         imp.reveal_after_layout.set(Some(position));
         return;
     }
