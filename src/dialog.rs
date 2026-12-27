@@ -52,6 +52,8 @@ pub(crate) fn install() {
 /// the window lives. A dialog that releases cleanly should be built per
 /// opening instead: kept, it would cost memory while closed.
 ///
+/// Each opening as a sheet places the focus as a [`Dialog`] does.
+///
 /// Kept only as a sheet: where libadwaita shows the dialog in a window of its
 /// own (over a window that is not a resizable `AdwWindow`), it is built per
 /// opening, since GTK refuses to show one kept dialog that way twice.
