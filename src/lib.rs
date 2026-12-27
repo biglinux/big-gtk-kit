@@ -51,8 +51,8 @@ use gtk::prelude::*;
 /// Turn on what every program gets without changing a call site: the
 /// tooltip card, the closing-dialog focus fix, the popup-parent release,
 /// the Cairo window shadows, switches that turn while their window is not
-/// drawn, the whole outline of a card that scrolls and Enter on a font of the
-/// font dialog.
+/// drawn, the whole outline of a card that scrolls, Enter on a font of the
+/// font dialog and one open popover at a time.
 ///
 /// Call once, after GTK and libadwaita are initialized (an application's
 /// `startup`). Idempotent.
@@ -64,6 +64,7 @@ pub fn install() {
     switch::install();
     list::install();
     font_dialog::install();
+    popover::install();
 }
 
 /// Run `callback` with the object and the parameters of every `signal` emission

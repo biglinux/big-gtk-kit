@@ -1,9 +1,73 @@
 // SPDX-FileCopyrightText: 2026 BigLinux contributors
 // SPDX-License-Identifier: MIT
 
-//! Transient popovers that let go of themselves.
+//! Popovers that let go of themselves and of the pointer.
 
+use std::cell::RefCell;
+use std::sync::OnceLock;
+
+use gtk::glib::translate::{IntoGlib, from_glib_none};
 use gtk::prelude::*;
+use gtk::{glib, glib::gobject_ffi};
+
+type Show = unsafe extern "C" fn(*mut gtk::ffi::GtkWidget);
+
+/// What `GtkPopover` itself does on `show`.
+static GTK_SHOW: OnceLock<Show> = OnceLock::new();
+
+thread_local! {
+    /// The popovers shown with the grab, closed ones until the next is shown.
+    static SHOWN: RefCell<Vec<glib::WeakRef<gtk::Popover>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Close the popover that has the grab before another one opens beside it.
+/// Called by [`crate::install`].
+///
+/// GDK refuses a popup that takes the grab while one it does not hang from is
+/// open, and keeps the grab it took for it: no window of the program answers a
+/// click after that. A press outside closes the first popover by itself; a
+/// screen reader opens the second one with the first still up.
+pub(crate) fn install() {
+    // SAFETY: the class of a registered type is a `GtkWidgetClass`, alive for
+    // the whole program since nothing releases the reference taken here. GTK
+    // reads it on the main thread alone, where this runs.
+    unsafe {
+        let class = gobject_ffi::g_type_class_ref(gtk::Popover::static_type().into_glib())
+            .cast::<gtk::ffi::GtkWidgetClass>();
+        if let Some(gtk_show) = (*class).show
+            && GTK_SHOW.set(gtk_show).is_ok()
+        {
+            (*class).show = Some(show);
+        }
+    }
+}
+
+/// `GtkPopover`'s `show`, which the subclasses that have their own call too.
+unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
+    // SAFETY: GTK shows a live popover through its own class.
+    let popover: gtk::Popover = unsafe { from_glib_none(widget.cast::<gtk::ffi::GtkPopover>()) };
+    if popover.is_autohide() {
+        close_beside(&popover);
+    }
+    if let Some(gtk_show) = GTK_SHOW.get() {
+        // SAFETY: the function this one stands in for, with its own argument.
+        unsafe { gtk_show(widget) };
+    }
+}
+
+fn close_beside(popover: &gtk::Popover) {
+    let shown = SHOWN.replace(vec![popover.downgrade()]);
+    for other in shown.iter().filter_map(glib::WeakRef::upgrade) {
+        if !other.is_visible() || other == *popover {
+            continue;
+        }
+        if popover.is_ancestor(&other) {
+            SHOWN.with_borrow_mut(|shown| shown.push(other.downgrade()));
+        } else {
+            other.popdown();
+        }
+    }
+}
 
 /// Unparent `popover` once it closes, so a menu made per click does not pin
 /// itself and its children to the widget it was attached to.
@@ -36,6 +100,45 @@ mod tests {
 
     use super::*;
     use crate::testing::{pump, watch};
+
+    /// A popover opened from the keyboard or by a screen reader takes the
+    /// place of the open one, and one inside another leaves it open.
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn second_popover_closes_the_first() {
+        gtk::init().expect("a display");
+        install();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let popover_of = |parent: &gtk::Widget| {
+            let popover = gtk::Popover::builder().child(&gtk::Entry::new()).build();
+            popover.set_parent(parent);
+            popover
+        };
+        let (left, right) = (gtk::Button::new(), gtk::Button::new());
+        content.append(&left);
+        content.append(&right);
+        let window = gtk::Window::builder().child(&content).build();
+        window.present();
+        pump();
+        let first = popover_of(left.upcast_ref());
+        let second = popover_of(right.upcast_ref());
+        let inside = popover_of(&second.child().expect("the entry"));
+        first.popup();
+        pump();
+        second.popup();
+        pump();
+        assert!(second.is_mapped() && !first.is_visible());
+        inside.popup();
+        pump();
+        assert!(inside.is_mapped() && second.is_mapped());
+        first.popup();
+        pump();
+        assert!(first.is_mapped() && !second.is_visible() && !inside.is_visible());
+        for popover in [inside, first, second] {
+            popover.unparent();
+        }
+        window.destroy();
+    }
 
     #[gtk::test]
     #[ignore = "needs a display"]
