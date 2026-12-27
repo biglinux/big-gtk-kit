@@ -205,7 +205,8 @@ mod imp {
     impl ObjectImpl for PassedRow {}
     impl WidgetImpl for PassedRow {
         /// `GtkListBox` offers the keyboard to the next visible row alone, and lets it
-        /// leave the list when that row has nothing to focus: this one hands it on.
+        /// leave the list when that row has nothing to focus: this one hands it on,
+        /// past the others of its kind, which would each go through the rest again.
         fn focus(&self, direction: gtk::DirectionType) -> bool {
             let after = |row: &gtk::Widget| match direction {
                 gtk::DirectionType::TabForward | gtk::DirectionType::Down => row.next_sibling(),
@@ -213,6 +214,7 @@ mod imp {
                 _ => None,
             };
             std::iter::successors(after(self.obj().upcast_ref()), after)
+                .filter(|row| !row.is::<super::PassedRow>())
                 .any(|row| row.child_focus(direction))
         }
     }
@@ -392,6 +394,16 @@ mod tests {
             assert!(on(&second));
             window.child_focus(gtk::DirectionType::TabBackward);
             assert!(on(&first));
+
+            // Lines after the last field: tried one inside the other, each more
+            // would double the time.
+            for _ in 0..40 {
+                let line = FieldError::under(&second);
+                group.add(&line.list_row());
+                line.note("Easy to guess");
+            }
+            second.grab_focus();
+            window.child_focus(gtk::DirectionType::TabForward);
             window.destroy();
         });
     }
