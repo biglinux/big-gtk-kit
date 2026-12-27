@@ -1638,8 +1638,8 @@ fn cell_button_needs_its_words() {
     window.destroy();
 }
 
-/// A finger held on an item asks for its menu and leaves nothing for the
-/// finger's lift to do.
+/// A finger held on an item asks for its menu, takes the keyboard to it and
+/// leaves nothing for the finger's lift to do.
 #[gtk::test]
 #[ignore = "needs a display"]
 fn held_finger_asks_for_the_menu() {
@@ -1671,6 +1671,8 @@ fn held_finger_asks_for_the_menu() {
 
     assert_eq!(*asked.borrow(), [1, gtk::INVALID_LIST_POSITION]);
     assert!(view.imp().pending.take().is_none());
+    assert_eq!(view.cursor(), Some(1));
+    assert_eq!(view.imp().anchor.get(), Some(1));
     window.destroy();
 }
 

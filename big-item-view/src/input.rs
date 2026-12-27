@@ -290,9 +290,15 @@ fn install_long_press(view: &ItemView) {
     view.add_controller(hold);
 }
 
-/// Ask for the menu of what lies at `(x, y)`.
+/// Ask for the menu of what lies at `(x, y)`. The arrows and a Shift range go
+/// on from the item it is of.
 fn ask_for_menu(view: &ItemView, x: f64, y: f64) {
-    let position = view.position_at(x, y).unwrap_or(gtk::INVALID_LIST_POSITION);
+    let position = view.position_at(x, y);
+    if position.is_some() {
+        view.imp().set_cursor(position);
+        view.imp().anchor.set(position);
+    }
+    let position = position.unwrap_or(gtk::INVALID_LIST_POSITION);
     view.emit_by_name::<()>("context-menu", &[&position, &x, &y]);
 }
 
