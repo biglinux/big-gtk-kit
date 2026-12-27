@@ -43,11 +43,12 @@ pub fn relate(
 /// Present, always `true`, on a button that [`name`] keeps from its content's text.
 const NAMED_KEY: &str = "big-gtk-kit-named";
 
-/// Announce `widget` as `name` to a screen reader, whatever it shows.
+/// Announce `widget` as `name` to a screen reader, whatever text it shows.
 ///
 /// A button is labeled by the text it shows, which outranks a label property,
-/// so that relation goes. The name stays when the text changes: a button whose
-/// name says its text is named again with each new one.
+/// so that relation goes. The name does not follow the text: call this again
+/// when the text changes, and when a button that showed none gets its first.
+/// An [`adw::SplitButton`] keeps the text of the button inside it.
 pub fn name(widget: &impl IsA<gtk::Widget>, name: &str) {
     let widget = widget.upcast_ref::<gtk::Widget>();
     widget.reset_relation(gtk::AccessibleRelation::LabelledBy);

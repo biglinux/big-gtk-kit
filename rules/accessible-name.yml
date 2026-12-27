@@ -13,6 +13,24 @@ utils:
           - any:
               - regex: 'ButtonContent::'
               - has: {kind: field_identifier, regex: '^label$', stopBy: {kind: arguments}}
+  after-button-with-text:
+    follows:
+      stopBy: end
+      kind: let_declaration
+      all:
+        - has: {field: pattern, pattern: $B}
+        - has: {field: value, matches: button-with-text}
+  # Another widget of the same name, which the name set may be for.
+  after-another:
+    follows:
+      stopBy: end
+      kind: let_declaration
+      all:
+        - has: {field: pattern, pattern: $B}
+        - not: {has: {field: value, matches: button-with-text}}
+  takes-another:
+    any: [{kind: function_item}, {kind: closure_expression}]
+    has: {field: parameters, has: {pattern: $B, stopBy: end}}
 rule:
   any:
     - kind: call_expression
@@ -26,19 +44,11 @@ rule:
         field: arguments
         regex: 'Property::Label\('
       any:
-        - follows:
-            stopBy: end
-            kind: let_declaration
-            all:
-              - has: {field: pattern, pattern: $B}
-              - has: {field: value, matches: button-with-text}
-        - inside:
-            stopBy: end
-            follows:
-              stopBy: end
-              kind: let_declaration
-              all:
-                - has: {field: pattern, pattern: $B}
-                - has: {field: value, matches: button-with-text}
+        - matches: after-button-with-text
+        - inside: {stopBy: end, matches: after-button-with-text}
+      not:
+        any:
+          - matches: after-another
+          - inside: {stopBy: end, any: [{matches: after-another}, {matches: takes-another}]}
 ignores:
   - src/accessible.rs

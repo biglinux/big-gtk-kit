@@ -106,9 +106,10 @@ This turns on what needs no change at the call sites:
   on the last frame of its slide, so a key or a screen reader's action on it
   waited until the window was seen again (GTK 4.22 through 4.25.0, still so on
   `main`);
-- 4 px around a `boxed-list` that is alone in a scrolled window: libadwaita
-  draws the card's outline around the list, where the scrolled window cuts it,
-  and only the arcs of its corners were left;
+- 4 px around a `boxed-list` that is alone in a scrolled window, which cuts the
+  outline of the card without them. They add to the list's own margins, so a
+  program drops the ones it set for this. A scrolled window with the `card`
+  class gets none;
 - choosing the font a person presses Enter on in `GtkFontDialog`: a search
   leaves no font chosen and the arrows then move only the focus, so Enter
   answered with no font and no error, and gtk-rs crashed the program reading it
@@ -134,7 +135,7 @@ the last three.
 | `css::provider` | `CssProvider::new` | a program's provider answers `prefers-color-scheme`, `prefers-contrast` and `prefers-reduced-motion` from its own properties, light and no preference, whatever the system says |
 | `dialog::Dialog` | `adw::Dialog::new`, `builder` | the same three breakpoints per opening; a `Dialog` shows one already made, as `Alert` does; one kept and presented again stays an `adw::Dialog` |
 | `dialog::present_kept` | building `AdwShortcutsDialog` per opening | its sections and models outlive it (libadwaita 1.9) |
-| `dropdown::build`, `build_drop_down`, `from_strings`, `named_drop_down` | `adw::ComboRow::new`, `ComboRowBuilder::build`, `DropDown::new`, `from_strings`, `DropDownBuilder::build` | the default factories of GTK and libadwaita leave each choice unnamed for a screen reader, and `AdwComboRow` cuts it at 20 characters; their search asks for the accents of a choice, and finds nothing in a list given no expression; `named_drop_down` reads the field and its choice where GTK names a drop-down after its choice alone |
+| `dropdown::build`, `build_drop_down`, `from_strings`, `named_drop_down` | `adw::ComboRow::new`, `ComboRowBuilder::build`, `DropDown::new`, `from_strings`, `DropDownBuilder::build` | the default factories of GTK and libadwaita leave each choice unnamed for a screen reader, and `AdwComboRow` cuts it at 20 characters; their search asks for the accents of a choice, and lists every choice whatever is typed where no expression is given; `named_drop_down` reads the field and its choice where GTK names a drop-down after its choice alone |
 | `file_dialog::present`, `present_multiple` | `gtk::FileDialog::new`, `builder` | GTK 4.24 asks the desktop's picker through the portal too, but never answers when that call fails; these ask the portal themselves, so a refusal comes back as an error and no portal falls back to GTK's dialog |
 | `directory::unwatched` | `gtk::DirectoryList::new`, `builder` | GTK 4.22 to 4.24 (still so on `main`) frees a watched list's queued change while its file lookup runs, and the answer reads freed memory: a crash when lists are rebuilt while files arrive; the list does not follow its folder, so make it again when the folder changes |
 | `menu::append_shared_section`, `append_refilled_section` (items vary per build) | `gio::Menu::append_section` | GTK 4.22's menu tracker keeps every section it shows |

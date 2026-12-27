@@ -243,7 +243,8 @@ impl ItemView {
 
     /// Scroll to `offset` pixels from the start, once the items the model
     /// holds are laid out: for a consumer that puts a listing back where it was
-    /// left, before the view knows how long the listing is.
+    /// left, before the view knows how long the listing is. In a page that
+    /// scrolls the whole view along, the page keeps its own position.
     pub fn scroll_to_offset(&self, offset: f64) {
         self.imp().reveal_after_layout.set(None);
         self.imp().offset_after_layout.set(Some(offset));
@@ -762,7 +763,8 @@ impl ItemView {
     }
 
     /// Run `f` when a context menu is asked for at `(x, y)`, on an item or on
-    /// empty space (`gtk::INVALID_LIST_POSITION`).
+    /// empty space (`gtk::INVALID_LIST_POSITION`). A pointer or a finger asking
+    /// for it has moved the cursor to the item, and a Shift range goes on from it.
     pub fn connect_context_menu<F: Fn(&Self, u32, f64, f64) + 'static>(
         &self,
         f: F,

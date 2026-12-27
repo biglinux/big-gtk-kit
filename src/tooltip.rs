@@ -205,6 +205,7 @@ fn attach(native: &gtk::Widget) {
         shown: Cell::new(false),
         hidden_at: Cell::new(None),
         pressed: Cell::new(false),
+        faded: Cell::new(false),
         pointer: Cell::default(),
         controllers: RefCell::default(),
         handlers: RefCell::default(),
@@ -314,6 +315,9 @@ struct Engine {
     hidden_at: Cell<Option<Instant>>,
     /// Pressed on the current owner: no card until the pointer moves to another.
     pressed: Cell<bool>,
+    /// Closed because the current owner faded: motion over it asks for the card
+    /// again, unless a press came first.
+    faded: Cell<bool>,
     /// Last pointer position, in the native's coordinates.
     pointer: Cell<(f64, f64)>,
     controllers: RefCell<Vec<gtk::EventController>>,
@@ -347,7 +351,8 @@ impl Engine {
             self.fade();
             return;
         }
-        if owner == self.owner() && area == *self.area.borrow() {
+        let returns = self.faded.replace(false) && !self.pressed.get();
+        if !returns && owner == self.owner() && area == *self.area.borrow() {
             if display_flag(FOLLOW_POINTER_KEY)
                 && self.shown.get()
                 && let Some(owner) = &owner
@@ -549,7 +554,9 @@ impl Engine {
     /// back, unless a press closed it.
     fn fade(&self) {
         if !self.pressed.get() {
-            self.hide();
+            self.timer.cancel();
+            self.popdown();
+            self.faded.set(true);
         }
     }
 
@@ -895,9 +902,12 @@ mod tests {
         assert!(engine.shown.get());
 
         let waited = || big_testkit::harness::pump_until(|| !engine.timer.is_pending());
-        let shown_after_fading = || {
+        let shown_after_fading = |then_pressed: bool| {
             bar.add_css_class(crate::immersion::BIG_MEDIA_CHROME_IDLE_CSS_CLASS);
             hide_until_motion();
+            if then_pressed {
+                hide_all();
+            }
             engine.hovered(x + 1.0, y);
             assert!(waited() && !engine.shown.get(), "a tremble shows no card");
             // The motion that brings the bar back reaches the card before it.
@@ -905,9 +915,13 @@ mod tests {
             bar.remove_css_class(crate::immersion::BIG_MEDIA_CHROME_IDLE_CSS_CLASS);
             waited() && engine.shown.get()
         };
-        assert!(shown_after_fading(), "the bar is back");
+        assert!(shown_after_fading(false), "the bar is back");
+        assert!(!shown_after_fading(true), "a press on the faded control");
+        engine.hovered(-1.0, -1.0);
+        engine.hovered(x, y);
+        assert!(waited() && engine.shown.get(), "the pointer came back");
         hide_all();
-        assert!(!shown_after_fading(), "a press closes it for good");
+        assert!(!shown_after_fading(false), "a press closes it for good");
         window.destroy();
         pump();
     }

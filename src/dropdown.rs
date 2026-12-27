@@ -380,8 +380,8 @@ fn focus_chosen_item_on_open<W: IsA<gtk::Widget>>(owner: &W, selected: fn(&W) ->
 }
 
 /// Let the list's search find a choice by its letters without their accents,
-/// and search also the strings of an owner without an expression, which GTK
-/// and libadwaita leave unsearched.
+/// and search also the strings of an owner without an expression, for which GTK
+/// and libadwaita go on listing every choice.
 fn search_without_accents<W: IsA<gtk::Widget>>(
     owner: &W,
     searched: fn(&W) -> (Option<gtk::Expression>, gtk::StringFilterMatchMode),
@@ -393,6 +393,7 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
         return;
     };
     let owner = owner.downgrade();
+    let own = RefCell::new(None::<gtk::StringFilter>);
     // After the owner's own handler, which filters by the text as typed.
     search.connect_search_changed(move |search| {
         let Some(owner) = owner.upgrade() else {
@@ -408,6 +409,20 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
             return;
         };
         let (expression, match_mode) = searched(&owner);
+        let first = choices.model().and_then(|all| all.item(0));
+        if expression.is_none() && !first.is_some_and(|choice| choice.is::<gtk::StringObject>()) {
+            return;
+        }
+        let typed = plain_letters(&search.text());
+        // The owner puts in a filter of its own when what it searches changes.
+        // Kept otherwise, a longer search without accents goes on from what the
+        // last one found.
+        if let Some(filter) = &*own.borrow()
+            && choices.filter().as_ref() == Some(filter.upcast_ref())
+        {
+            filter.set_search(Some(&typed));
+            return;
+        }
         let plain = gtk::ClosureExpression::with_callback(gtk::Expression::NONE, move |values| {
             let choice = values.first().and_then(|item| item.get().ok());
             choice
@@ -419,8 +434,9 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
         // position of the choice picked.
         let filter = gtk::StringFilter::new(Some(plain));
         filter.set_match_mode(match_mode);
-        filter.set_search(Some(&plain_letters(&search.text())));
+        filter.set_search(Some(&typed));
         choices.set_filter(Some(&filter));
+        own.replace(Some(filter));
     });
 }
 
@@ -439,6 +455,9 @@ fn choice_text(item: &gtk::glib::Object, expression: Option<&gtk::Expression>) -
 
 /// `text` without its accents; the filter itself ignores case.
 fn plain_letters(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_owned();
+    }
     gtk::glib::normalize(text, gtk::glib::NormalizeMode::Default)
         .chars()
         .filter(|character| !('\u{300}'..='\u{36f}').contains(character))
@@ -714,6 +733,49 @@ mod tests {
                 assert_eq!(chosen, city, "{typed}");
                 assert!(big_testkit::harness::pump_until(|| shown() == 4));
             }
+
+            // A new expression applies to the next search.
+            row.set_expression(Some(gtk::ConstantExpression::new("Olá")));
+            dropdown.set_expression(Some(gtk::ConstantExpression::new("Olá")));
+            for owner in [row.upcast_ref::<gtk::Widget>(), dropdown.upcast_ref()] {
+                let popup = first_descendant::<gtk::Popover>(owner).expect("popup");
+                popup.popup();
+                let search = first_descendant::<gtk::SearchEntry>(owner).expect("search");
+                let list = first_descendant::<gtk::ListView>(popup.upcast_ref()).expect("list");
+                let shown = || list.model().map_or(0, |model| model.n_items());
+                for (typed, found) in [("luis", 0), ("ola", 4)] {
+                    search.set_text(typed);
+                    assert!(
+                        big_testkit::harness::pump_until(|| shown() == found),
+                        "{typed}: {}",
+                        shown()
+                    );
+                }
+                popup.popdown();
+            }
+            window.destroy();
+        });
+    }
+
+    /// Choices no expression reads stay listed whatever is typed.
+    #[test]
+    fn unreadable_choices_stay_listed() {
+        big_testkit::harness::require_gtk_test(|| {
+            let choices = [1.0, 2.0].map(|value| gtk::Adjustment::builder().value(value).build());
+            let choices = gtk::gio::ListStore::from_iter(choices);
+            let row = build(adw::ComboRow::builder().model(&choices).enable_search(true));
+            let window = gtk::Window::builder().child(&row).build();
+            window.present();
+            let popup = first_descendant::<gtk::Popover>(row.upcast_ref()).expect("popup");
+            popup.popup();
+            let search = first_descendant::<gtk::SearchEntry>(popup.upcast_ref()).expect("search");
+            let searched = Rc::new(std::cell::Cell::new(false));
+            let heard = Rc::clone(&searched);
+            search.connect_search_changed(move |_| heard.set(true));
+            search.set_text("a");
+            assert!(big_testkit::harness::pump_until(|| searched.get()));
+            let list = first_descendant::<gtk::ListView>(popup.upcast_ref()).expect("list");
+            assert_eq!(list.model().map_or(0, |model| model.n_items()), 2);
             window.destroy();
         });
     }

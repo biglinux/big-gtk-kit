@@ -13,7 +13,7 @@ use gtk::prelude::*;
 ///
 /// libadwaita draws the outline of a `boxed-list` around the list, and the
 /// viewport of a scrolled window cuts it at its own edge: only the arcs of the
-/// round corners were left.
+/// round corners stay. A scrolled window that is the card itself needs no room.
 pub(crate) fn install() {
     // Above libadwaita's sheet, below the program's own.
     crate::css::install(
@@ -78,30 +78,37 @@ pub fn activate_on_one_click(item: &gtk::ListItem, row: &impl IsA<gtk::Widget>) 
 mod tests {
     use super::*;
 
-    /// A card alone in a scrolled window has room for its outline on every side.
+    /// A card alone in a scrolled window has room for its outline on every side,
+    /// and a list whose scrolled window is the card fills it.
     #[test]
     fn scrolled_card_keeps_outline() {
         big_testkit::harness::require_gtk_test(|| {
             install();
-            let list = gtk::ListBox::builder().css_classes(["boxed-list"]).build();
-            list.append(&gtk::Label::new(Some("row")));
-            let scroller = gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .propagate_natural_height(true)
-                .child(&list)
-                .build();
-            let window = gtk::Window::builder().child(&scroller).build();
-            window.present();
-            big_testkit::harness::pump();
-            let viewport = scroller.child().expect("the list's viewport");
-            let card = list.compute_bounds(&viewport).expect("a shown list");
-            let (right, bottom) = (card.x() + card.width(), card.y() + card.height());
-            assert!(card.x() >= 4.0 && card.y() >= 4.0, "{card:?}");
-            assert!(
-                right <= viewport.width() as f32 - 4.0 && bottom <= viewport.height() as f32 - 4.0,
-                "{card:?}"
-            );
-            window.destroy();
+            for (classes, room) in [([].as_slice(), 4.0), (&["card"], 0.0)] {
+                let list = gtk::ListBox::builder().css_classes(["boxed-list"]).build();
+                list.append(&gtk::Label::new(Some("row")));
+                let scroller = gtk::ScrolledWindow::builder()
+                    .hscrollbar_policy(gtk::PolicyType::Never)
+                    .propagate_natural_height(true)
+                    .child(&list)
+                    .build();
+                for class in classes {
+                    scroller.add_css_class(class);
+                }
+                let window = gtk::Window::builder().child(&scroller).build();
+                window.present();
+                big_testkit::harness::pump();
+                let viewport = scroller.child().expect("the list's viewport");
+                let card = list.compute_bounds(&viewport).expect("a shown list");
+                let sides = [
+                    card.x(),
+                    card.y(),
+                    viewport.width() as f32 - card.x() - card.width(),
+                    viewport.height() as f32 - card.y() - card.height(),
+                ];
+                assert_eq!(sides, [room; 4], "{classes:?}");
+                window.destroy();
+            }
         });
     }
 
