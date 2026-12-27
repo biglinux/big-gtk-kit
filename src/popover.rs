@@ -50,10 +50,16 @@ unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
     // SAFETY: GTK shows a live popover through its own class.
     let popover: gtk::Popover = unsafe { from_glib_none(widget.cast::<gtk::ffi::GtkPopover>()) };
     if popover.is_autohide() {
-        close_beside(&popover);
-        if popover.is_visible() {
-            return; // Shown by what closed.
+        if !close_beside(&popover) || popover.is_visible() {
+            return; // Refused, or shown by what closed.
         }
+        SHOWN.with_borrow_mut(|shown| {
+            shown.retain(|it| {
+                it.upgrade()
+                    .is_some_and(|it| it.is_visible() && it.is_autohide())
+            });
+            shown.push(popover.downgrade());
+        });
     }
     if let Some(gtk_show) = GTK_SHOW.get() {
         // SAFETY: the function this one stands in for, with its own argument.
@@ -61,26 +67,25 @@ unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
     }
 }
 
-fn close_beside(popover: &gtk::Popover) {
-    let mut spared = vec![popover.clone()];
-    // Looked up again after each one: what closes may open another. Once each:
-    // one that opens itself again would never end this.
+/// Whether every popover with the grab that `popover` does not hang from is
+/// closed: one that opens itself again keeps the grab.
+fn close_beside(popover: &gtk::Popover) -> bool {
+    let mut closed = Vec::new();
+    // Looked up again after each one: what closes may open another.
     while let Some(other) = SHOWN.with_borrow(|shown| {
-        shown.iter().filter_map(glib::WeakRef::upgrade).find(|it| {
-            it.is_visible() && it.is_autohide() && !popover.is_ancestor(it) && !spared.contains(it)
+        let mut newest_first = shown.iter().rev().filter_map(glib::WeakRef::upgrade);
+        newest_first.find(|it| {
+            it != popover && it.is_visible() && it.is_autohide() && !popover.is_ancestor(it)
         })
     }) {
+        if closed.contains(&other) {
+            return false;
+        }
         // `popdown` would close the menu both hang from too.
         other.set_visible(false);
-        spared.push(other);
+        closed.push(other);
     }
-    SHOWN.with_borrow_mut(|shown| {
-        shown.retain(|it| {
-            it.upgrade()
-                .is_some_and(|it| it.is_visible() && it.is_autohide())
-        });
-        shown.push(popover.downgrade());
-    });
+    true
 }
 
 /// Unparent `popover` once it closes, so a menu made per click does not pin
@@ -167,7 +172,7 @@ mod tests {
 
     #[gtk::test]
     #[ignore = "needs a display"]
-    fn popover_reopening_itself_ends() {
+    fn popover_reopening_itself_keeps_the_grab() {
         gtk::init().expect("a display");
         install();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -191,7 +196,9 @@ mod tests {
             }
         });
         other.popup();
+        pump();
         assert_eq!(reopened.get(), 1);
+        assert!(stubborn.is_mapped() && !other.is_visible());
         stubborn.disconnect(handler);
         for popover in [stubborn, other] {
             popover.unparent();
