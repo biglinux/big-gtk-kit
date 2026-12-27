@@ -111,9 +111,9 @@ This turns on what needs no change at the call sites:
   program drops the ones it set for this. A scrolled window with the `card`
   class gets none;
 - choosing the font a person presses Enter on in `GtkFontDialog`: a search
-  leaves no font chosen and the arrows then move only the focus, so Enter
-  answered with no font and no error, and gtk-rs crashed the program reading it
-  (GTK 4.24, still so on `main`).
+  leaves no font chosen and the first arrow moves only the focus to the list, so
+  Enter there answers with no font and no error, and gtk-rs crashes the program
+  reading it (GTK 4.24, still so on `main`).
 
 ## Workarounds
 
