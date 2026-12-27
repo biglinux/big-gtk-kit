@@ -315,8 +315,7 @@ fn name_menu_items(menu: &gtk::Widget) {
         let label = big_gtk_kit::widget_tree::children(&item)
             .find_map(|part| part.downcast::<gtk::Label>().ok());
         if is_menu_item && let Some(label) = label {
-            item.reset_relation(gtk::AccessibleRelation::LabelledBy);
-            item.update_property(&[gtk::accessible::Property::Label(&label.text())]);
+            big_gtk_kit::accessible::name(&item, &label.text());
         }
     }
 }
@@ -344,7 +343,7 @@ pub fn set_menu_button_accessible_label(button: &gtk::MenuButton, label: &str) {
     if button.accessible_role() != gtk::AccessibleRole::Button {
         button.set_accessible_role(gtk::AccessibleRole::Button);
     }
-    button.update_property(&[gtk::accessible::Property::Label(label)]);
+    big_gtk_kit::accessible::name(button, label);
 }
 
 /// Build a native menu popover that keeps sections/submenus from a `GMenuModel`.

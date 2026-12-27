@@ -1,0 +1,29 @@
+id: accessible-name
+language: Rust
+severity: error
+message: Name a widget that shows text with big_gtk_kit::accessible::name
+note: GTK names a button after the text it shows, by a relation that outranks the label property, so a name set by the property alone is never announced. Words that only add to the text go in Property::Description.
+rule:
+  any:
+    - kind: call_expression
+      pattern: $B.reset_relation($R)
+      has:
+        field: arguments
+        regex: 'AccessibleRelation::LabelledBy'
+    - kind: expression_statement
+      has:
+        pattern: $B.update_property($A)
+      regex: 'Property::Label\('
+      follows:
+        stopBy: end
+        kind: let_declaration
+        all:
+          - has: {field: pattern, pattern: $B}
+          - has:
+              field: value
+              regex: '^(gtk::)?(Toggle|Check)?Button::(with_label|with_mnemonic|builder\(\)(?s:.)*\.label)\('
+# The owner's module, the kit's field name for a drop-down, and tests that read
+# a relation back.
+ignores:
+  - src/accessible.rs
+  - src/dropdown.rs

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BigLinux contributors
 // SPDX-License-Identifier: MIT
 
-//! Accessibility relations that name other widgets.
+//! Accessible names, and the relations that name other widgets.
 
 use gtk::glib;
 use gtk::glib::translate::{IntoGlib, ToGlibContainerFromSlice, ToGlibPtr, ToGlibPtrMut};
@@ -38,9 +38,36 @@ pub fn relate(
     }
 }
 
+/// Announce `widget` as `name` to a screen reader, whatever it shows.
+///
+/// A button built with a label is labeled by that label, which outranks a
+/// label property, so the relation goes; a label set on the button after this
+/// call relates it again.
+pub fn name(widget: &impl IsA<gtk::Accessible>, name: &str) {
+    widget.reset_relation(gtk::AccessibleRelation::LabelledBy);
+    widget.update_property(&[gtk::accessible::Property::Label(name)]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn text_button_takes_given_name() {
+        gtk::init().expect("a display");
+        let button = gtk::Button::with_label("Remove");
+        let labeled = |button: &gtk::Button| {
+            gtk::test_accessible_has_relation(button, gtk::AccessibleRelation::LabelledBy)
+        };
+        assert!(labeled(&button), "GTK names it after its label");
+        name(&button, "Remove Downloads from the list");
+        assert!(!labeled(&button));
+        assert!(gtk::test_accessible_has_property(
+            &button,
+            gtk::AccessibleProperty::Label
+        ));
+    }
 
     #[gtk::test]
     #[ignore = "needs a display"]

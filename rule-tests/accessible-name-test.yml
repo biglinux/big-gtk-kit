@@ -1,0 +1,21 @@
+id: accessible-name
+valid:
+  - 'fn f(button: &gtk::Button) { big_gtk_kit::accessible::name(button, "Remove a.txt"); }'
+  - 'fn f(row: &gtk::Widget) { row.reset_relation(gtk::AccessibleRelation::DescribedBy); }'
+  - 'fn f() { let button = gtk::Button::from_icon_name("list-add-symbolic"); button.update_property(&[gtk::accessible::Property::Label("Add")]); }'
+  - 'fn f() { let button = gtk::Button::with_label("Cancel"); button.update_property(&[gtk::accessible::Property::Description("Cancel every active transfer")]); }'
+invalid:
+  - 'fn f(button: &gtk::Button) { button.reset_relation(gtk::AccessibleRelation::LabelledBy); }'
+  - 'fn f() { let button = gtk::Button::with_label("Remove"); button.update_property(&[gtk::accessible::Property::Label("Remove a.txt")]); }'
+  - |
+    fn f() {
+        let end = gtk::Button::builder()
+            .css_classes(["flat"])
+            .label("End")
+            .build();
+        end.add_css_class("pill");
+        end.update_property(&[
+            gtk::accessible::Property::Label("End it"),
+            gtk::accessible::Property::KeyShortcuts("Delete"),
+        ]);
+    }

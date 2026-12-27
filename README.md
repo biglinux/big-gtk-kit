@@ -116,6 +116,7 @@ ast-grep rules under `rules/` find the hand-made copies of the last two.
 
 | Use | Instead of | Why (measured) |
 |---|---|---|
+| `accessible::name` | `update_property` with a label, on a button that shows text | GTK names the button after its text, by a relation that outranks the property: the given name is never announced |
 | `accessible::relate` | `update_relation` | gtk-rs 0.11 leaks the target list on every call |
 | `alert::choose`, `choose_future` | `AlertDialogExtManual::choose` | libadwaita-rs 0.9 keeps every dialog asked that way |
 | `alert::Alert` | `adw::AlertDialog::new`, `builder` | libadwaita 1.9 leaves three breakpoints of every dialog shown as a sheet behind, about 1.8 KB an opening; an `Alert` made for a parent in an `AdwWindow` asks again with a dialog already made; add responses, connect `closed` and downgrade through it (a `WeakAlert` from an earlier question stops upgrading) |

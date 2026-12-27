@@ -721,16 +721,11 @@ fn popover_open(native: &gtk::Widget, owner: &gtk::Widget) -> bool {
 }
 
 /// Give `widget` one name: the tooltip a person reads and the label a screen
-/// reader announces.
-///
-/// A button built with a label is labeled by that label, which outranks a
-/// label property, so the relation goes; a label set on the button after this
-/// call relates it again.
+/// reader announces, as [`accessible::name`](crate::accessible::name) sets it.
 pub fn name_control(widget: &impl IsA<gtk::Widget>, label: &str) {
     let widget = widget.upcast_ref::<gtk::Widget>();
     widget.set_tooltip_text(Some(label));
-    widget.reset_relation(gtk::AccessibleRelation::LabelledBy);
-    widget.update_property(&[gtk::accessible::Property::Label(label)]);
+    crate::accessible::name(widget, label);
 }
 
 /// Build an icon-only button with tooltip and accessible label set together.
