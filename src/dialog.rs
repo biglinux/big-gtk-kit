@@ -134,8 +134,8 @@ pub(crate) struct Opening {
     handlers: RefCell<Vec<glib::SignalHandlerId>>,
     controllers: RefCell<Vec<gtk::EventController>>,
     number: Cell<u64>,
-    /// Closed over a window, so it may go back once it leaves it.
-    reusable: Cell<bool>,
+    /// Closed over a window, so it is given back once it leaves it.
+    closed_as_sheet: Cell<bool>,
     /// The widget this opening is presented on, held weakly; `None` for one in
     /// a window of its own.
     parent: RefCell<Option<glib::WeakRef<gtk::Widget>>>,
@@ -193,7 +193,7 @@ impl Opening {
         for controller in self.controllers.take() {
             dialog.remove_controller(&controller);
         }
-        self.reusable.set(false);
+        self.closed_as_sheet.set(false);
         self.parent.take();
         if self.content_width_set.take() {
             self.content_width_kept.set(true);
@@ -402,9 +402,10 @@ fn safe_answer_beside(destructive: &gtk::Widget) -> Option<gtk::Widget> {
 
 /// Hand `dialog` to `give_back` once it has closed and left its window, with
 /// the number of the opening that ended and whether it can be shown again: at
-/// the end of its closing, or with its window. Not at `closed`, which comes as the closing starts and
-/// before the `response` that closed an alert; in an idle, because one closing
-/// without animation leaves before that `response` too.
+/// the end of its closing, or with its window. Not at `closed`, which comes as
+/// the closing starts and before the `response` that closed an alert; in an
+/// idle, because one closing without animation leaves before that `response`
+/// too.
 ///
 /// Only for a dialog made for [`presents_in_window`]. One that was shown in a
 /// window of its own all the same (its parent's window changed) is never given
@@ -425,13 +426,13 @@ pub(crate) fn give_back_once_left<D: IsA<adw::Dialog> + IsA<gtk::Widget>>(
         .connect_closed(move |dialog| {
             let windowed =
                 WidgetExt::parent(dialog).is_some_and(|parent| parent.is::<gtk::Window>());
-            closing.reusable.set(!windowed);
+            closing.closed_as_sheet.set(!windowed);
             seen.set(sheet_came_up(dialog));
         });
     let give_back = Rc::new(give_back);
     let leaving = Rc::clone(opening);
     dialog.connect_notify_local(Some("parent"), move |dialog, _| {
-        if WidgetExt::parent(dialog).is_some() || !leaving.reusable.get() {
+        if WidgetExt::parent(dialog).is_some() || !leaving.closed_as_sheet.get() {
             return;
         }
         // Held from here: the window was its last owner.
