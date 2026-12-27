@@ -365,7 +365,8 @@ fn hide_bar(revealer: &gtk::Revealer) {
     }
 }
 
-fn moved_beyond_epsilon(last: (f64, f64), now: (f64, f64)) -> bool {
+/// Whether the pointer moved far enough from `last` to bring faded bars back.
+pub(crate) fn moved_beyond_epsilon(last: (f64, f64), now: (f64, f64)) -> bool {
     !((now.0 - last.0).abs() < MOTION_EPSILON_PX && (now.1 - last.1).abs() < MOTION_EPSILON_PX)
 }
 

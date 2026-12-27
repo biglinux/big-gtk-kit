@@ -617,6 +617,42 @@ fn removed_item_leaves_cursor_in_place() {
     window.destroy();
 }
 
+/// Keys start from what the program selected in the rows that replaced the
+/// ones with the keyboard, and from the first where it selected none.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn keys_follow_the_selection_of_new_rows() {
+    let (view, selection, window) = shown_view();
+    let list = selection
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("strings");
+    let activated = Rc::new(std::cell::Cell::new(None));
+    let heard = Rc::clone(&activated);
+    view.connect_activate(move |_, position| heard.set(Some(position)));
+    view.grab_focus();
+    list.splice(0, list.n_items(), &["a", "b", "c", "d", "e"]);
+    selection.select_item(2, true);
+    pump();
+    assert_eq!(view.cursor(), Some(2), "the ring is where Enter acts");
+    key(&view, gdk::Key::Return);
+    assert_eq!(activated.take(), Some(2));
+    move_cursor(&view, Step::Down, false, false);
+    assert_eq!(view.cursor(), Some(3));
+
+    list.splice(0, list.n_items(), &["m", "n"]);
+    list.splice(0, 0, &["a", "b"]);
+    pump();
+    move_cursor(&view, Step::Down, false, false);
+    assert_eq!(view.cursor(), Some(0), "rows still arriving");
+
+    list.splice(0, list.n_items(), &["m", "n"]);
+    selection.select_item(0, true);
+    list.splice(0, 0, &["a", "b"]);
+    assert_eq!(view.cursor(), Some(2), "moved with the selected row");
+    window.destroy();
+}
+
 /// The menu key asks for the selection's menu when nobody moved the cursor.
 #[gtk::test]
 #[ignore = "needs a display"]

@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use gtk::prelude::*;
 use gtk::{gdk, glib, graphene};
 
+use crate::immersion::moved_beyond_epsilon;
 use crate::timer::OnceTimer;
 use crate::widget_tree::children;
 
@@ -77,7 +78,7 @@ pub fn install() {
     }
     if let Some(display) = gdk::Display::default() {
         let hide_all: Rc<dyn Fn()> = Rc::new(|| for_every_engine(Engine::dismiss));
-        let hide_until_motion: Rc<dyn Fn()> = Rc::new(|| for_every_engine(Engine::hide));
+        let hide_until_motion: Rc<dyn Fn()> = Rc::new(|| for_every_engine(Engine::fade));
         // SAFETY: both keys hold an `Rc<dyn Fn()>` (see their definitions).
         unsafe {
             display.set_data(HIDE_ALL_KEY, hide_all);
@@ -204,6 +205,7 @@ fn attach(native: &gtk::Widget) {
         shown: Cell::new(false),
         hidden_at: Cell::new(None),
         pressed: Cell::new(false),
+        faded_at: Cell::new(None),
         pointer: Cell::default(),
         controllers: RefCell::default(),
         handlers: RefCell::default(),
@@ -313,6 +315,9 @@ struct Engine {
     hidden_at: Cell<Option<Instant>>,
     /// Pressed on the current owner: no card until the pointer moves to another.
     pressed: Cell<bool>,
+    /// Where the pointer rested as the current owner faded: no card until it
+    /// moves as far as brings the owner back.
+    faded_at: Cell<Option<(f64, f64)>>,
     /// Last pointer position, in the native's coordinates.
     pointer: Cell<(f64, f64)>,
     controllers: RefCell<Vec<gtk::EventController>>,
@@ -339,7 +344,9 @@ impl Engine {
             // Before GTK's own hover timer can fire for it.
             silence(owner);
         }
-        if owner == self.owner() && area == *self.area.borrow() {
+        let returns = !self.pressed.get()
+            && (self.faded_at.get()).is_some_and(|at| moved_beyond_epsilon(at, (x, y)));
+        if !returns && owner == self.owner() && area == *self.area.borrow() {
             if display_flag(FOLLOW_POINTER_KEY)
                 && self.shown.get()
                 && let Some(owner) = &owner
@@ -365,6 +372,7 @@ impl Engine {
             self.hide();
         }
         self.pressed.set(false);
+        self.faded_at.set(None);
         let Some(owner) = owner else {
             return;
         };
@@ -533,6 +541,13 @@ impl Engine {
         self.popdown();
         // The next owner waits its delay, as after any action.
         self.hidden_at.set(None);
+    }
+
+    /// Close the card until its owner, which faded, is back.
+    fn fade(&self) {
+        self.timer.cancel();
+        self.faded_at.set(Some(self.pointer.get()));
+        self.popdown();
     }
 
     fn hide(&self) {
@@ -876,7 +891,10 @@ mod tests {
 
         hide_until_motion();
         assert!(!engine.shown.get(), "the card fades with its control");
+        engine.hovered(x, y);
         engine.hovered(x + 1.0, y);
+        assert!(!engine.shown.get(), "a tremble leaves the control faded");
+        engine.hovered(x + 2.0, y);
         assert!(engine.shown.get(), "the pointer moved over the control");
 
         hide_all();
