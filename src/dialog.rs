@@ -395,10 +395,11 @@ fn safe_answer_beside(destructive: &gtk::Widget) -> Option<gtk::Widget> {
     })
 }
 
-/// Hand `dialog` to `give_back` once it has closed and left its window: at the
-/// end of its closing, or with its window. Not at `closed`, which comes as the
-/// closing starts and before the `response` that closed an alert; in an idle,
-/// because one closing without animation leaves before that `response` too.
+/// End `opening` once `dialog` has closed and left its window, and hand the
+/// dialog to `give_back` when it can be shown again: at the end of its closing,
+/// or with its window. Not at `closed`, which comes as the closing starts and
+/// before the `response` that closed an alert; in an idle, because one closing
+/// without animation leaves before that `response` too.
 ///
 /// Only for a dialog made for [`presents_in_window`]. One that was shown in a
 /// window of its own all the same (its parent's window changed) is never given
@@ -412,12 +413,15 @@ pub(crate) fn give_back_once_left<D: IsA<adw::Dialog> + IsA<gtk::Widget>>(
     give_back: impl Fn(D, u64) + 'static,
 ) {
     let closing = Rc::clone(opening);
+    let came_up = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&came_up);
     dialog
         .upcast_ref::<adw::Dialog>()
         .connect_closed(move |dialog| {
             let windowed =
                 WidgetExt::parent(dialog).is_some_and(|parent| parent.is::<gtk::Window>());
-            closing.reusable.set(!windowed && sheet_came_up(dialog));
+            closing.reusable.set(!windowed);
+            seen.set(sheet_came_up(dialog));
         });
     let give_back = Rc::new(give_back);
     let leaving = Rc::clone(opening);
@@ -427,11 +431,15 @@ pub(crate) fn give_back_once_left<D: IsA<adw::Dialog> + IsA<gtk::Widget>>(
         }
         // Held from here: the window was its last owner.
         let (dialog, opening) = (dialog.clone(), Rc::clone(&leaving));
-        let give_back = Rc::clone(&give_back);
+        let give_back = came_up.get().then(|| Rc::clone(&give_back));
         let number = opening.number();
         glib::idle_add_local_once(move || {
-            if WidgetExt::parent(&dialog).is_none() && opening.number() == number {
-                give_back(dialog, number);
+            if WidgetExt::parent(&dialog).is_some() || opening.number() != number {
+                return;
+            }
+            match give_back {
+                Some(give_back) => give_back(dialog, number),
+                None => opening.end(&dialog),
             }
         });
     });
@@ -1164,15 +1172,15 @@ mod tests {
                     .build();
                 window.present();
                 pump();
+                let made = RefCell::new(None);
                 let open = || {
                     if kept {
                         present_kept(&window, adw::ShortcutsDialog::new);
                     } else {
                         let content = gtk::Label::new(Some("Ready"));
-                        Dialog::builder(Some(&window))
-                            .child(&content)
-                            .build()
-                            .present();
+                        let dialog = Dialog::builder(Some(&window)).child(&content).build();
+                        dialog.present();
+                        made.replace(Some(dialog));
                     }
                     window.visible_dialog().expect("a dialog")
                 };
@@ -1191,6 +1199,10 @@ mod tests {
                 for _ in 0..10 {
                     pump();
                 }
+                assert!(
+                    made.take().is_none_or(|dialog| !dialog.is_current()),
+                    "closed after {frames} frames: the opening goes on"
+                );
                 let again = open();
                 for _ in 0..10 {
                     pump();

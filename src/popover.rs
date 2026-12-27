@@ -4,12 +4,14 @@
 //! One popover with the grab at a time, and transient ones that unparent
 //! themselves.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
 use gtk::glib::translate::{IntoGlib, from_glib_none};
 use gtk::prelude::*;
 use gtk::{glib, glib::gobject_ffi};
+
+use crate::widget_tree::subtree;
 
 type Show = unsafe extern "C" fn(*mut gtk::ffi::GtkWidget);
 
@@ -19,6 +21,7 @@ static GTK_SHOW: OnceLock<Show> = OnceLock::new();
 thread_local! {
     /// The popovers shown with the grab; closed ones leave when the next is shown.
     static SHOWN: RefCell<Vec<glib::WeakRef<gtk::Popover>>> = const { RefCell::new(Vec::new()) };
+    static REFUSING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Let one popover have the grab at a time, with the ones inside it. A drop-down
@@ -45,6 +48,14 @@ pub(crate) fn install() {
             (*class).show = Some(show);
         }
     }
+    // Those a program opened first, each after the one it is inside of.
+    let open = gtk::Window::list_toplevels()
+        .into_iter()
+        .flat_map(|window| subtree(&window))
+        .filter_map(|widget| widget.downcast::<gtk::Popover>().ok())
+        .filter(has_grab)
+        .map(|popover| popover.downgrade());
+    SHOWN.with_borrow_mut(|shown| shown.extend(open));
 }
 
 /// `GtkPopover`'s `show`; a subclass with its own chains up to it.
@@ -57,8 +68,12 @@ unsafe extern "C" fn show(widget: *mut gtk::ffi::GtkWidget) {
             return; // Shown by what closed.
         }
         if !free {
-            // Releases the button that asked for it.
-            popover.emit_by_name::<()>("closed", &[]);
+            // Releases the button that asked for it, once: what answers `closed`
+            // may ask again.
+            if !REFUSING.replace(true) {
+                popover.emit_by_name::<()>("closed", &[]);
+                REFUSING.set(false);
+            }
             return;
         }
         SHOWN.with_borrow_mut(|shown| {
@@ -185,6 +200,31 @@ mod tests {
 
     #[gtk::test]
     #[ignore = "needs a display"]
+    fn popover_open_before_install_closes() {
+        gtk::init().expect("a display");
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let window = gtk::Window::builder().child(&content).build();
+        window.present();
+        pump();
+        let [before, after] = [(); 2].map(|()| {
+            let popover = gtk::Popover::builder().child(&gtk::Entry::new()).build();
+            popover.set_parent(&content);
+            popover
+        });
+        before.popup();
+        pump();
+        install();
+        after.popup();
+        pump();
+        assert!(after.is_mapped() && !before.is_visible());
+        for popover in [before, after] {
+            popover.unparent();
+        }
+        window.destroy();
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
     fn popover_reopening_itself_keeps_the_grab() {
         gtk::init().expect("a display");
         install();
@@ -243,9 +283,11 @@ mod tests {
         menu.popup();
         pinned.popup();
         pump();
+        let asked_again = inner.connect_closed(gtk::Popover::popup);
         button.popup();
         pump();
         assert!(!inner.is_visible() && !button.is_active());
+        inner.disconnect(asked_again);
         assert!(menu.is_mapped() && pinned.is_mapped());
         menu.popdown();
         pump();
