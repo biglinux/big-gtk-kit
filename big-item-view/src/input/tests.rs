@@ -653,6 +653,21 @@ fn keys_follow_the_selection_of_new_rows() {
     window.destroy();
 }
 
+/// Space gives back what it took, on the item the focus came to.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn space_stays_on_its_item() {
+    let (view, selection, window) = shown_view();
+    view.set_toggle_selection(true);
+    selection.select_all();
+    place_unvisited_cursor(&view, 0);
+    key(&view, gdk::Key::space);
+    assert!(!selection.is_selected(0));
+    key(&view, gdk::Key::space);
+    assert!(selection.is_selected(0) && selection.is_selected(1));
+    window.destroy();
+}
+
 /// The menu key asks for the selection's menu when nobody moved the cursor.
 #[gtk::test]
 #[ignore = "needs a display"]
@@ -688,6 +703,7 @@ fn offset_waits_for_the_rows() {
         .and_downcast::<gtk::StringList>()
         .expect("strings");
     list.splice(0, 3, &names);
+    view.scroll_to(0, gtk::ListScrollFlags::NONE);
     view.scroll_to_offset(1000.0);
     pump();
     assert_eq!(scroller.vadjustment().value(), 1000.0);
@@ -1239,6 +1255,16 @@ fn slipped_press_opens_pressed_item() {
         ((x, top - 2.0), (x, top + 2.0))
     };
     assert_eq!(opened_by(false, |_, _| {}, border), [1]);
+}
+
+/// A notice laid over the item between the press and the release keeps it shut.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn covered_press_opens_nothing() {
+    let cover = |view: &ItemView, _: &gtk::gio::ListStore| {
+        view.cover(1, &gtk::Button::with_label("Undo"));
+    };
+    assert_eq!(opened_after(false, cover, 1), []);
 }
 
 /// A press dragged onto another item is given up, as on a button.

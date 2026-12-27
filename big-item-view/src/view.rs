@@ -245,6 +245,7 @@ impl ItemView {
     /// holds are laid out: for a consumer that puts a listing back where it was
     /// left, before the view knows how long the listing is.
     pub fn scroll_to_offset(&self, offset: f64) {
+        self.imp().reveal_after_layout.set(None);
         self.imp().offset_after_layout.set(Some(offset));
         self.queue_allocate();
     }

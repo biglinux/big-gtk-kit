@@ -428,7 +428,14 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
         .filter(|position| {
             pressed.is_some() && view.model().and_then(|model| model.item(*position)) == pressed
         })
-        .or_else(|| imp.press_position.get().filter(|_| !disturbed && !dragged));
+        .or_else(|| {
+            // Unless something was laid over it since.
+            let pressed = imp
+                .press_position
+                .get()
+                .filter(|_| !disturbed && !dragged)?;
+            (view.position_at(press_x, press_y) == Some(pressed)).then_some(pressed)
+        });
     let (ctrl, shift) = modifiers(gesture);
     if imp.single_click.get()
         && !imp.toggle_selection.get()
@@ -876,6 +883,7 @@ fn install_keys(view: &ItemView) {
             }
             gdk::Key::space if ctrl || view.imp().toggle_selection.get() => {
                 if let Some(position) = cursor {
+                    view.imp().set_cursor(cursor);
                     toggle(&view, position);
                     return glib::Propagation::Stop;
                 }
@@ -890,6 +898,7 @@ fn install_keys(view: &ItemView) {
             }
             gdk::Key::a | gdk::Key::A if ctrl => {
                 if let Some(model) = view.model() {
+                    view.imp().set_cursor(cursor);
                     if shift {
                         model.unselect_all();
                     } else {
