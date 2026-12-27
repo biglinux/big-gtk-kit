@@ -82,6 +82,11 @@ export GSETTINGS_BACKEND=memory
 # trigger into the person's cgroup and wake when the person's desktop is short.
 unset MEMORY_PRESSURE_WATCH MEMORY_PRESSURE_WRITE
 
+# A caller in a session with an accessibility bus of its own passes down that
+# bus's address, which a program asks before org.a11y.Bus: programs of several
+# runs at once would then share one tree.
+unset AT_SPI_BUS_ADDRESS
+
 # A home of its own: tests write desktop entries and settings into the data and
 # config homes, and a program run here reads and writes its configuration and
 # state. The tool homes keep the developer's paths, resolved before the switch:
