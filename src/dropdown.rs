@@ -352,6 +352,7 @@ fn fit_where_shown(label: &gtk::Label) {
 /// shown, the chosen item takes it, or only scrolls into view where a search
 /// field keeps the keyboard.
 fn focus_chosen_item_on_open<W: IsA<gtk::Widget>>(owner: &W, selected: fn(&W) -> u32) {
+    crate::popover::install();
     let Some(popover) = first_descendant::<gtk::Popover>(owner.upcast_ref()) else {
         return;
     };
@@ -360,9 +361,6 @@ fn focus_chosen_item_on_open<W: IsA<gtk::Widget>>(owner: &W, selected: fn(&W) ->
         let Some(owner) = owner.upgrade() else {
             return;
         };
-        if owner.is_mapped() && !popover.is_mapped() {
-            show_refused_popup(popover);
-        }
         let chosen = selected(&owner);
         if chosen != gtk::INVALID_LIST_POSITION
             && let Some(list) = first_descendant::<gtk::ListView>(popover.upcast_ref())
@@ -462,29 +460,6 @@ fn plain_letters(text: &str) -> String {
         .chars()
         .filter(|character| !('\u{300}'..='\u{36f}').contains(character))
         .collect()
-}
-
-/// Close the other open popups and show `popover`, which GDK refused.
-///
-/// GDK refuses a popup that takes the grab while one it does not hang from is
-/// open, and keeps the grab it took for it: no window of the program answers a
-/// click after that. A press outside closes the first popup by itself; a
-/// screen reader opens the second one with the first still up.
-fn show_refused_popup(popover: &gtk::Popover) {
-    let others: Vec<gtk::Popover> = gtk::Window::list_toplevels()
-        .iter()
-        .flat_map(subtree)
-        .filter_map(|widget| widget.downcast::<gtk::Popover>().ok())
-        .filter(|other| other.is_mapped() && other.is_autohide() && !popover.is_ancestor(other))
-        .collect();
-    if others.is_empty() {
-        return;
-    }
-    for other in others {
-        other.popdown();
-    }
-    popover.map();
-    popover.child_focus(gtk::DirectionType::TabForward);
 }
 
 fn first_descendant<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<T> {
@@ -780,8 +755,7 @@ mod tests {
         });
     }
 
-    /// A drop-down a screen reader opens while another one is open takes its
-    /// place, in the same window and in another one.
+    /// A screen reader opens a drop-down with another one still open.
     #[test]
     fn second_popup_replaces_the_first() {
         big_testkit::harness::require_gtk_test(|| {
