@@ -132,6 +132,7 @@ the last three.
 |---|---|---|
 | `accessible::name` | `update_property` with a label, on a button that shows text | GTK names the button after its text, by a relation that outranks the property: the given name is never announced |
 | `accessible::relate` | `update_relation` | gtk-rs 0.11 leaks the target list on every call |
+| `announce::announce`, `announce_from_window` | `AccessibleExt::announce` | GTK 4.22 to 4.24 calls a NULL function where the accessibility bus is missing, and the process dies |
 | `alert::choose`, `choose_future` | `AlertDialogExtManual::choose` | libadwaita-rs 0.9 keeps every dialog asked that way |
 | `alert::Alert` | `adw::AlertDialog::new`, `builder` | libadwaita 1.9 leaves three breakpoints of every dialog shown as a sheet behind, about 1.8 KB an opening; an `Alert` made for a parent in an `AdwWindow` asks again with a dialog already made; add responses, connect `closed` and downgrade through it (a `WeakAlert` from an earlier question stops upgrading) |
 | `breakpoint::add` | `add_breakpoint` | libadwaita up to 1.10 never releases a window's breakpoints, and leaves their handlers aimed at the freed window; it also moves the keyboard to the header when a breakpoint changes, and writes into freed memory when the widget that had it outlives the window; an `sp` length grows with the text scale alone, not with a larger interface font |

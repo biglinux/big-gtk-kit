@@ -11,6 +11,7 @@
 
 pub mod accessible;
 pub mod alert;
+pub mod announce;
 pub mod breakpoint;
 pub mod capture;
 pub mod css;
