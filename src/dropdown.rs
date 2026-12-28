@@ -392,14 +392,19 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
     };
     let owner = owner.downgrade();
     let own = RefCell::new(None::<gtk::StringFilter>);
+    let nothing_found = NothingFound::below(&popover);
     // After the owner's own handler, which filters by the text as typed.
     search.connect_search_changed(move |search| {
         let Some(owner) = owner.upgrade() else {
             return;
         };
-        let Some(choices) = first_descendant::<gtk::Popover>(owner.upcast_ref())
+        let Some(list) = first_descendant::<gtk::Popover>(owner.upcast_ref())
             .and_then(|popover| first_descendant::<gtk::ListView>(popover.upcast_ref()))
-            .and_then(|list| list.model())
+        else {
+            return;
+        };
+        let Some(choices) = list
+            .model()
             .and_downcast::<gtk::SingleSelection>()
             .and_then(|selection| selection.model())
             .and_downcast::<gtk::FilterListModel>()
@@ -419,6 +424,7 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
             && choices.filter().as_ref() == Some(filter.upcast_ref())
         {
             filter.set_search(Some(&typed));
+            nothing_found.tell(search, &list, choices.n_items() == 0 && !typed.is_empty());
             return;
         }
         let plain = gtk::ClosureExpression::with_callback(gtk::Expression::NONE, move |values| {
@@ -435,7 +441,48 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
         filter.set_search(Some(&typed));
         choices.set_filter(Some(&filter));
         own.replace(Some(filter));
+        nothing_found.tell(search, &list, choices.n_items() == 0 && !typed.is_empty());
     });
+}
+
+/// What a popup says in place of a list its search left empty.
+struct NothingFound(gtk::Label);
+
+impl NothingFound {
+    fn below(popover: &gtk::Popover) -> Self {
+        // libadwaita's words, already in the languages it is translated to.
+        let label = gtk::Label::builder()
+            .label(gtk::glib::dgettext(Some("libadwaita"), "No Results Found"))
+            .css_classes(["dimmed"])
+            .margin_top(12)
+            .margin_bottom(12)
+            .visible(false)
+            .build();
+        if let Some(scrolled) = first_descendant::<gtk::ScrolledWindow>(popover.upcast_ref())
+            && let Some(content) = scrolled.parent()
+        {
+            label.insert_after(&content, Some(&scrolled));
+        }
+        Self(label)
+    }
+
+    fn tell(&self, search: &gtk::SearchEntry, list: &gtk::ListView, nothing: bool) {
+        let Self(label) = self;
+        if label.get_visible() == nothing {
+            return;
+        }
+        // The popup keeps the width its choices gave it.
+        label.set_width_request(if nothing { list.width() } else { -1 });
+        label.set_visible(nothing);
+        if nothing {
+            // From the field with the keyboard, which a screen reader follows.
+            crate::announce::announce(
+                search,
+                &label.label(),
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
+        }
+    }
 }
 
 /// The text of the choice `item`: what `expression` gives for it, else a
@@ -718,12 +765,25 @@ mod tests {
                 let search = first_descendant::<gtk::SearchEntry>(owner).expect("search");
                 let list = first_descendant::<gtk::ListView>(popup.upcast_ref()).expect("list");
                 let shown = || list.model().map_or(0, |model| model.n_items());
+                let nothing_found = descendants(&popup)
+                    .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+                    .find(|label| label.label() == "No Results Found")
+                    .expect("words for an empty list");
+                assert!(!nothing_found.is_visible());
                 for (typed, found) in [("luis", 0), ("ola", 4)] {
+                    let width = popup.width();
                     search.set_text(typed);
                     assert!(
                         big_testkit::harness::pump_until(|| shown() == found),
                         "{typed}: {}",
                         shown()
+                    );
+                    assert_eq!(nothing_found.is_visible(), found == 0, "{typed}");
+                    big_testkit::harness::pump();
+                    assert!(
+                        popup.width() >= width,
+                        "{typed}: {} of {width}",
+                        popup.width()
                     );
                 }
                 popup.popdown();
