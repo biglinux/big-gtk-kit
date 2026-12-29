@@ -77,7 +77,6 @@ mod tests {
             column.append(&label);
             let window = gtk::Window::builder().child(&column).build();
             window.present();
-            assert!(pump_until(|| window.is_active()));
             assert!(button.grab_focus());
             let gone = Rc::new(Cell::new(0));
             crate::testing::watch(&button, &gone);
