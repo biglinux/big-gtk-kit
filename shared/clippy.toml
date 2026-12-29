@@ -75,6 +75,9 @@ disallowed-methods = [
     { path = "gtk4::CssProvider::new", reason = "answers `prefers-color-scheme`, `prefers-contrast` and `prefers-reduced-motion` as light and no preference whatever the system says; use `big_relm4_components::css::provider`" },
     # From big-gtk-kit/clippy.toml, routed to the suite's own wrappers where it
     # has them.
+    { path = "libadwaita::NavigationSplitView::set_show_content", reason = "ends in an idle that holds no reference, which writes into freed memory when the window closes first (libadwaita up to 1.10); use `big_gtk_kit::split_view::set_show_content`" },
+    { path = "libadwaita::Toggle::set_child", reason = "the toggle never releases its child (libadwaita up to 1.10); use `big_gtk_kit::toggle::set_child`" },
+    { path = "libadwaita::builders::ToggleBuilder::child", reason = "the toggle never releases its child (libadwaita up to 1.10); use `big_gtk_kit::toggle::set_child`" },
     { path = "gtk4::prelude::AccessibleExt::announce", reason = "crashes the process where the accessibility bus is missing (GTK 4.22 to 4.24); use `big_gtk_kit::announce::announce`" },
     { path = "gtk4::prelude::AccessibleExtManual::update_relation", reason = "leaks the list of targets on every call (gtk-rs 0.11); use `big_gtk_kit::accessible::relate`" },
     { path = "libadwaita::PasswordEntryRow::new", reason = "leaks its buffer and the password in it (libadwaita 1.9), and a screen reader says the title twice; use `big_relm4_components::input::entry_row::password(adw::PasswordEntryRow::builder())`" },
