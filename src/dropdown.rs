@@ -11,7 +11,7 @@
 use crate::widget_tree::{children, descendants, subtree};
 use adw::prelude::*;
 use gtk::gdk;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Build a native choice row for preferences and dialog forms.
@@ -392,7 +392,7 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
     };
     let owner = owner.downgrade();
     let own = RefCell::new(None::<gtk::StringFilter>);
-    let nothing_found = Rc::new(NothingFound::below(&popover));
+    let nothing_found = NothingFound::below(&popover);
     let followed = gtk::glib::WeakRef::<gtk::FilterListModel>::new();
     // After the owner's own handler, which filters by the text as typed.
     search.connect_search_changed(move |search| {
@@ -455,6 +455,7 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
 }
 
 /// What a popup says in place of a list its search left empty.
+#[derive(Clone)]
 struct NothingFound(gtk::Label);
 
 impl NothingFound {
@@ -477,19 +478,24 @@ impl NothingFound {
 
     /// Say it too when `choices` change under a search already made.
     fn follow(
-        self: &Rc<Self>,
+        &self,
         choices: &gtk::FilterListModel,
         search: &gtk::SearchEntry,
         list: &gtk::ListView,
     ) {
-        let nothing_found = Rc::clone(self);
+        let nothing_found = self.clone();
         let (search, list) = (search.downgrade(), list.downgrade());
+        let waiting = Rc::new(Cell::new(false));
         choices.connect_items_changed(move |choices, _, _, _| {
-            let nothing_found = Rc::clone(&nothing_found);
+            if waiting.replace(true) {
+                return;
+            }
+            let (nothing_found, waiting) = (nothing_found.clone(), Rc::clone(&waiting));
             let (choices, search, list) = (choices.downgrade(), search.clone(), list.clone());
             // As a person types, the owner filters by the text with its accents
             // first, which may find nothing until the search here has run.
             gtk::glib::idle_add_local_once(move || {
+                waiting.set(false);
                 if let (Some(choices), Some(search), Some(list)) =
                     (choices.upgrade(), search.upgrade(), list.upgrade())
                 {
