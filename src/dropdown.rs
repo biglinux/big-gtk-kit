@@ -420,27 +420,29 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
         // The owner puts in a filter of its own when what it searches changes.
         // Kept otherwise, a longer search without accents goes on from what the
         // last one found.
-        if let Some(filter) = &*own.borrow()
-            && choices.filter().as_ref() == Some(filter.upcast_ref())
-        {
+        let kept = own
+            .borrow()
+            .clone()
+            .filter(|filter| choices.filter().as_ref() == Some(filter.upcast_ref()));
+        if let Some(filter) = kept {
             filter.set_search(Some(&typed));
-            nothing_found.tell(search, &list, choices.n_items() == 0 && !typed.is_empty());
-            return;
+        } else {
+            let plain =
+                gtk::ClosureExpression::with_callback(gtk::Expression::NONE, move |values| {
+                    let choice = values.first().and_then(|item| item.get().ok());
+                    choice
+                        .and_then(|choice| choice_text(&choice, expression.as_ref()))
+                        .map(|text| plain_letters(&text))
+                        .unwrap_or_default()
+                });
+            // A string filter, which the owner clears before it reads the
+            // position of the choice picked.
+            let filter = gtk::StringFilter::new(Some(plain));
+            filter.set_match_mode(match_mode);
+            filter.set_search(Some(&typed));
+            choices.set_filter(Some(&filter));
+            own.replace(Some(filter));
         }
-        let plain = gtk::ClosureExpression::with_callback(gtk::Expression::NONE, move |values| {
-            let choice = values.first().and_then(|item| item.get().ok());
-            choice
-                .and_then(|choice| choice_text(&choice, expression.as_ref()))
-                .map(|text| plain_letters(&text))
-                .unwrap_or_default()
-        });
-        // A string filter, which the owner clears before it reads the
-        // position of the choice picked.
-        let filter = gtk::StringFilter::new(Some(plain));
-        filter.set_match_mode(match_mode);
-        filter.set_search(Some(&typed));
-        choices.set_filter(Some(&filter));
-        own.replace(Some(filter));
         nothing_found.tell(search, &list, choices.n_items() == 0 && !typed.is_empty());
     });
 }
