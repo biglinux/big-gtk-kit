@@ -219,20 +219,23 @@ impl imp::ItemView {
     /// Whether the layout has to follow.
     pub(super) fn remeasure(&self, positions: std::ops::Range<u32>) -> bool {
         let at = positions.start as usize..positions.end as usize;
-        let titles = self.titles.borrow().clone();
-        let natural = self.natural_widths.borrow().clone();
-        let lines = self.title_lines.borrow().clone();
-        let same = titles.as_ref().is_none_or(|old| {
-            old.get(at.clone()) == self.measure_titles(positions.clone()).as_deref()
-        }) && natural.is_none_or(|old| {
-            old.get(at.clone()) == self.measure_natural(positions.clone()).as_deref()
-        }) && lines.zip(titles).is_none_or(|((width, old), titles)| {
-            let geometry = self.geometry.borrow().clone();
-            old.get(at.clone())
-                == self
-                    .count_lines(&geometry, width, &titles, positions.clone())
-                    .as_deref()
-        });
+        // The copies go before the splice, which would copy what they share.
+        let same = {
+            let titles = self.titles.borrow().clone();
+            let natural = self.natural_widths.borrow().clone();
+            let lines = self.title_lines.borrow().clone();
+            titles.as_ref().is_none_or(|old| {
+                old.get(at.clone()) == self.measure_titles(positions.clone()).as_deref()
+            }) && natural.is_none_or(|old| {
+                old.get(at.clone()) == self.measure_natural(positions.clone()).as_deref()
+            }) && lines.zip(titles).is_none_or(|((width, old), titles)| {
+                let geometry = self.geometry.borrow().clone();
+                old.get(at.clone())
+                    == self
+                        .count_lines(&geometry, width, &titles, positions.clone())
+                        .as_deref()
+            })
+        };
         if !same {
             let count = positions.end - positions.start;
             self.splice_measures(positions.start, count, count);
