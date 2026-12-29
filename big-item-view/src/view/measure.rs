@@ -90,7 +90,7 @@ impl imp::ItemView {
         }
         let titles = self.titles()?;
         let lines: Rc<[u8]> = self
-            .count_lines(geometry, width, &titles, 0..titles.len())?
+            .count_lines(geometry, width, &titles, 0..self.model()?.n_items())?
             .into();
         self.title_lines.replace(Some((key, lines.clone())));
         Some(lines)
@@ -103,7 +103,7 @@ impl imp::ItemView {
         geometry: &Geometry,
         width: f32,
         titles: &[f32],
-        positions: std::ops::Range<usize>,
+        positions: std::ops::Range<u32>,
     ) -> Option<Vec<u8>> {
         let (model, presenter) = (self.model()?, self.presenter.borrow().clone()?);
         let context = self
@@ -113,14 +113,14 @@ impl imp::ItemView {
             .map_or_else(|| self.obj().pango_context(), Probes::title_context);
         let lines = positions
             .map(|position| {
-                let single = titles.get(position).copied().unwrap_or(0.0);
+                let single = titles.get(position as usize).copied().unwrap_or(0.0);
                 if single + SUMMED_SHORT_BY <= width {
                     return 1;
                 }
-                let Some(item) = u32::try_from(position).ok().and_then(|at| model.item(at)) else {
+                let Some(item) = model.item(position) else {
                     return 1;
                 };
-                let title = presenter.title(position as u32, &crate::view::presented(&item));
+                let title = presenter.title(position, &crate::view::presented(&item));
                 let layout = draw::title_layout(&context, geometry, &title, width);
                 u8::try_from(layout.line_count()).unwrap_or(u8::MAX)
             })
@@ -133,14 +133,14 @@ impl imp::ItemView {
         if let Some(titles) = self.titles.borrow().clone() {
             return Some(titles);
         }
-        let count = self.model()?.n_items() as usize;
+        let count = self.model()?.n_items();
         let titles: Rc<[f32]> = self.measure_titles(0..count)?.into();
         self.titles.replace(Some(titles.clone()));
         Some(titles)
     }
 
     /// [`Self::titles`] for the items at `positions`.
-    fn measure_titles(&self, positions: std::ops::Range<usize>) -> Option<Vec<f32>> {
+    fn measure_titles(&self, positions: std::ops::Range<u32>) -> Option<Vec<f32>> {
         let (model, presenter) = (self.model()?, self.presenter.borrow().clone()?);
         let context = self
             .probes
@@ -151,15 +151,12 @@ impl imp::ItemView {
         let mut widths = self.title_chars.borrow_mut();
         let titles = positions
             .map(|position| {
-                u32::try_from(position)
-                    .ok()
-                    .and_then(|at| model.item(at))
-                    .map_or(0.0, |item| {
-                        widths.measure(
-                            &layout,
-                            &presenter.title(position as u32, &crate::view::presented(&item)),
-                        )
-                    })
+                model.item(position).map_or(0.0, |item| {
+                    widths.measure(
+                        &layout,
+                        &presenter.title(position, &crate::view::presented(&item)),
+                    )
+                })
             })
             .collect();
         Some(titles)
@@ -174,9 +171,9 @@ impl imp::ItemView {
             self.forget_measures();
             return;
         };
-        let (position, removed, added) = (position as usize, removed as usize, added as usize);
-        let (gone, new) = (position..position + removed, position..position + added);
-        let fits = |len: usize| len + added == count + removed && gone.end <= len;
+        let new = position..position + added;
+        let gone = position as usize..(position + removed) as usize;
+        let fits = |len: usize| len + new.len() == count + gone.len() && gone.end <= len;
         let titles = self.titles.borrow().clone().filter(|old| fits(old.len()));
         let titles =
             titles.and_then(|old| Some(spliced(&old, &gone, &self.measure_titles(new.clone())?)));
@@ -232,14 +229,14 @@ impl imp::ItemView {
         if let Some(widths) = self.natural_widths.borrow().clone() {
             return Some(widths);
         }
-        let count = self.model()?.n_items() as usize;
+        let count = self.model()?.n_items();
         let widths: Rc<[f32]> = self.measure_natural(0..count)?.into();
         self.natural_widths.replace(Some(widths.clone()));
         Some(widths)
     }
 
     /// [`Self::natural_widths`] for the items at `positions`.
-    fn measure_natural(&self, positions: std::ops::Range<usize>) -> Option<Vec<f32>> {
+    fn measure_natural(&self, positions: std::ops::Range<u32>) -> Option<Vec<f32>> {
         let (model, presenter) = (self.model()?, self.presenter.borrow().clone()?);
         let probes = self.probes.borrow();
         let (title_context, caption_context) = match probes.as_ref() {
@@ -269,10 +266,9 @@ impl imp::ItemView {
         let mut caption_chars = self.caption_chars.borrow_mut();
         let widths = positions
             .map(|position| {
-                let Some(item) = u32::try_from(position).ok().and_then(|at| model.item(at)) else {
+                let Some(item) = model.item(position) else {
                     return 1.0;
                 };
-                let position = position as u32;
                 let item = crate::view::presented(&item);
                 let title = if geometry.title_lines > 0 {
                     title_chars.measure(&title_layout, &presenter.title(position, &item))
