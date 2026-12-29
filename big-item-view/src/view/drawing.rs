@@ -15,7 +15,7 @@ use crate::icons::{IconKey, IconState, Icons};
 use crate::layout;
 use crate::{IconFrame, IconSource, ItemContent};
 
-use super::{HEADING_BELOW, imp, tree_of};
+use super::{HEADING_BELOW, Under, imp, tree_of};
 
 /// Past this many items the drawing cache starts evicting the least recently
 /// drawn; a screenful is a few hundred.
@@ -108,7 +108,7 @@ impl imp::ItemView {
         let obj = self.obj();
         let focused = obj.has_focus();
         draw::State {
-            hovered: self.tinted.get() == Some(position),
+            hovered: self.under.get().map(Under::position) == Some(position),
             selected: self
                 .model()
                 .is_some_and(|model| model.is_selected(position)),

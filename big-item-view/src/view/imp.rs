@@ -20,7 +20,7 @@ use crate::palette::{Palette, Probes};
 use crate::{Geometry, ItemContent, ItemPresenter};
 
 use super::drawing::Cache;
-use super::{HEADING_AIR, Pending, tree_of};
+use super::{HEADING_AIR, Pending, Under, tree_of};
 
 /// The narrowest a list with columns asks to be when it scrolls sideways.
 const COLUMNS_MIN_WIDTH: f32 = 240.0;
@@ -63,10 +63,8 @@ pub struct ItemView {
     pub(crate) cursor_unvisited: Cell<bool>,
     pub(super) cursor_item: glib::WeakRef<glib::Object>,
     pub(crate) anchor: Cell<Option<u32>>,
-    pub(crate) hover: Cell<Option<u32>>,
-    /// The item drawn as under the pointer: the one in `hover`, or the one whose
-    /// row has its empty part there.
-    pub(crate) tinted: Cell<Option<u32>>,
+    /// What the pointer is on.
+    pub(crate) under: Cell<Option<Under>>,
     pub(crate) drop_target: Cell<Option<u32>>,
     /// An item asked onto the screen while the layout counted another number
     /// of items; the next allocation brings it.
@@ -167,8 +165,7 @@ impl Default for ItemView {
             cursor_unvisited: Cell::new(false),
             cursor_item: glib::WeakRef::new(),
             anchor: Cell::new(None),
-            hover: Cell::new(None),
-            tinted: Cell::new(None),
+            under: Cell::new(None),
             drop_target: Cell::new(None),
             reveal_after_layout: Cell::new(None),
             offset_after_layout: Cell::new(None),
@@ -752,8 +749,7 @@ impl ItemView {
         self.cursor.set(None);
         self.cursor_item.set(None);
         self.anchor.set(None);
-        self.hover.set(None);
-        self.tinted.set(None);
+        self.under.set(None);
         self.reveal_after_layout.set(None);
         // A press under way was on an item of the old model.
         self.pending.set(None);
@@ -841,8 +837,11 @@ impl ItemView {
                 .get()
                 .and_then(|pending| pending.remap(position, removed, added)),
         );
-        remap(&self.hover);
-        remap(&self.tinted);
+        self.under.set(
+            self.under
+                .get()
+                .and_then(|under| under.remap(position, removed, added)),
+        );
         remap(&self.drop_target);
         remap(&self.reveal_after_layout);
         let walked = self.cursor.get().is_some() && !self.cursor_unvisited.get();

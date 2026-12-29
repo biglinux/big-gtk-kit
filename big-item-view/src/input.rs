@@ -141,7 +141,9 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
     let geometry = imp.geometry.borrow();
     let shown = match geometry.tick {
         TickMode::None => false,
-        TickMode::Selection => imp.hover.get() == Some(position) || imp.toggle_selection.get(),
+        TickMode::Selection => {
+            imp.under.get() == Some(Under::Item(position)) || imp.toggle_selection.get()
+        }
         TickMode::Check => true,
     };
     let Some(rect) = view.item_rect(position) else {
@@ -270,8 +272,7 @@ fn install_click(view: &ItemView) {
     view.add_controller(click);
 }
 
-/// A finger held on the view asks for the menu a secondary click opens. The
-/// press before it has selected the item, unless it was selected already.
+/// A finger held on the view asks for the menu a secondary click opens.
 fn install_long_press(view: &ItemView) {
     let hold = gtk::GestureLongPress::builder().touch_only(true).build();
     let weak = view.downgrade();
@@ -291,18 +292,22 @@ fn install_long_press(view: &ItemView) {
     view.add_controller(hold);
 }
 
-/// Ask for the menu of what lies at `(x, y)`. The arrows and a Shift range go
-/// on from the item it is of. The empty part of a row asks for the item's menu
-/// once the row is selected, and for the background's until then: rows can fill
-/// the view.
+/// The arrows and a Shift range go on from the item at `position`.
+fn go_on_from(view: &ItemView, position: u32) {
+    view.imp().set_cursor(Some(position));
+    view.imp().anchor.set(Some(position));
+}
+
+/// Ask for the menu of what lies at `(x, y)`. The empty part of a row asks for
+/// the item's menu once the row is selected, and for the background's until
+/// then: rows can fill the view.
 fn ask_for_menu(view: &ItemView, x: f64, y: f64) {
     let position = view.under(x, y).and_then(|under| match under {
         Under::Item(position) => Some(position),
         Under::EmptyPart(position) => view.model()?.is_selected(position).then_some(position),
     });
-    if position.is_some() {
-        view.imp().set_cursor(position);
-        view.imp().anchor.set(position);
+    if let Some(position) = position {
+        go_on_from(view, position);
     }
     let position = position.unwrap_or(gtk::INVALID_LIST_POSITION);
     view.emit_by_name::<()>("context-menu", &[&position, &x, &y]);
@@ -322,10 +327,7 @@ fn primary_pressed(
     let toggling = imp.toggle_selection.get();
     let ctrl = ctrl || toggling;
     let opens = n_press == 2 && !imp.single_click.get() && !toggling;
-    let item = match under {
-        Some(Under::Item(position)) => Some(position),
-        Some(Under::EmptyPart(_)) | None => None,
-    };
+    let item = under.and_then(Under::item);
     imp.pending.set(None);
     let pressed = item.and_then(|position| view.model()?.item(position));
     imp.press_item.set(pressed.as_ref());
@@ -364,20 +366,18 @@ fn primary_pressed(
 /// A plain press on the empty part of the row at `position` leaves everything
 /// for its release: a rubber band, a scroll or a held finger may follow instead.
 fn press_empty_part(view: &ItemView, position: u32, opens: bool, (ctrl, shift): (bool, bool)) {
-    let imp = view.imp();
-    imp.set_cursor(Some(position));
     if (ctrl || shift) && !opens {
         select_on_press(view, position, ctrl, shift);
+        view.imp().set_cursor(Some(position));
         return;
     }
     let selected = view
         .model()
         .is_some_and(|model| model.is_selected(position));
-    imp.anchor.set(Some(position));
-    imp.pending.set(Some(if opens {
+    view.imp().pending.set(Some(if opens {
         Pending::Open(position)
     } else if selected {
-        Pending::Clear
+        Pending::Clear(position)
     } else {
         Pending::SelectOnly(position)
     }));
@@ -407,8 +407,7 @@ fn take_press(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
         } else {
             toggle(view, position);
         }
-        imp.set_cursor(Some(position));
-        imp.anchor.set(Some(position));
+        go_on_from(view, position);
         return true;
     }
     let Some((id, _)) = item_control_at(view, position, x, y) else {
@@ -444,21 +443,30 @@ fn select_on_press(view: &ItemView, position: u32, ctrl: bool, shift: bool) {
 
 fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, x: f64, y: f64) {
     let imp = view.imp();
-    let pending = imp.pending.take();
+    let (press_x, press_y) = imp.press_point.get();
+    let dragged = view.drag_check_threshold(press_x as i32, press_y as i32, x as i32, y as i32);
+    // A press on the empty part of a row that went on as a drag was no click.
+    let pending = imp
+        .pending
+        .take()
+        .filter(|_| !dragged || imp.press_position.get().is_some());
     let mut disturbed = imp.press_disturbed.replace(false);
     match pending {
         Some(Pending::Toggle(position)) => toggle(view, position),
         Some(Pending::SelectOnly(position)) => {
+            go_on_from(view, position);
             if let Some(model) = view.model() {
                 model.select_item(position, true);
             }
         }
-        Some(Pending::Clear) => {
+        Some(Pending::Clear(position)) => {
+            go_on_from(view, position);
             if let Some(model) = view.model() {
                 model.unselect_all();
             }
         }
         Some(Pending::Open(position)) => {
+            go_on_from(view, position);
             if let Some(model) = view.model()
                 && !model.is_selected(position)
             {
@@ -480,8 +488,6 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
     imp.press_item.set(None);
     // A hand's tremor may slip off the item it pressed, which opens all the
     // same; a press dragged further opens it only when released over it.
-    let (press_x, press_y) = imp.press_point.get();
-    let dragged = view.drag_check_threshold(press_x as i32, press_y as i32, x as i32, y as i32);
     let opened = view
         .position_at(x, y)
         .filter(|position| {
@@ -637,8 +643,10 @@ fn install_band(view: &ItemView) {
             return;
         };
         if !band.moved.get() {
-            let threshold = view.settings().gtk_dnd_drag_threshold().max(1);
-            if dx.hypot(dy) < f64::from(threshold) {
+            // GTK's own check: a finger's scroll, seen first by the scrolled
+            // window, starts at the same distance and takes the drag.
+            let (x, y) = (x0 + dx, y0 + dy);
+            if !view.drag_check_threshold(x0 as i32, y0 as i32, x as i32, y as i32) {
                 return;
             }
             band.begin(&view);

@@ -28,7 +28,7 @@ pub(crate) enum Pending {
     SelectOnly(u32),
     Toggle(u32),
     /// The empty part of a selected row.
-    Clear,
+    Clear(u32),
     /// The second press of a double click on the empty part of a row.
     Open(u32),
     /// Something on the item (its tick, an expander, a cell, an item control)
@@ -45,6 +45,32 @@ pub(crate) enum Under {
     EmptyPart(u32),
 }
 
+impl Under {
+    /// The item itself, or the one whose row has its empty part there.
+    pub(crate) fn position(self) -> u32 {
+        match self {
+            Self::Item(position) | Self::EmptyPart(position) => position,
+        }
+    }
+
+    pub(crate) fn item(self) -> Option<u32> {
+        match self {
+            Self::Item(position) => Some(position),
+            Self::EmptyPart(_) => None,
+        }
+    }
+
+    /// The same place after `removed` items at `position` were replaced by
+    /// `added`; `None` once its item is gone.
+    pub(crate) fn remap(self, position: u32, removed: u32, added: u32) -> Option<Self> {
+        let at = crate::layout::remap(self.position(), position, removed, added)?;
+        Some(match self {
+            Self::Item(_) => Self::Item(at),
+            Self::EmptyPart(_) => Self::EmptyPart(at),
+        })
+    }
+}
+
 impl Pending {
     /// The same press after `removed` items at `position` were replaced by
     /// `added`; `None` once its item is gone.
@@ -54,7 +80,8 @@ impl Pending {
             Self::SelectOnly(old) => at(old).map(Self::SelectOnly),
             Self::Toggle(old) => at(old).map(Self::Toggle),
             Self::Open(old) => at(old).map(Self::Open),
-            Self::Clear | Self::Taken => Some(self),
+            Self::Clear(old) => at(old).map(Self::Clear),
+            Self::Taken => Some(self),
         }
     }
 }
@@ -605,7 +632,7 @@ impl ItemView {
             item,
             widget.clone().upcast(),
         )));
-        if self.imp().tinted.get() == Some(position) {
+        if self.imp().under.get().map(Under::position) == Some(position) {
             self.set_hover(None);
         }
         self.refresh(position..position + 1);
@@ -615,15 +642,12 @@ impl ItemView {
     /// The pointer is on `under` now. An item and the empty part of its row are
     /// tinted alike; `hover` is emitted for the item alone.
     pub(crate) fn set_hover(&self, under: Option<Under>) {
-        let (position, tinted) = match under {
-            Some(Under::Item(position)) => (Some(position), Some(position)),
-            Some(Under::EmptyPart(position)) => (None, Some(position)),
-            None => (None, None),
-        };
-        if self.imp().tinted.replace(tinted) != tinted {
+        let before = self.imp().under.replace(under);
+        if before.map(Under::position) != under.map(Under::position) {
             self.queue_draw();
         }
-        if self.imp().hover.replace(position) == position {
+        let position = under.and_then(Under::item);
+        if before.and_then(Under::item) == position {
             return;
         }
         let (position, rect) = match position.and_then(|p| Some((p, self.item_rect(p)?))) {

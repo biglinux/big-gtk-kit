@@ -774,7 +774,7 @@ fn removed_item_frees_its_place() {
     let motion: gtk::EventControllerMotion = controller(&view);
     let (x, y) = middle(&view, 1);
     motion.emit_by_name::<()>("motion", &[&x, &y]);
-    assert_eq!(view.imp().hover.get(), Some(1));
+    assert_eq!(view.imp().under.get(), Some(Under::Item(1)));
     window.destroy();
 }
 
@@ -1773,6 +1773,30 @@ fn empty_part_selects_then_clears() {
     selection.select_item(0, true);
     press_and_release(&view, (5.0, empty_part(&view, 1).1), 1);
     assert_eq!(selected(&selection), []);
+    window.destroy();
+}
+
+/// A press on the empty part of a row may turn into a scroll or a band: until
+/// its release the keyboard goes on from where it was.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_part_moves_cursor_on_release() {
+    let (view, selection, window) = file_rows();
+    selection.select_item(2, true);
+    view.imp().set_cursor(Some(0));
+    view.imp().anchor.set(Some(0));
+    let places = |view: &ItemView| (view.cursor(), view.imp().anchor.get());
+    let (x, y) = empty_part(&view, 2);
+    let click: gtk::GestureClick = controller(&view);
+    for (released_at, expected) in [
+        ((x, y + 40.0), ((Some(0), Some(0)), vec![2])),
+        ((x, y), ((Some(2), Some(2)), vec![])),
+    ] {
+        primary_pressed(&view, &click, 1, view.under(x, y), x, y);
+        assert_eq!(places(&view), (Some(0), Some(0)), "moved by the press");
+        primary_released(&view, &click, 1, released_at.0, released_at.1);
+        assert_eq!((places(&view), selected(&selection)), expected);
+    }
     window.destroy();
 }
 
