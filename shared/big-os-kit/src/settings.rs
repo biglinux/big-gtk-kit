@@ -58,6 +58,26 @@ pub fn data_home() -> PathBuf {
     data_home_checked().unwrap_or_else(|| account_home().join(".local/share"))
 }
 
+/// The system's data folders, `$XDG_DATA_DIRS` in its order with relative entries left
+/// out as the specification says; `/usr/local/share` and `/usr/share` when that leaves
+/// none.
+#[must_use]
+pub fn data_dirs() -> Vec<PathBuf> {
+    absolute_dirs(std::env::var_os("XDG_DATA_DIRS"))
+}
+
+fn absolute_dirs(listed: Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    let dirs: Vec<PathBuf> = std::env::split_paths(&listed.unwrap_or_default())
+        .filter(|dir| dir.is_absolute())
+        .collect();
+    if dirs.is_empty() {
+        return ["/usr/local/share", "/usr/share"]
+            .map(PathBuf::from)
+            .to_vec();
+    }
+    dirs
+}
+
 /// The home folder the user database names for this process's user, or `/`.
 fn account_home() -> PathBuf {
     crate::users::home_of(crate::users::own_uid())
@@ -694,6 +714,20 @@ mod tests {
         let home = account_home();
         assert!(home.is_absolute());
         assert_ne!(home, PathBuf::from("/"));
+    }
+
+    /// XDG Base Directory Specification: relative entries are invalid, and an unset or
+    /// empty list means these two.
+    #[test]
+    fn data_dirs_keep_absolute_entries() {
+        let standard = ["/usr/local/share", "/usr/share"].map(PathBuf::from);
+        assert_eq!(
+            absolute_dirs(Some("/opt/share:share::/usr/share".into())),
+            ["/opt/share", "/usr/share"].map(PathBuf::from)
+        );
+        for none in [None, Some("".into()), Some("share".into())] {
+            assert_eq!(absolute_dirs(none), standard);
+        }
     }
 
     #[test]
