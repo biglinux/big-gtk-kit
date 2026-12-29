@@ -99,10 +99,19 @@ thread_local! {
     /// theme changes; `None` has it read again at each ask.
     static STAMPED: RefCell<HashMap<(PathBuf, i32), Option<String>>> =
         RefCell::new(HashMap::new());
+    /// Who waits for the first stat of a file: a folder opens on hundreds of
+    /// cells with one icon.
+    static STAMPING: RefCell<HashMap<(PathBuf, i32), Vec<StampWaiter>>> =
+        RefCell::new(HashMap::new());
     static WATCHING_THEME: Cell<bool> = const { Cell::new(false) };
+    /// How many times the theme has changed.
+    static THEME_CHANGES: Cell<u32> = const { Cell::new(0) };
     /// Keys the sandbox could not draw, and when it last tried.
     static FAILED: RefCell<HashMap<String, Instant>> = RefCell::new(HashMap::new());
 }
+
+/// Runs with the cache key of a file, or `None` when its stat did not end.
+type StampWaiter = Box<dyn FnOnce(Option<String>)>;
 
 /// What the theme answered for one icon.
 #[derive(Clone)]
@@ -136,6 +145,7 @@ fn resolve(display: &gdk::Display, gicon: &gio::Icon, size: i32, scale: i32) -> 
         theme.connect_changed(|_| {
             RESOLVED.with(|memo| memo.borrow_mut().clear());
             STAMPED.with(|memo| memo.borrow_mut().values_mut().for_each(|key| *key = None));
+            THEME_CHANGES.set(THEME_CHANGES.get().wrapping_add(1));
         });
     }
     // GTK draws an emblemed icon's own icon and leaves the emblems out.
@@ -374,15 +384,36 @@ pub fn gicon_texture(
         draw_icon_file(path, px, key, deliver);
         return;
     }
+    let file = path.clone();
+    let waiter: StampWaiter = Box::new(move |key| match key {
+        Some(key) => draw_icon_file(path, px, key, deliver),
+        None => deliver(None),
+    });
+    let stamping = STAMPING.with(|waiting| {
+        let mut waiting = waiting.borrow_mut();
+        let waiters = waiting.entry((file.clone(), px)).or_default();
+        waiters.push(waiter);
+        waiters.len() > 1
+    });
+    if stamping {
+        return;
+    }
+    let theme_changes = THEME_CHANGES.get();
     // On a busy disk the first stat of a file took half a second.
     glib::spawn_future_local(async move {
-        let stamp_path = path.clone();
-        let Ok(key) = gio::spawn_blocking(move || source_key(&stamp_path, px, "")).await else {
-            deliver(None);
-            return;
-        };
-        remember_stamp(&path, px, themed.then(|| key.clone()));
-        draw_icon_file(path, px, key, deliver);
+        let stamp_path = file.clone();
+        let key = gio::spawn_blocking(move || source_key(&stamp_path, px, ""))
+            .await
+            .ok();
+        if let Some(key) = &key {
+            // A theme changed meanwhile may have rewritten the file.
+            let lasts = themed && THEME_CHANGES.get() == theme_changes;
+            remember_stamp(&file, px, lasts.then(|| key.clone()));
+        }
+        let waiters = STAMPING.with(|waiting| waiting.borrow_mut().remove(&(file, px)));
+        for waiter in waiters.into_iter().flatten() {
+            waiter(key.clone());
+        }
     });
 }
 
@@ -1047,6 +1078,29 @@ mod tests {
             let first = first.expect("a picture");
             assert_eq!(first, again.expect("the same picture"));
             assert_ne!(first, replaced.expect("the new picture"));
+        });
+    }
+
+    /// Every cell that asks for a file before its first stat ends is answered.
+    #[test]
+    fn asks_during_the_first_stat_are_answered() {
+        big_testkit::harness::require_gtk_test(|| {
+            let dir = scratch("together");
+            let path = dir.join("together.png");
+            std::fs::write(&path, png()).unwrap();
+            let display = gdk::Display::default().expect("a display");
+            let answers = std::rc::Rc::new(RefCell::new(Vec::new()));
+            for _ in 0..3 {
+                let sink = answers.clone();
+                gicon_texture(&display, &file_icon(&path), 16, 1, move |texture| {
+                    sink.borrow_mut().push(texture);
+                });
+            }
+            assert!(big_testkit::harness::pump_until(
+                || answers.borrow().len() == 3
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(answers.borrow().iter().all(Result::is_ok));
         });
     }
 
