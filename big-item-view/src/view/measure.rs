@@ -22,14 +22,15 @@ use super::imp;
 /// tell whether it fits on one line.
 const SUMMED_SHORT_BY: f32 = 2.0;
 
-/// `old` with the items at `gone` replaced by `new`.
-fn spliced<T: Copy>(old: &[T], gone: &std::ops::Range<usize>, new: &[T]) -> Rc<[T]> {
-    old[..gone.start]
-        .iter()
-        .chain(new)
-        .chain(&old[gone.end..])
-        .copied()
-        .collect()
+/// `measures` with the items at `gone` replaced by `new`, in place when nothing
+/// else holds them: rows appended one at a time copy none of the earlier ones.
+fn spliced<T: Clone>(
+    mut measures: Rc<Vec<T>>,
+    gone: std::ops::Range<usize>,
+    new: Vec<T>,
+) -> Rc<Vec<T>> {
+    Rc::make_mut(&mut measures).splice(gone, new);
+    measures
 }
 
 impl imp::ItemView {
@@ -81,16 +82,15 @@ impl imp::ItemView {
     /// A name narrower than the width on one line is one line, which is
     /// most names; only the others are laid out at the width, so a window
     /// being resized pays for its long names rather than for all of them.
-    fn lines_at(&self, geometry: &Geometry, width: f32) -> Option<Rc<[u8]>> {
+    fn lines_at(&self, geometry: &Geometry, width: f32) -> Option<Rc<Vec<u8>>> {
         if let Some((at, lines)) = self.title_lines.borrow().as_ref()
             && at.round() == width.round()
         {
             return Some(lines.clone());
         }
         let titles = self.titles()?;
-        let lines: Rc<[u8]> = self
-            .count_lines(geometry, width, &titles, 0..self.model()?.n_items())?
-            .into();
+        let lines =
+            Rc::new(self.count_lines(geometry, width, &titles, 0..self.model()?.n_items())?);
         self.title_lines.replace(Some((width, lines.clone())));
         Some(lines)
     }
@@ -128,12 +128,12 @@ impl imp::ItemView {
     }
 
     /// How wide each item's name is on one line.
-    fn titles(&self) -> Option<Rc<[f32]>> {
+    fn titles(&self) -> Option<Rc<Vec<f32>>> {
         if let Some(titles) = self.titles.borrow().clone() {
             return Some(titles);
         }
         let count = self.model()?.n_items();
-        let titles: Rc<[f32]> = self.measure_titles(0..count)?.into();
+        let titles = Rc::new(self.measure_titles(0..count)?);
         self.titles.replace(Some(titles.clone()));
         Some(titles)
     }
@@ -178,26 +178,38 @@ impl imp::ItemView {
         let new = position..position + added;
         let gone = position as usize..(position + removed) as usize;
         let fits = |len: usize| len + new.len() == count + gone.len() && gone.end <= len;
-        let titles = self.titles.borrow().clone().filter(|old| fits(old.len()));
-        let titles =
-            titles.and_then(|old| Some(spliced(&old, &gone, &self.measure_titles(new.clone())?)));
+        let titles = self
+            .titles
+            .take()
+            .filter(|old| fits(old.len()))
+            .and_then(|old| {
+                Some(spliced(
+                    old,
+                    gone.clone(),
+                    self.measure_titles(new.clone())?,
+                ))
+            });
         let lines = self
             .title_lines
-            .borrow()
-            .clone()
+            .take()
             .filter(|(_, old)| fits(old.len()))
             .zip(titles.as_ref())
             .and_then(|((width, old), titles)| {
                 let geometry = self.geometry.borrow().clone();
                 let new = self.count_lines(&geometry, width, titles, new.clone())?;
-                Some((width, spliced(&old, &gone, &new)))
+                Some((width, spliced(old, gone.clone(), new)))
             });
         let natural = self
             .natural_widths
-            .borrow()
-            .clone()
+            .take()
             .filter(|old| fits(old.len()))
-            .and_then(|old| Some(spliced(&old, &gone, &self.measure_natural(new.clone())?)));
+            .and_then(|old| {
+                Some(spliced(
+                    old,
+                    gone.clone(),
+                    self.measure_natural(new.clone())?,
+                ))
+            });
         self.titles.replace(titles);
         self.title_lines.replace(lines);
         self.natural_widths.replace(natural);
@@ -254,12 +266,12 @@ impl imp::ItemView {
     }
 
     /// How wide each item would be with its whole name on one line.
-    fn natural_widths(&self) -> Option<Rc<[f32]>> {
+    fn natural_widths(&self) -> Option<Rc<Vec<f32>>> {
         if let Some(widths) = self.natural_widths.borrow().clone() {
             return Some(widths);
         }
         let count = self.model()?.n_items();
-        let widths: Rc<[f32]> = self.measure_natural(0..count)?.into();
+        let widths = Rc::new(self.measure_natural(0..count)?);
         self.natural_widths.replace(Some(widths.clone()));
         Some(widths)
     }

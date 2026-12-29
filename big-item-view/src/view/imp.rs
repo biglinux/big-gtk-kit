@@ -128,13 +128,13 @@ pub struct ItemView {
     /// How wide each item would like to be, by position, in a column flow:
     /// what its columns are fitted to. Made when first needed after the
     /// model, the fonts or the geometry change, not at every allocation.
-    pub(super) natural_widths: RefCell<Option<Rc<[f32]>>>,
+    pub(super) natural_widths: RefCell<Option<Rc<Vec<f32>>>>,
     /// How wide each item's name is on one line, for the grid's rows to
     /// be as tall as their longest name needs. Made when the model, the
     /// fonts or the geometry change. Widths only: the few names too wide
     /// for one line are asked of the presenter again when laid out, and a
     /// copy of every name per open view was most of what this cost.
-    pub(super) titles: RefCell<Option<Rc<[f32]>>>,
+    pub(super) titles: RefCell<Option<Rc<Vec<f32>>>>,
     /// The widths of the characters names and subtitles are written
     /// with, in the title's and the caption's fonts: kept across changes
     /// of the model, since only the fonts make them wrong.
@@ -142,7 +142,7 @@ pub struct ItemView {
     pub(super) caption_chars: RefCell<crate::text_width::CharWidths>,
     /// How many lines each name takes at the width it was last laid out
     /// in: that width, and the counts.
-    pub(super) title_lines: RefCell<Option<(f32, Rc<[u8]>)>>,
+    pub(super) title_lines: RefCell<Option<(f32, Rc<Vec<u8>>)>>,
     /// The controller `input::install_wheel` put on the enclosing
     /// scrolled window.
     pub(crate) wheel: RefCell<Option<gtk::EventControllerScroll>>,

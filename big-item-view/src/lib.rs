@@ -47,7 +47,9 @@ pub type IconLoader =
 /// Held by the view for its lifetime: capture consumer state weakly, the way
 /// every closure owned by a widget has to, or the view keeps its owner alive.
 pub trait ItemPresenter: 'static {
-    /// Describe the item at `position` into `out`, which arrives cleared.
+    /// Describe the item at `position` into `out`, which arrives cleared. An
+    /// item that only moved keeps the words it had: a view whose words tell the
+    /// position calls [`ItemView::refresh_all`] after its model changes.
     fn content(&self, position: u32, item: &glib::Object, out: &mut ItemContent);
 
     /// The item's name, as [`Self::content`] would give it. Asked of every item
