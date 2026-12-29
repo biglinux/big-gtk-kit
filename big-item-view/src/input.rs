@@ -363,19 +363,18 @@ fn primary_pressed(
     }
 }
 
-/// A plain press on the empty part of the row at `position` leaves everything
-/// for its release: a rubber band, a scroll or a held finger may follow instead.
+/// A press on the empty part of the row at `position` leaves everything for its
+/// release: a rubber band, a scroll or a held finger may follow instead.
 fn press_empty_part(view: &ItemView, position: u32, opens: bool, (ctrl, shift): (bool, bool)) {
-    if (ctrl || shift) && !opens {
-        select_on_press(view, position, ctrl, shift);
-        view.imp().set_cursor(Some(position));
-        return;
-    }
     let selected = view
         .model()
         .is_some_and(|model| model.is_selected(position));
     view.imp().pending.set(Some(if opens {
         Pending::Open(position)
+    } else if shift {
+        Pending::Range(position, !ctrl)
+    } else if ctrl {
+        Pending::Toggle(position)
     } else if selected {
         Pending::Clear(position)
     } else {
@@ -452,7 +451,15 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
         .filter(|_| !dragged || imp.press_position.get().is_some());
     let mut disturbed = imp.press_disturbed.replace(false);
     match pending {
-        Some(Pending::Toggle(position)) => toggle(view, position),
+        Some(Pending::Toggle(position)) => {
+            go_on_from(view, position);
+            toggle(view, position);
+        }
+        Some(Pending::Range(position, unselect_rest)) => {
+            let from = imp.anchor.get().unwrap_or(position);
+            imp.set_cursor(Some(position));
+            select_range(view, from, position, unselect_rest);
+        }
         Some(Pending::SelectOnly(position)) => {
             go_on_from(view, position);
             if let Some(model) = view.model() {
@@ -472,7 +479,10 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
             {
                 model.select_item(position, true);
             }
-            view.emit_by_name::<()>("activate", &[&position]);
+            // A handler of the selection may have put another item there.
+            if !imp.press_disturbed.get() {
+                view.emit_by_name::<()>("activate", &[&position]);
+            }
         }
         Some(Pending::Taken) => {
             imp.press_item.set(None);

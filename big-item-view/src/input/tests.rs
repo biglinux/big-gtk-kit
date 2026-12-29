@@ -1800,6 +1800,63 @@ fn empty_part_moves_cursor_on_release() {
     window.destroy();
 }
 
+/// Ctrl or Shift held, a press on the empty part of a row that goes on as a
+/// band has moved nothing; released as a click it toggles the row or selects up
+/// to it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn modified_empty_part_waits_for_release() {
+    let (view, selection, window) = file_rows();
+    let (x, y) = empty_part(&view, 2);
+    let click: gtk::GestureClick = controller(&view);
+    let state = |view: &ItemView| {
+        (
+            (view.cursor(), view.imp().anchor.get()),
+            selected(&selection),
+        )
+    };
+    let start = ((Some(0), Some(0)), vec![0]);
+    for (ctrl, shift, released) in [
+        (true, false, ((Some(2), Some(2)), vec![0, 2])),
+        (false, true, ((Some(2), Some(0)), vec![0, 1, 2])),
+    ] {
+        for is_band in [true, false] {
+            selection.select_item(0, true);
+            go_on_from(&view, 0);
+            primary_pressed(&view, &click, 1, view.under(x, y), x, y);
+            press_empty_part(&view, 2, false, (ctrl, shift));
+            assert_eq!(state(&view), start, "ctrl {ctrl}, shift {shift}: the press");
+            if is_band {
+                let band = Band::start(&view, x, y, ctrl).expect("a band");
+                band.begin(&view);
+            }
+            primary_released(&view, &click, 1, x, y);
+            let expected = if is_band { &start } else { &released };
+            assert_eq!(&state(&view), expected, "band {is_band}, ctrl {ctrl}");
+        }
+    }
+    window.destroy();
+}
+
+/// The double click that selects a row opens nothing in the model a selection
+/// handler put in its place.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn swapped_model_opens_nothing() {
+    let (view, selection, window) = file_rows();
+    let opened = activations(&view);
+    let fresh = gtk::MultiSelection::new(Some(gtk::StringList::new(&["x", "y", "z"])));
+    let weak = view.downgrade();
+    selection.connect_selection_changed(move |_, _, _| {
+        if let Some(view) = weak.upgrade() {
+            view.set_model(Some(&fresh));
+        }
+    });
+    press_and_release(&view, empty_part(&view, 1), 2);
+    assert_eq!(opened.get(), 0);
+    window.destroy();
+}
+
 #[gtk::test]
 #[ignore = "needs a display"]
 fn toggle_mode_adds_empty_parts() {

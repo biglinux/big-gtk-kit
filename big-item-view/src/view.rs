@@ -27,6 +27,8 @@ const HEADING_BELOW: f32 = 4.0;
 pub(crate) enum Pending {
     SelectOnly(u32),
     Toggle(u32),
+    /// Shift on the empty part of a row; whether the rest is unselected.
+    Range(u32, bool),
     /// The empty part of a selected row.
     Clear(u32),
     /// The second press of a double click on the empty part of a row.
@@ -80,6 +82,9 @@ impl Pending {
             Self::SelectOnly(old) => at(old).map(Self::SelectOnly),
             Self::Toggle(old) => at(old).map(Self::Toggle),
             Self::Open(old) => at(old).map(Self::Open),
+            Self::Range(old, unselect_rest) => {
+                at(old).map(|position| Self::Range(position, unselect_rest))
+            }
             Self::Clear(old) => at(old).map(Self::Clear),
             Self::Taken => Some(self),
         }
