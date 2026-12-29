@@ -400,9 +400,8 @@ fn hits_only_drawn_parts() {
     window.destroy();
 }
 
-/// In a list with columns and `hit_drawn_only`, a row is its picture and its
-/// name; the rest of the row and the margin beside it are background, where
-/// a rubber band starts, as in Dolphin's details view.
+/// In a list with columns and `hit_drawn_only`, the item is its picture and its
+/// name: neither the rest of the row nor the margin beside it.
 #[gtk::test]
 #[ignore = "needs a display"]
 fn row_hits_picture_and_name() {

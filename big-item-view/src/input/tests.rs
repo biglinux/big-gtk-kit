@@ -467,7 +467,7 @@ fn single_click_double_activates_once() {
         view.set_single_click_activate(single);
         activations.borrow_mut().clear();
         for n_press in [1, 2] {
-            primary_pressed(&view, &click, n_press, view.position_at(x, y), x, y);
+            primary_pressed(&view, &click, n_press, view.under(x, y), x, y);
             primary_released(&view, &click, n_press, x, y);
         }
         assert_eq!(*activations.borrow(), [1], "single click: {single}");
@@ -859,7 +859,7 @@ fn selected(selection: &gtk::MultiSelection) -> Vec<u32> {
 fn tap(view: &ItemView, position: u32, n_press: i32) {
     let click: gtk::GestureClick = controller(view);
     let (x, y) = middle(view, position);
-    primary_pressed(view, &click, n_press, Some(position), x, y);
+    primary_pressed(view, &click, n_press, Some(Under::Item(position)), x, y);
     primary_released(view, &click, n_press, x, y);
 }
 
@@ -1089,11 +1089,11 @@ fn control_press_reports_item() {
     });
     let click: gtk::GestureClick = controller(&view);
     let tap = |position: u32, (x, y): (f64, f64)| {
-        primary_pressed(&view, &click, 1, Some(position), x, y);
+        primary_pressed(&view, &click, 1, Some(Under::Item(position)), x, y);
         primary_released(&view, &click, 1, x, y);
     };
 
-    view.imp().hover.set(Some(0));
+    view.set_hover(Some(Under::Item(0)));
     tap(0, control_middle(&view, 0, STAR));
     tap(2, control_middle(&view, 2, ACTIONS));
     assert_eq!(*pressed.borrow(), [(0, STAR), (2, ACTIONS)]);
@@ -1196,7 +1196,7 @@ fn toggle_press_follows_its_item() {
     view.set_toggle_selection(true);
     let click: gtk::GestureClick = controller(&view);
     let (x, y) = middle(&view, 1);
-    primary_pressed(&view, &click, 1, Some(1), x, y);
+    primary_pressed(&view, &click, 1, Some(Under::Item(1)), x, y);
     let list = selection
         .model()
         .and_downcast::<gtk::StringList>()
@@ -1255,7 +1255,7 @@ fn opened_by(
     });
     let click: gtk::GestureClick = controller(&view);
     let ((x, y), _) = points(&view);
-    primary_pressed(&view, &click, 1, Some(1), x, y);
+    primary_pressed(&view, &click, 1, Some(Under::Item(1)), x, y);
     change(&view, &list);
     let (_, (x, y)) = points(&view);
     primary_released(&view, &click, 1, x, y);
@@ -1437,13 +1437,13 @@ fn control_press_never_activates() {
     let opened = activations(&view);
     view.connect_control_pressed(|view, _, _| {
         // The pointer has gone, and the star that is off with it.
-        view.imp().hover.set(None);
+        view.set_hover(None);
         view.refresh_all();
     });
     let click: gtk::GestureClick = controller(&view);
-    view.imp().hover.set(Some(0));
+    view.set_hover(Some(Under::Item(0)));
     let (x, y) = control_middle(&view, 0, STAR);
-    primary_pressed(&view, &click, 1, Some(0), x, y);
+    primary_pressed(&view, &click, 1, Some(Under::Item(0)), x, y);
     primary_released(&view, &click, 1, x, y);
     assert_eq!(opened.get(), 0);
     window.destroy();
@@ -1502,7 +1502,7 @@ fn filled_row_is_hit_across() {
     let y = f64::from(rect.y() + rect.height() / 2.0);
     let far = f64::from(rect.x() + rect.width() - 10.0);
     assert_eq!(view.position_at(far, y), Some(0));
-    view.imp().hover.set(Some(0));
+    view.set_hover(Some(Under::Item(0)));
     let (x, y) = control_middle(&view, 0, STAR);
     assert_eq!(view.position_at(x, y), Some(0), "the star is on the item");
     window.destroy();
@@ -1528,7 +1528,7 @@ fn control_clears_the_tick() {
     });
     let click: gtk::GestureClick = controller(&view);
     let (x, y) = control_middle(&view, 1, STAR);
-    primary_pressed(&view, &click, 1, Some(1), x, y);
+    primary_pressed(&view, &click, 1, Some(Under::Item(1)), x, y);
     primary_released(&view, &click, 1, x, y);
     assert_eq!(*pressed.borrow(), [(1, STAR)]);
     assert_eq!(selection.selection().size(), 0, "the tick was not pressed");
@@ -1555,7 +1555,7 @@ fn edited_item_hides_its_controls() {
     view.begin_editing(0, &gtk::Entry::new());
     pump();
     let click: gtk::GestureClick = controller(&view);
-    primary_pressed(&view, &click, 1, Some(0), x, y);
+    primary_pressed(&view, &click, 1, Some(Under::Item(0)), x, y);
     primary_released(&view, &click, 1, x, y);
     assert!(pressed.borrow().is_empty());
     window.destroy();
@@ -1753,7 +1753,7 @@ fn empty_part(view: &ItemView, position: u32) -> (f64, f64) {
 
 fn press_and_release(view: &ItemView, (x, y): (f64, f64), n_press: i32) {
     let click: gtk::GestureClick = controller(view);
-    primary_pressed(view, &click, n_press, view.position_at(x, y), x, y);
+    primary_pressed(view, &click, n_press, view.under(x, y), x, y);
     primary_released(view, &click, n_press, x, y);
 }
 
@@ -1778,7 +1778,7 @@ fn empty_part_selects_then_clears() {
 
 #[gtk::test]
 #[ignore = "needs a display"]
-fn empty_part_toggles_among_toggled() {
+fn toggle_mode_adds_empty_parts() {
     let (view, selection, window) = file_rows();
     view.set_toggle_selection(true);
     for (position, expected) in [(0, vec![0]), (2, vec![0, 2]), (0, vec![2])] {
@@ -1793,12 +1793,7 @@ fn empty_part_toggles_among_toggled() {
 fn empty_part_opens_on_double_click() {
     let (view, selection, window) = file_rows();
     let opened = activations(&view);
-    for (single, already_selected, expected) in [
-        (false, false, (1, vec![1])),
-        (false, true, (1, vec![1])),
-        (true, false, (0, vec![])),
-    ] {
-        view.set_single_click_activate(single);
+    for already_selected in [false, true] {
         selection.unselect_all();
         if already_selected {
             selection.select_item(1, true);
@@ -1807,28 +1802,47 @@ fn empty_part_opens_on_double_click() {
         for n_press in [1, 2] {
             press_and_release(&view, empty_part(&view, 1), n_press);
         }
-        assert_eq!((opened.get(), selected(&selection)), expected, "{single}");
+        assert_eq!(
+            (opened.get(), selected(&selection)),
+            (1, vec![1]),
+            "selected before: {already_selected}"
+        );
     }
     window.destroy();
 }
 
 #[gtk::test]
 #[ignore = "needs a display"]
-fn empty_part_still_starts_a_band() {
+fn single_click_mode_only_selects() {
+    let (view, selection, window) = file_rows();
+    let opened = activations(&view);
+    view.set_single_click_activate(true);
+    press_and_release(&view, empty_part(&view, 1), 1);
+    assert_eq!((opened.get(), selected(&selection)), (0, vec![1]));
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn band_from_selected_row_stays() {
     let (view, selection, window) = file_rows();
     selection.select_item(0, true);
+    selection.select_item(1, false);
     let (x, y) = empty_part(&view, 1);
     let click: gtk::GestureClick = controller(&view);
-    primary_pressed(&view, &click, 1, view.position_at(x, y), x, y);
+    primary_pressed(&view, &click, 1, view.under(x, y), x, y);
     let band = Band::start(&view, x, y, false).expect("a band from the empty part");
-    band.pointer.set((x, empty_part(&view, 2).1));
+    band.begin(&view);
+    let end = empty_part(&view, 2);
+    band.pointer.set(end);
     band.update(&view);
+    primary_released(&view, &click, 1, end.0, end.1);
     assert_eq!(selected(&selection), [1, 2]);
     window.destroy();
 }
 
-/// Paste and New Folder stay a right click away in a folder that fills the
-/// view: only a selected row's empty part asks for the row's menu.
+/// Rows can fill the view, which leaves the background's menu only their empty
+/// parts: a press held there must not select the row first.
 #[gtk::test]
 #[ignore = "needs a display"]
 fn empty_part_menu_follows_selection() {
@@ -1839,10 +1853,14 @@ fn empty_part_menu_follows_selection() {
         move |_, position, _, _| asked.set(Some(position))
     });
     selection.select_item(0, true);
+    let click: gtk::GestureClick = controller(&view);
+    let hold: gtk::GestureLongPress = controller(&view);
     for (position, expected) in [(0, 0), (1, gtk::INVALID_LIST_POSITION)] {
         let (x, y) = empty_part(&view, position);
-        ask_for_menu(&view, x, y);
+        primary_pressed(&view, &click, 1, view.under(x, y), x, y);
+        hold.emit_by_name::<()>("pressed", &[&x, &y]);
         assert_eq!(asked.take(), Some(expected));
     }
+    assert_eq!(selected(&selection), [0]);
     window.destroy();
 }

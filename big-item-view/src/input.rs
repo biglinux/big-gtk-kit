@@ -241,11 +241,12 @@ fn install_click(view: &ItemView) {
             return;
         }
         view.imp().keyboard_cursor.set(false);
-        let position = view.position_at(x, y);
         match gesture.current_button() {
-            gdk::BUTTON_PRIMARY => primary_pressed(&view, gesture, n_press, position, x, y),
+            gdk::BUTTON_PRIMARY => {
+                primary_pressed(&view, gesture, n_press, view.under(x, y), x, y);
+            }
             gdk::BUTTON_MIDDLE => {
-                if let Some(position) = position {
+                if let Some(position) = view.position_at(x, y) {
                     view.emit_by_name::<()>("middle-click", &[&position]);
                     gesture.set_state(gtk::EventSequenceState::Claimed);
                 }
@@ -291,8 +292,9 @@ fn install_long_press(view: &ItemView) {
 }
 
 /// Ask for the menu of what lies at `(x, y)`. The arrows and a Shift range go
-/// on from the item it is of. The empty part of a row is the row's once the row
-/// is selected, and the view's background before that.
+/// on from the item it is of. The empty part of a row asks for the item's menu
+/// once the row is selected, and for the background's until then: rows can fill
+/// the view.
 fn ask_for_menu(view: &ItemView, x: f64, y: f64) {
     let position = view.under(x, y).and_then(|under| match under {
         Under::Item(position) => Some(position),
@@ -310,7 +312,7 @@ fn primary_pressed(
     view: &ItemView,
     gesture: &gtk::GestureClick,
     n_press: i32,
-    position: Option<u32>,
+    under: Option<Under>,
     x: f64,
     y: f64,
 ) {
@@ -319,22 +321,32 @@ fn primary_pressed(
     let (ctrl, shift) = modifiers(gesture);
     let toggling = imp.toggle_selection.get();
     let ctrl = ctrl || toggling;
+    let opens = n_press == 2 && !imp.single_click.get() && !toggling;
+    let item = match under {
+        Some(Under::Item(position)) => Some(position),
+        Some(Under::EmptyPart(_)) | None => None,
+    };
     imp.pending.set(None);
-    let pressed = position.and_then(|position| view.model()?.item(position));
+    let pressed = item.and_then(|position| view.model()?.item(position));
     imp.press_item.set(pressed.as_ref());
-    imp.press_position.set(position);
+    imp.press_position.set(item);
     imp.press_point.set((x, y));
     imp.press_disturbed.set(false);
-    let Some(position) = position else {
-        if let Some(Under::EmptyPart(position)) = view.under(x, y) {
-            press_empty_part(view, position, n_press, (ctrl, shift));
-        } else if !ctrl
-            && !shift
-            && let Some(model) = view.model()
-        {
-            model.unselect_all();
+    let position = match under {
+        Some(Under::Item(position)) => position,
+        Some(Under::EmptyPart(position)) => {
+            press_empty_part(view, position, opens, (ctrl, shift));
+            return;
         }
-        return;
+        None => {
+            if !ctrl
+                && !shift
+                && let Some(model) = view.model()
+            {
+                model.unselect_all();
+            }
+            return;
+        }
     };
     if take_press(view, position, x, y) {
         gesture.set_state(gtk::EventSequenceState::Claimed);
@@ -343,27 +355,32 @@ fn primary_pressed(
     }
     select_on_press(view, position, ctrl, shift);
     imp.set_cursor(Some(position));
-    if n_press == 2 && !imp.single_click.get() && !toggling {
+    if opens {
         imp.pending.set(None);
         view.emit_by_name::<()>("activate", &[&position]);
     }
 }
 
-/// A click on the empty part of the row at `position` selects the row, and
-/// clears the selection the row is in: rows that fill the view leave no other
-/// place to do that.
-fn press_empty_part(view: &ItemView, position: u32, n_press: i32, (ctrl, shift): (bool, bool)) {
+/// A plain press on the empty part of the row at `position` leaves everything
+/// for its release: a rubber band, a scroll or a held finger may follow instead.
+fn press_empty_part(view: &ItemView, position: u32, opens: bool, (ctrl, shift): (bool, bool)) {
     let imp = view.imp();
-    let opens = n_press == 2 && !imp.single_click.get() && !imp.toggle_selection.get();
-    select_on_press(view, position, ctrl, shift);
-    if !opens && matches!(imp.pending.get(), Some(Pending::SelectOnly(_))) {
-        imp.pending.set(Some(Pending::Clear));
-    }
     imp.set_cursor(Some(position));
-    if opens {
-        imp.pending.set(None);
-        view.emit_by_name::<()>("activate", &[&position]);
+    if (ctrl || shift) && !opens {
+        select_on_press(view, position, ctrl, shift);
+        return;
     }
+    let selected = view
+        .model()
+        .is_some_and(|model| model.is_selected(position));
+    imp.anchor.set(Some(position));
+    imp.pending.set(Some(if opens {
+        Pending::Open(position)
+    } else if selected {
+        Pending::Clear
+    } else {
+        Pending::SelectOnly(position)
+    }));
 }
 
 /// Act on what a press on `position` lands on inside the item: a tree row's
@@ -441,6 +458,14 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
                 model.unselect_all();
             }
         }
+        Some(Pending::Open(position)) => {
+            if let Some(model) = view.model()
+                && !model.is_selected(position)
+            {
+                model.select_item(position, true);
+            }
+            view.emit_by_name::<()>("activate", &[&position]);
+        }
         Some(Pending::Taken) => {
             imp.press_item.set(None);
             return;
@@ -489,8 +514,8 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
 struct Band {
     start: (f32, f32),
     pointer: Cell<(f64, f64)>,
-    /// Past the drag threshold: until then the press is a click on the
-    /// background, and a hand's tremor selects nothing.
+    /// Past the drag threshold: until then the press is a click, and a hand's
+    /// tremor selects nothing.
     moved: Cell<bool>,
     initial: gtk::Bitset,
     toggle: bool,
@@ -524,6 +549,13 @@ impl Band {
         })
     }
 
+    /// The pointer passed the drag threshold: the press is no click, and what it
+    /// left for its release is dropped.
+    fn begin(&self, view: &ItemView) {
+        self.moved.set(true);
+        view.imp().pending.set(None);
+    }
+
     /// Select what the band from its start to the pointer meets.
     fn update(&self, view: &ItemView) {
         let imp = view.imp();
@@ -545,8 +577,7 @@ impl Band {
             rect.width,
             rect.height,
         );
-        // A row of a list with columns is met anywhere, as in Dolphin's
-        // details view: its empty part only starts a band.
+        // A row of a list with columns is met anywhere, its empty part too.
         let drawn_only = view.hits_drawn_only() && view.imp().geometry.borrow().columns.is_empty();
         let met: Vec<u32> = imp
             .with_runs(|runs| runs.positions_in(&rect))
@@ -610,9 +641,7 @@ fn install_band(view: &ItemView) {
             if dx.hypot(dy) < f64::from(threshold) {
                 return;
             }
-            band.moved.set(true);
-            // A band, not a click: what the press left for its release is off.
-            view.imp().pending.set(None);
+            band.begin(&view);
         }
         band.pointer.set((x0 + dx, y0 + dy));
         band.update(&view);
@@ -671,13 +700,7 @@ fn install_motion(view: &ItemView) {
         let Some(view) = weak.upgrade() else {
             return;
         };
-        let (item, row) = match x.and_then(|(x, y)| view.under(x, y)) {
-            Some(Under::Item(position)) => (Some(position), None),
-            Some(Under::EmptyPart(position)) => (None, Some(position)),
-            None => (None, None),
-        };
-        view.set_hover(item);
-        view.set_hovered_row(row);
+        view.set_hover(x.and_then(|(x, y)| view.under(x, y)));
     };
     let hovered = Rc::new(hovered);
     let on_motion = Rc::clone(&hovered);

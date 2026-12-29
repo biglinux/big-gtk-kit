@@ -27,20 +27,21 @@ const HEADING_BELOW: f32 = 4.0;
 pub(crate) enum Pending {
     SelectOnly(u32),
     Toggle(u32),
-    /// The empty part of a selected row: clicked, it clears the selection.
+    /// The empty part of a selected row.
     Clear,
+    /// The second press of a double click on the empty part of a row.
+    Open(u32),
     /// Something on the item (its tick, an expander, a cell, an item control)
     /// took the press: the release does nothing more, whatever that changed.
     Taken,
 }
 
-/// What of an item a point of the view is on.
+/// What lies under a point of the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Under {
     Item(u32),
-    /// The part of a row of a list with columns where the item draws nothing, where
-    /// only what it draws is the item ([`Geometry::hit_drawn_only`]). The margin at
-    /// each side is of no row.
+    /// In a list with columns and [`Geometry::hit_drawn_only`], the part of a row
+    /// where its item draws nothing. The side margins belong to no row.
     EmptyPart(u32),
 }
 
@@ -52,6 +53,7 @@ impl Pending {
         match self {
             Self::SelectOnly(old) => at(old).map(Self::SelectOnly),
             Self::Toggle(old) => at(old).map(Self::Toggle),
+            Self::Open(old) => at(old).map(Self::Open),
             Self::Clear | Self::Taken => Some(self),
         }
     }
@@ -320,7 +322,8 @@ impl ItemView {
         }
     }
 
-    /// What of an item is under `(x, y)` in the view's coordinates.
+    /// What lies under `(x, y)` in the view's coordinates; `None` for the
+    /// background and for a widget laid over the items.
     pub(crate) fn under(&self, x: f64, y: f64) -> Option<Under> {
         let imp = self.imp();
         let scroll = imp.scroll();
@@ -602,31 +605,27 @@ impl ItemView {
             item,
             widget.clone().upcast(),
         )));
-        if self.imp().hover.get() == Some(position) {
+        if self.imp().tinted.get() == Some(position) {
             self.set_hover(None);
-        }
-        if self.imp().hovered_row.get() == Some(position) {
-            self.set_hovered_row(None);
         }
         self.refresh(position..position + 1);
         self.queue_allocate();
     }
 
-    /// The pointer is on the empty part of the row at `position`, which is
-    /// tinted as an item under the pointer is; `hover` tells nothing of it.
-    pub(crate) fn set_hovered_row(&self, position: Option<u32>) {
-        if self.imp().hovered_row.replace(position) != position {
+    /// The pointer is on `under` now. An item and the empty part of its row are
+    /// tinted alike; `hover` is emitted for the item alone.
+    pub(crate) fn set_hover(&self, under: Option<Under>) {
+        let (position, tinted) = match under {
+            Some(Under::Item(position)) => (Some(position), Some(position)),
+            Some(Under::EmptyPart(position)) => (None, Some(position)),
+            None => (None, None),
+        };
+        if self.imp().tinted.replace(tinted) != tinted {
             self.queue_draw();
         }
-    }
-
-    /// The item under the pointer is `position` now; `hover` tells of a
-    /// change.
-    pub(crate) fn set_hover(&self, position: Option<u32>) {
         if self.imp().hover.replace(position) == position {
             return;
         }
-        self.queue_draw();
         let (position, rect) = match position.and_then(|p| Some((p, self.item_rect(p)?))) {
             Some((p, rect)) => (p, rect),
             None => (gtk::INVALID_LIST_POSITION, graphene::Rect::zero()),
@@ -805,8 +804,10 @@ impl ItemView {
     }
 
     /// Run `f` when a context menu is asked for at `(x, y)`, on an item or on
-    /// empty space (`gtk::INVALID_LIST_POSITION`). A pointer or a finger asking
-    /// for it has moved the cursor to the item, and a Shift range goes on from it.
+    /// empty space (`gtk::INVALID_LIST_POSITION`). With
+    /// [`Geometry::hit_drawn_only`], the empty part of a row is empty space until the
+    /// row is selected. A pointer or a finger asking for it has moved the cursor to
+    /// the item, and a Shift range goes on from it.
     pub fn connect_context_menu<F: Fn(&Self, u32, f64, f64) + 'static>(
         &self,
         f: F,

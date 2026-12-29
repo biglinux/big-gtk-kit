@@ -357,9 +357,10 @@ pub struct Geometry {
     /// Whether only what an item draws (its picture, its words, its tick)
     /// is the item, rather than its whole cell. The rest of the cell is
     /// background: a press there starts a rubber band, as in a file manager.
-    /// In a list with columns that is the picture and the name: the row is
-    /// still tinted whole, a band selects every row it crosses, and a click on
-    /// the empty part of a row selects it, or clears the selection it is in.
+    /// In a list with columns that is the picture and the name. The row is
+    /// still tinted whole, a band selects every row it crosses, and the empty
+    /// part of a row takes clicks: one selects the row, or clears the selection
+    /// it is in, and a double click opens it.
     pub hit_drawn_only: bool,
     /// Whether an item's tint and rings are a disc around its picture rather
     /// than its whole background: a launcher's round tiles. An item whose
