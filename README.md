@@ -118,7 +118,10 @@ This turns on what needs no change at the call sites:
   `autohide` off stays, and nothing with it on opens from inside one that a menu
   holds. A screen reader opens the second with the first still up; GDK refuses
   it, keeps the grab it took for it, and no window of the program answers a click
-  after that (GTK 4.24).
+  after that (GTK 4.24);
+- keeping the widget that loses the keyboard until the change of focus is over:
+  a selectable label that takes the focus from a button just removed reads that
+  button after it was freed (GTK 4.24, still so on `main`).
 
 ## Workarounds
 

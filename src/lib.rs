@@ -62,6 +62,7 @@ use gtk::prelude::*;
 pub fn install() {
     tooltip::install();
     dialog::install();
+    focus::install();
     surface::install();
     shadow::install();
     switch::install();
