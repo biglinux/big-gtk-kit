@@ -22,6 +22,16 @@ use super::imp;
 /// tell whether it fits on one line.
 const SUMMED_SHORT_BY: f32 = 2.0;
 
+/// `old` with the items at `gone` replaced by `new`.
+fn spliced<T: Copy>(old: &[T], gone: &std::ops::Range<usize>, new: &[T]) -> Rc<[T]> {
+    old[..gone.start]
+        .iter()
+        .chain(new)
+        .chain(&old[gone.end..])
+        .copied()
+        .collect()
+}
+
 impl imp::ItemView {
     /// Drops what the items measured of themselves; it is stale.
     pub(super) fn forget_measures(&self) {
@@ -165,21 +175,11 @@ impl imp::ItemView {
             return;
         };
         let (position, removed, added) = (position as usize, removed as usize, added as usize);
-        let fits = |len: usize| len + added == count + removed && position + removed <= len;
-        let spliced = |old: &[f32], new: Option<Vec<f32>>| -> Option<Rc<[f32]>> {
-            let new = new?;
-            Some(
-                old[..position]
-                    .iter()
-                    .chain(&new)
-                    .chain(&old[position + removed..])
-                    .copied()
-                    .collect(),
-            )
-        };
+        let (gone, new) = (position..position + removed, position..position + added);
+        let fits = |len: usize| len + added == count + removed && gone.end <= len;
         let titles = self.titles.borrow().clone().filter(|old| fits(old.len()));
         let titles =
-            titles.and_then(|old| spliced(&old, self.measure_titles(position..position + added)));
+            titles.and_then(|old| Some(spliced(&old, &gone, &self.measure_titles(new.clone())?)));
         let lines = self
             .title_lines
             .borrow()
@@ -188,22 +188,15 @@ impl imp::ItemView {
             .zip(titles.as_ref())
             .and_then(|((key, old), titles)| {
                 let geometry = self.geometry.borrow().clone();
-                let new =
-                    self.count_lines(&geometry, key as f32, titles, position..position + added)?;
-                let lines: Rc<[u8]> = old[..position]
-                    .iter()
-                    .chain(&new)
-                    .chain(&old[position + removed..])
-                    .copied()
-                    .collect();
-                Some((key, lines))
+                let new = self.count_lines(&geometry, key as f32, titles, new.clone())?;
+                Some((key, spliced(&old, &gone, &new)))
             });
         let natural = self
             .natural_widths
             .borrow()
             .clone()
             .filter(|old| fits(old.len()))
-            .and_then(|old| spliced(&old, self.measure_natural(position..position + added)));
+            .and_then(|old| Some(spliced(&old, &gone, &self.measure_natural(new.clone())?)));
         self.titles.replace(titles);
         self.title_lines.replace(lines);
         self.natural_widths.replace(natural);
