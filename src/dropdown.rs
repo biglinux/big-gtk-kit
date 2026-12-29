@@ -413,10 +413,13 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
         };
         let (expression, match_mode) = searched(&owner);
         let first = choices.model().and_then(|all| all.item(0));
+        let typed = plain_letters(&search.text());
+        let tell =
+            || nothing_found.tell(search, &list, choices.n_items() == 0 && !typed.is_empty());
         if expression.is_none() && !first.is_some_and(|choice| choice.is::<gtk::StringObject>()) {
+            tell();
             return;
         }
-        let typed = plain_letters(&search.text());
         // The owner puts in a filter of its own when what it searches changes.
         // Kept otherwise, a longer search without accents goes on from what the
         // last one found.
@@ -443,7 +446,7 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
             choices.set_filter(Some(&filter));
             own.replace(Some(filter));
         }
-        nothing_found.tell(search, &list, choices.n_items() == 0 && !typed.is_empty());
+        tell();
     });
 }
 
@@ -813,6 +816,34 @@ mod tests {
             assert!(big_testkit::harness::pump_until(|| searched.get()));
             let list = first_descendant::<gtk::ListView>(popup.upcast_ref()).expect("list");
             assert_eq!(list.model().map_or(0, |model| model.n_items()), 2);
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn emptied_list_says_so() {
+        big_testkit::harness::require_gtk_test(|| {
+            let choices = gtk::StringList::new(&["Front", "Rear"]);
+            let dropdown =
+                build_drop_down(gtk::DropDown::builder().model(&choices).enable_search(true));
+            let window = gtk::Window::builder().child(&dropdown).build();
+            window.present();
+            let popup = first_descendant::<gtk::Popover>(dropdown.upcast_ref()).expect("popup");
+            popup.popup();
+            let search = first_descendant::<gtk::SearchEntry>(popup.upcast_ref()).expect("search");
+            choices.splice(0, 2, &[]);
+            let nothing_found = descendants(&popup)
+                .filter_map(|widget| widget.downcast::<gtk::Label>().ok())
+                .find(|label| label.label() == "No Results Found")
+                .expect("what an empty list says");
+            for (typed, said) in [("a", true), ("", false)] {
+                search.set_text(typed);
+                assert!(
+                    big_testkit::harness::pump_until(|| nothing_found.is_visible() == said),
+                    "{typed:?}, open: {}",
+                    popup.is_visible()
+                );
+            }
             window.destroy();
         });
     }
