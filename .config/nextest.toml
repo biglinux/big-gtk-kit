@@ -21,3 +21,9 @@ filter = """
 | (package(big-gtk-kit) & test(/::(focus_held_in_inactive_window|popover_in_header_keeps_theme_buttons|emptied_list_says_so|choice_popup_focuses_current_item|second_popup_replaces_the_first|search_finds_choice_without_accents|row_expression_after_showing_keeps_whole)$/))
 """
 run-wrapper = "own-kwin-session"
+
+# It starts LibreOffice four times, each under the thumbnailers' deadline, which
+# tests at its side can use up.
+[[profile.default.overrides]]
+filter = "package(big-image) & test(/::pictureless_document_uses_first_page$/)"
+threads-required = "num-test-threads"
