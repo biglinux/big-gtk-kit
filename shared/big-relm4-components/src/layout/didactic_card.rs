@@ -6,8 +6,10 @@
 use adw::prelude::*;
 use relm4::gtk;
 
-/// The illustration's side, the `min-width`/`min-height` of its CSS below.
-const ILLUSTRATION_SIZE: i32 = 92;
+/// The room kept for an illustration, drawn 3:2: the `min-width` and
+/// `min-height` of its CSS below.
+const ILLUSTRATION_WIDTH: i32 = 138;
+const ILLUSTRATION_HEIGHT: i32 = 92;
 
 pub(crate) const DEFAULT_DIDACTIC_CARD_SPACING: i32 = 18;
 pub(crate) const DEFAULT_DIDACTIC_TEXT_SPACING: i32 = 4;
@@ -263,7 +265,7 @@ const DIDACTIC_CARD_BASE_CSS: &str = "
 .didactic-card picture.didactic-illustration {
     background-color: transparent;
     padding: 0;
-    min-width: 92px;
+    min-width: 138px;
     min-height: 92px;
 }
 ";
@@ -289,13 +291,14 @@ fn card_root(orientation: gtk::Orientation, spacing: i32) -> gtk::Box {
     card
 }
 
-fn illustration(spec: &BigDidacticCardSpec) -> Option<gtk::Picture> {
+/// The illustration, as wide in every card: the texts of stacked cards line up.
+fn illustration(spec: &BigDidacticCardSpec) -> Option<adw::Clamp> {
     let path = spec.resource_path()?;
     // Drawn by the suite's image path at the size the card shows it
-    // (`ILLUSTRATION_SIZE`), and shared through its cache: a dialog opened
+    // (`ILLUSTRATION_HEIGHT`), and shared through its cache: a dialog opened
     // again reuses the texture instead of decoding the SVG once more.
     let picture = gtk::Picture::new();
-    let height = ILLUSTRATION_SIZE.saturating_mul(picture.scale_factor().max(1));
+    let height = ILLUSTRATION_HEIGHT.saturating_mul(picture.scale_factor().max(1));
     let weak = picture.downgrade();
     big_image::icon::resource_texture(&path, height, move |texture| {
         if let Some(picture) = weak.upgrade() {
@@ -303,9 +306,16 @@ fn illustration(spec: &BigDidacticCardSpec) -> Option<gtk::Picture> {
         }
     });
     picture.add_css_class("didactic-illustration");
-    picture.set_valign(gtk::Align::Center);
     picture.set_accessible_role(gtk::AccessibleRole::Presentation);
-    Some(picture)
+    // A picture asks for its texture's pixels, twice the room at scale 2.
+    Some(
+        adw::Clamp::builder()
+            .child(&picture)
+            .maximum_size(ILLUSTRATION_WIDTH)
+            .tightening_threshold(ILLUSTRATION_WIDTH)
+            .valign(gtk::Align::Center)
+            .build(),
+    )
 }
 
 /// The title and description, and the description label when there is one.
@@ -369,6 +379,37 @@ mod tests {
                     described,
                     gtk::AccessibleRelation::DescribedBy
                 ));
+            }
+        });
+    }
+
+    #[test]
+    fn illustration_width_is_fixed() {
+        big_testkit::harness::require_gtk_test(|| {
+            ensure_didactic_card_css_installed();
+            let spec = BigDidacticCardSpec::new("/none", "none.svg", "Title", "Body");
+            let slot = illustration(&spec).unwrap();
+            let card = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            card.add_css_class("didactic-card");
+            card.append(&slot);
+            let picture = slot.child().and_downcast::<gtk::Picture>().unwrap();
+            for scale in [0, 1, 2] {
+                if scale > 0 {
+                    let (width, height) = (138 * scale, 92 * scale);
+                    let pixels =
+                        gtk::glib::Bytes::from_owned(vec![0; (width * height * 4) as usize]);
+                    picture.set_paintable(Some(&gtk::gdk::MemoryTexture::new(
+                        width,
+                        height,
+                        gtk::gdk::MemoryFormat::R8g8b8a8,
+                        &pixels,
+                        width as usize * 4,
+                    )));
+                }
+                let (least, natural, ..) = slot.measure(gtk::Orientation::Horizontal, -1);
+                assert_eq!((least, natural), (138, 138), "at scale {scale}");
+                let (_, tall, ..) = slot.measure(gtk::Orientation::Vertical, 138);
+                assert_eq!(tall, 92, "at scale {scale}");
             }
         });
     }
