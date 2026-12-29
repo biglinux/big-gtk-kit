@@ -12,6 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use big_gtk_kit::menu::is_context_menu_key;
+use big_gtk_kit::popover::unparent_on_parent_teardown;
 use relm4::gtk;
 use relm4::gtk::gio;
 use relm4::gtk::glib;
@@ -21,7 +22,6 @@ use super::{
     BigMenuActionGroupBinding, BigMenuModelPopoverLabels, insert_inheritable_action_group,
     populate_menu_model_action_popover_menu,
 };
-use crate::feedback::popover_lifecycle::unparent_popover_on_parent_teardown;
 
 /// Room kept under a menu that opens higher than the pointer: its shadow, and
 /// the gap to the point it hangs from.
@@ -168,7 +168,7 @@ impl BigContextMenu {
         // popover is centered on it otherwise.
         popover.set_halign(gtk::Align::Start);
         popover.set_parent(host);
-        unparent_popover_on_parent_teardown(host, &popover);
+        unparent_on_parent_teardown(host, &popover);
         let focus_return = BigMenuFocusReturn::install(&popover);
         Self {
             popover,

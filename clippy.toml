@@ -15,6 +15,7 @@ disallowed-methods = [
     { path = "gtk4::builders::ScaleBuilder::build", reason = "takes every wheel turn over it, so scrolling a page moves the slider; pass the builder to `big_gtk_kit::slider::build`" },
     { path = "gtk4::FileDialog::builder", reason = "opens GTK's own picker instead of the desktop's; use `big_gtk_kit::file_dialog::present`, which asks the portal first" },
     { path = "gtk4::FileDialog::new", reason = "opens GTK's own picker instead of the desktop's; use `big_gtk_kit::file_dialog::present`, which asks the portal first" },
+    { path = "gtk4::prelude::AccessibleExt::announce", reason = "crashes the process where the accessibility bus is missing (GTK 4.22 to 4.24); use `big_gtk_kit::announce::announce`" },
     { path = "gtk4::prelude::AccessibleExtManual::update_relation", reason = "leaks the list of targets on every call (gtk-rs 0.11); use `big_gtk_kit::accessible::relate`" },
     { path = "libadwaita::PasswordEntryRow::new", reason = "leaks its buffer and the password in it (libadwaita 1.9); use `big_gtk_kit::password::password_row(adw::PasswordEntryRow::builder())`" },
     { path = "libadwaita::builders::PasswordEntryRowBuilder::build", reason = "leaks its buffer and the password in it (libadwaita 1.9); pass the builder to `big_gtk_kit::password::password_row`" },
@@ -46,6 +47,9 @@ disallowed-methods = [
     { path = "gtk4::builders::WindowHandleBuilder::build", reason = "a double-click on an insensitive button inside it maximizes the window; pass the builder to `big_gtk_kit::window_handle::build`" },
     { path = "libadwaita::HeaderBar::new", reason = "its own handle maximizes the window on a double-click on an insensitive button in the bar; pass `adw::HeaderBar::builder()` to `big_gtk_kit::window_handle::header_bar`" },
     { path = "libadwaita::builders::HeaderBarBuilder::build", reason = "its own handle maximizes the window on a double-click on an insensitive button in the bar; pass the builder to `big_gtk_kit::window_handle::header_bar`" },
+    { path = "libadwaita::NavigationSplitView::set_show_content", reason = "ends in an idle that holds no reference, which writes into freed memory when the window closes first (libadwaita up to 1.10); use `big_gtk_kit::split_view::set_show_content`" },
+    { path = "libadwaita::Toggle::set_child", reason = "the toggle never releases its child (libadwaita up to 1.10); use `big_gtk_kit::toggle::set_child`" },
+    { path = "libadwaita::builders::ToggleBuilder::child", reason = "the toggle never releases its child (libadwaita up to 1.10); use `big_gtk_kit::toggle::set_child`" },
 ]
 disallowed-types = [
     { path = "libadwaita::InlineViewSwitcher", reason = "leaks a widget tree per page (libadwaita 1.9); use `big_gtk_kit::view_switcher::toggles_for` over a `gtk::Stack`" },

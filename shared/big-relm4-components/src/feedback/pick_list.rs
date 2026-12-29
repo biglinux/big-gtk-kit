@@ -130,6 +130,7 @@ pub fn present(
     let store = gio::ListStore::new::<glib::BoxedAnyObject>();
     let selection = gtk::SingleSelection::new(Some(store.clone()));
     let list = gtk::ListView::new(Some(selection.clone()), Some(row_factory()));
+    list.set_tab_behavior(gtk::ListTabBehavior::Item);
     list.add_css_class("navigation-sidebar");
     list.update_property(&[gtk::accessible::Property::Label(&labels.list_label)]);
     let scroller = gtk::ScrolledWindow::builder()
@@ -678,7 +679,8 @@ mod tests {
     }
 
     /// The keys hold with the keyboard in the list: Up from the first row goes
-    /// back to the entry, and Shift+Enter picks the selected row beside.
+    /// back to the entry, Tab passes the other rows, and Shift+Enter picks the
+    /// selected row beside.
     #[test]
     fn keys_hold_in_the_list() {
         big_testkit::harness::require_gtk_test(|| {
@@ -717,6 +719,10 @@ mod tests {
             assert!(big_testkit::harness::pump_until(|| focused(
                 list.upcast_ref()
             )));
+            assert!(
+                !list.child_focus(gtk::DirectionType::TabForward),
+                "Tab leaves the list"
+            );
             assert!(press(Key::Up, ModifierType::empty()));
             assert!(focused(entry.upcast_ref()), "Up on the first row");
             assert!(press(Key::Down, ModifierType::empty()));

@@ -110,6 +110,10 @@ impl GettextInit {
     /// A hosted product binds only its own catalog here and resolves its
     /// messages through [`dgettext`](gettextrs::dgettext).
     ///
+    /// The catalog is read on a thread of its own, in the locale and from the
+    /// environment of this moment: call it after the locale is set (GTK's
+    /// start does) and after the program's last change to its environment.
+    ///
     /// # Errors
     ///
     /// Returns the failing gettext call when the domain has no locale directory
@@ -123,7 +127,24 @@ impl GettextInit {
             .map_err(|error| format!("bindtextdomain({domain}, {locale_dir}): {error}"))?;
         gettextrs::bind_textdomain_codeset(domain, "UTF-8")
             .map_err(|error| format!("bind_textdomain_codeset({domain}, UTF-8): {error}"))?;
+        self.load_off_thread();
         Ok(())
+    }
+
+    /// Have the catalog read on a thread of its own: gettext reads it at the
+    /// first message translated, and on a busy disk that held the main loop for
+    /// a quarter of a second. Its own lock keeps the main loop's first message
+    /// waiting only while the read is under way.
+    pub(crate) fn load_off_thread(&self) {
+        let domain = self.domain;
+        let started = std::thread::Builder::new()
+            .name("gettext-catalog".to_owned())
+            // The empty message is the catalog's header: asking for it reads
+            // the catalog.
+            .spawn(move || drop(gettextrs::dgettext(domain, "")));
+        if let Err(error) = started {
+            log::debug!("{domain}'s catalog is read at its first message: {error}");
+        }
     }
 }
 

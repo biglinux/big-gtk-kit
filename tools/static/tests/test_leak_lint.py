@@ -113,6 +113,20 @@ class ErrorRules(unittest.TestCase):
             [],
         )
 
+    def test_popover_handed_to_the_kit_is_fine(self):
+        self.assertEqual(
+            lint("""
+            fn tile(menu: &gtk::Popover, tile: &gtk::Button) {
+                popover::unparent_on_parent_teardown(tile, menu);
+                attach(menu, tile);
+            }
+            fn attach(menu: &gtk::Popover, tile: &gtk::Button) {
+                menu.set_parent(tile);
+            }
+        """),
+            [],
+        )
+
     def test_teardown_reading_the_child_is_an_error(self):
         self.assertIn(
             ("teardown-reads-child", "error"),

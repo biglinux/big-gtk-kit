@@ -15,7 +15,7 @@ use crate::icons::{IconKey, IconState, Icons};
 use crate::layout;
 use crate::{IconFrame, IconSource, ItemContent};
 
-use super::{HEADING_BELOW, imp, tree_of};
+use super::{HEADING_BELOW, Under, imp, tree_of};
 
 /// Past this many items the drawing cache starts evicting the least recently
 /// drawn; a screenful is a few hundred.
@@ -108,7 +108,7 @@ impl imp::ItemView {
         let obj = self.obj();
         let focused = obj.has_focus();
         draw::State {
-            hovered: self.hover.get() == Some(position),
+            hovered: self.under.get().map(Under::position) == Some(position),
             selected: self
                 .model()
                 .is_some_and(|model| model.is_selected(position)),
@@ -143,7 +143,7 @@ impl imp::ItemView {
         let obj = self.obj();
         let item = obj.item_rect(position)?;
         let node = self.item_node(position, (item.width(), item.height()))?;
-        let card = obj.drawn_areas(position)?.pop()?;
+        let card = obj.drawn_rect(position)?;
         let snapshot = gtk::Snapshot::new();
         snapshot.save();
         snapshot.translate(&graphene::Point::new(
@@ -242,25 +242,11 @@ impl imp::ItemView {
             size.0.round() as i32,
         );
         if entry.layouts_for != layouts_for || entry.title.is_none() {
-            let probes = self.probes.borrow();
-            let probes = probes.as_ref()?;
-            // A mark at the end of the name keeps its room.
-            let trailing = entry
-                .content
-                .badges
-                .iter()
-                .any(|badge| badge.corner == crate::Corner::Trailing);
-            let title_width = if trailing {
-                (words.width() - draw::TRAILING_BADGE - geometry.gap as f32).max(1.0)
-            } else {
-                words.width()
-            };
-            entry.title = Some(draw::title_layout(
-                &probes.title_context(),
-                &geometry,
-                &entry.content.title,
-                title_width,
-            ));
+            let contexts = self.font_contexts();
+            let (title, subtitle) =
+                draw::word_layouts(&contexts, &geometry, &entry.content, words.width());
+            entry.title = Some(title);
+            entry.subtitle = subtitle;
             entry.cells = geometry
                 .columns
                 .iter()
@@ -276,25 +262,13 @@ impl imp::ItemView {
                         }
                     };
                     Some(draw::cell_layout(
-                        &probes.title_context(),
+                        &contexts.0,
                         &geometry,
                         entry.content.cells.get(index).map_or("", String::as_str),
                         room,
                     ))
                 })
                 .collect();
-            // Only where the shape keeps a line for it: a caption drawn in
-            // a cell with no room for one lands on the next row.
-            entry.subtitle = entry
-                .content
-                .subtitle
-                .as_deref()
-                .filter(|_| geometry.subtitle)
-                .map(|text| {
-                    let width =
-                        draw::caption_width(&geometry, words.width(), entry.content.controls.len());
-                    draw::subtitle_layout(&probes.caption_context(), &geometry, text, width)
-                });
             entry.layouts_for = layouts_for;
         }
         let picture = match (&entry.content.icon, &icon_state) {
@@ -423,6 +397,10 @@ impl imp::ItemView {
         let Some(model) = self.model() else {
             return;
         };
+        let positions = positions.start..positions.end.min(model.n_items());
+        if positions.is_empty() {
+            return;
+        }
         {
             let mut cache = self.cache.borrow_mut();
             for position in positions.clone() {
@@ -435,12 +413,17 @@ impl imp::ItemView {
         if positions.start < window.end && window.start < positions.end {
             self.describe_window();
         }
-        self.obj().queue_draw();
+        if self.remeasure(positions) {
+            self.obj().queue_resize();
+        } else {
+            self.obj().queue_draw();
+        }
     }
 
     pub(crate) fn refresh_all(&self) {
         self.cache.borrow_mut().entries.clear();
+        self.forget_measures();
         self.describe_window();
-        self.obj().queue_draw();
+        self.obj().queue_resize();
     }
 }

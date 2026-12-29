@@ -16,7 +16,7 @@ const NO_BRIDGE_CONTEXT: &str = "GtkTestATContext";
 ///
 /// Never call `gtk::prelude::AccessibleExt::announce` directly:
 /// `gtk_accessible_announce` is a NULL function pointer on `GtkTestATContext`,
-/// the context GTK 4.22 falls back to when the AT-SPI bus is missing (no
+/// the context GTK 4.22 to 4.24 falls back to when the AT-SPI bus is missing (no
 /// `at-spi2-core` running, or a headless test), and calling it there is a
 /// segmentation fault.
 ///
@@ -26,7 +26,7 @@ const NO_BRIDGE_CONTEXT: &str = "GtkTestATContext";
 /// # Examples
 ///
 /// ```no_run
-/// use big_relm4_components::feedback::announce::announce;
+/// use big_gtk_kit::announce::announce;
 ///
 /// # let window = gtk::Window::new();
 /// announce(
@@ -53,6 +53,10 @@ pub fn announce(
     };
     match context {
         Some(context) if context.type_().name() != NO_BRIDGE_CONTEXT => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the one place that knows there is somewhere to say it"
+            )]
             accessible.announce(text, priority);
         }
         _ => {}

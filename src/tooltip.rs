@@ -287,6 +287,17 @@ fn engine(native: &gtk::Widget) -> Option<Rc<Engine>> {
     }
 }
 
+/// Let the pointer through `card` to the menu item under it. GTK gives a
+/// popover's surface the area of its card at every layout, even one that cannot
+/// be a target.
+fn leave_the_pointer(card: &gtk::Popover) {
+    if let Some(surface) = card.surface() {
+        surface.connect_layout(|surface, _, _| {
+            surface.set_input_region(Some(&gtk::cairo::Region::create()));
+        });
+    }
+}
+
 fn closes_card(event: gdk::EventType) -> bool {
     matches!(
         event,
@@ -529,6 +540,7 @@ impl Engine {
             row.append(&icon);
             row.append(&label);
             popover.set_child(Some(&row));
+            popover.connect_realize(leave_the_pointer);
             popover.set_parent(native);
             self.card.replace(Some(Card {
                 popover,

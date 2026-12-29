@@ -47,7 +47,9 @@ pub type IconLoader =
 /// Held by the view for its lifetime: capture consumer state weakly, the way
 /// every closure owned by a widget has to, or the view keeps its owner alive.
 pub trait ItemPresenter: 'static {
-    /// Describe the item at `position` into `out`, which arrives cleared.
+    /// Describe the item at `position` into `out`, which arrives cleared. An
+    /// item that only moved keeps the words it had: a view whose words tell the
+    /// position calls [`ItemView::refresh_all`] after its model changes.
     fn content(&self, position: u32, item: &glib::Object, out: &mut ItemContent);
 
     /// The item's name, as [`Self::content`] would give it. Asked of every item
@@ -357,9 +359,10 @@ pub struct Geometry {
     /// Whether only what an item draws (its picture, its words, its tick)
     /// is the item, rather than its whole cell. The rest of the cell is
     /// background: a press there starts a rubber band, as in a file manager.
-    /// In a list with columns that is the picture and the name: the row is
-    /// still tinted whole, and a band selects every row it crosses, as in
-    /// Dolphin's details view.
+    /// In a list with columns that is the picture and the name. The row is
+    /// still tinted whole, a band selects every row it crosses, and the empty
+    /// part of a row takes clicks: one selects the row, or clears the selection
+    /// it is in, and a double click opens it.
     pub hit_drawn_only: bool,
     /// Whether an item's tint and rings are a disc around its picture rather
     /// than its whole background: a launcher's round tiles. An item whose

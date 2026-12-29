@@ -200,7 +200,7 @@ def rule_window_close_by_destroy(src: Source):
 def rule_set_parent_without_unparent(src: Source):
     """A `set_parent` child is never detached by GTK when its parent goes."""
     file_detaches = re.search(
-        r"\.unparent\(\)|unparent_popover_on_parent_teardown|\bimpl\s+Drop\s+for\b",
+        r"\.unparent\(\)|unparent\w*_on_parent_teardown|\bimpl\s+Drop\s+for\b",
         src.text,
     )
     if file_detaches:

@@ -118,7 +118,10 @@ This turns on what needs no change at the call sites:
   `autohide` off stays, and nothing with it on opens from inside one that a menu
   holds. A screen reader opens the second with the first still up; GDK refuses
   it, keeps the grab it took for it, and no window of the program answers a click
-  after that (GTK 4.24).
+  after that (GTK 4.24);
+- keeping the widget that loses the keyboard until the change of focus is over:
+  a selectable label that takes the focus from a button just removed reads that
+  button after it was freed (GTK 4.24, still so on `main`).
 
 ## Workarounds
 
@@ -132,6 +135,7 @@ the last three.
 |---|---|---|
 | `accessible::name` | `update_property` with a label, on a button that shows text | GTK names the button after its text, by a relation that outranks the property: the given name is never announced |
 | `accessible::relate` | `update_relation` | gtk-rs 0.11 leaks the target list on every call |
+| `announce::announce`, `announce_from_window` | `AccessibleExt::announce` | GTK 4.22 to 4.24 calls a NULL function where the accessibility bus is missing, and the process dies |
 | `alert::choose`, `choose_future` | `AlertDialogExtManual::choose` | libadwaita-rs 0.9 keeps every dialog asked that way |
 | `alert::Alert` | `adw::AlertDialog::new`, `builder` | libadwaita 1.9 leaves three breakpoints of every dialog shown as a sheet behind, about 1.8 KB an opening; an `Alert` made for a parent in an `AdwWindow` asks again with a dialog already made; add responses, connect `closed` and downgrade through it (a `WeakAlert` from an earlier question stops upgrading) |
 | `breakpoint::add` | `add_breakpoint` | libadwaita up to 1.10 never releases a window's breakpoints, and leaves their handlers aimed at the freed window; it also moves the keyboard to the header when a breakpoint changes, and writes into freed memory when the widget that had it outlives the window; an `sp` length grows with the text scale alone, not with a larger interface font |
@@ -140,18 +144,20 @@ the last three.
 | `css::provider` | `CssProvider::new` | a program's provider answers `prefers-color-scheme`, `prefers-contrast` and `prefers-reduced-motion` from its own properties, light and no preference, whatever the system says |
 | `dialog::Dialog` | `adw::Dialog::new`, `builder` | the same three breakpoints per opening; a `Dialog` shows one already made, as `Alert` does; one kept and presented again stays an `adw::Dialog` |
 | `dialog::present_kept` | building `AdwShortcutsDialog` per opening | its sections and models outlive it (libadwaita 1.9); one kept and presented by hand opens again without the keyboard focus and ignores Escape (libadwaita 1.10) |
-| `dropdown::build`, `build_drop_down`, `from_strings`, `named_drop_down` | `adw::ComboRow::new`, `ComboRowBuilder::build`, `DropDown::new`, `from_strings`, `DropDownBuilder::build` | the default factories of GTK and libadwaita leave each choice unnamed for a screen reader, and `AdwComboRow` cuts it at 20 characters; their search asks for the accents of a choice, and lists every choice whatever is typed where no expression is given; `named_drop_down` reads the field and its choice where GTK names a drop-down after its choice alone |
+| `dropdown::build`, `build_drop_down`, `from_strings`, `named_drop_down` | `adw::ComboRow::new`, `ComboRowBuilder::build`, `DropDown::new`, `from_strings`, `DropDownBuilder::build` | the default factories of GTK and libadwaita leave each choice unnamed for a screen reader, and `AdwComboRow` cuts it at 20 characters; their search asks for the accents of a choice; without an expression it lists every choice whatever is typed; a search that finds nothing leaves the popup empty without a word; `named_drop_down` reads the field and its choice where GTK names a drop-down after its choice alone |
 | `file_dialog::present`, `present_multiple` | `gtk::FileDialog::new`, `builder` | GTK 4.24 asks the desktop's picker through the portal too, but never answers when that call fails; these ask the portal themselves, so a refusal comes back as an error and no portal falls back to GTK's dialog |
 | `directory::unwatched` | `gtk::DirectoryList::new`, `builder` | GTK 4.22 to 4.24 (still so on `main`) frees a watched list's queued change while its file lookup runs, and the answer reads freed memory: a crash when lists are rebuilt while files arrive; the list does not follow its folder, so make it again when the folder changes |
 | `menu::append_shared_section`, `append_refilled_section` (items vary per build) | `gio::Menu::append_section` | GTK 4.22's menu tracker keeps every section it shows |
 | `password::password_row` | `PasswordEntryRow::new`, `build()` | libadwaita 1.9 keeps the buffer, and the password |
 | `password::take_text` | `EditableExt::text` on a password field | its `GString` is freed with the password in it |
-| `popover::auto_unparent_on_close` | a popover left on `set_parent` | GTK pins it, and its tree, to the widget forever |
+| `popover::auto_unparent_on_close`, `unparent_on_parent_teardown` (one kept and opened again) | a popover left on `set_parent` | GTK pins it, and its tree, to the widget forever |
 | `print::preview_in_viewer` | a `gtk::PrintOperation` with no `preview` handler | GTK 4.24's own preview frees its surface twice when the operation does not block, and aborts the program |
 | `slider::with_range`, `slider::build` | `Scale::new`, `with_range`, `ScaleBuilder::build` | a `GtkScale` takes every wheel turn over it, so scrolling a page moves the slider under the pointer |
 | `source::remove` | `glib::SourceId::remove` | panics, and so aborts the program, when the source already ran |
+| `split_view::set_show_content` | `NavigationSplitView::set_show_content` | libadwaita up to 1.10 ends the change in an idle that holds no reference: a window closed right after it has the idle write into freed memory |
 | `switch::set_active` | `Switch::set_active` | GTK 4.22 cancels a click's slide on an unchanged value |
 | `timer::OnceTimer` | a `timeout_add_local_once` id kept to cancel | GLib gives the id of a timer that ran to another source, which the cancel then removes |
+| `toggle::set_child` | `adw::Toggle::set_child`, `ToggleBuilder::child` | libadwaita up to 1.10 never releases the child, so every group built leaves a widget tree per toggle |
 | `view_switcher::toggles_for` | `AdwViewStack`, `AdwInlineViewSwitcher` | leak their animation and a tree per page |
 | `window_handle::build`, `header_bar` | `WindowHandle::new`, `WindowHandleBuilder::build`, `adw::HeaderBar::new`, `HeaderBarBuilder::build` | an insensitive button cannot be picked, so a press on it lands on the handle, and a double-click there maximizes the window |
 

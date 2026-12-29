@@ -368,7 +368,11 @@ fn press(
         return false;
     };
     if let Some(words) = mark(area, state, Some(slot)) {
-        area.announce(&words, gtk::AccessibleAnnouncementPriority::Medium);
+        crate::feedback::announce::announce(
+            area,
+            &words,
+            gtk::AccessibleAnnouncementPriority::Medium,
+        );
     }
     true
 }

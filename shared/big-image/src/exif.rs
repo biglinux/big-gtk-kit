@@ -340,6 +340,8 @@ fn read_entry(
         0x920A => exif.focal_length_mm = reader.rational_at(data_offset),
         0x829A => exif.exposure_seconds = reader.rational_at(data_offset),
         0x829D => exif.aperture_f_number = reader.rational_at(data_offset),
+        // SHORT in the specification; some cameras write a LONG.
+        0x8827 if format == 4 => exif.iso = reader.u32_at(data_offset),
         0x8827 => exif.iso = reader.u16_at(data_offset).map(u32::from),
         // Sub-directories: the Exif and GPS blocks the fields above live in.
         0x8769 | 0x8825 => {
@@ -425,6 +427,15 @@ mod tests {
         assert_eq!(taken_in_head(&head).as_deref(), Some("2021:03:04 05:06:07"));
         assert_eq!(taken_in_head(&head[..12]), None);
         assert_eq!(taken_in_head(b"\x89PNG\r\n\x1a\n"), None);
+    }
+
+    /// A big-endian LONG keeps a small number in its last bytes.
+    #[test]
+    fn long_iso_is_read_whole() {
+        let mut blob = b"MM\0\x2a\0\0\0\x08\0\x01".to_vec();
+        blob.extend_from_slice(b"\x88\x27\0\x04\0\0\0\x01\0\0\x01\x90");
+        blob.extend_from_slice(&[0; 4]);
+        assert_eq!(read_exif(&blob).iso, Some(400));
     }
 
     #[test]

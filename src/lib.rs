@@ -11,6 +11,7 @@
 
 pub mod accessible;
 pub mod alert;
+pub mod announce;
 pub mod breakpoint;
 pub mod capture;
 pub mod css;
@@ -35,10 +36,12 @@ mod shadow;
 pub mod side_card;
 pub mod slider;
 pub mod source;
+pub mod split_view;
 mod surface;
 pub mod switch;
 pub mod task;
 pub mod timer;
+pub mod toggle;
 pub mod tooltip;
 pub mod view_switcher;
 pub mod widget_tree;
@@ -49,16 +52,18 @@ use gtk::glib::translate::IntoGlib;
 use gtk::prelude::*;
 
 /// Turn on what every program gets without changing a call site: the
-/// tooltip card, the closing-dialog focus fix, the popup-parent release,
-/// the Cairo window shadows, switches that turn while their window is not
-/// drawn, the whole outline of a card that scrolls, Enter on a font of the
-/// font dialog and one popover with the pointer's grab at a time.
+/// tooltip card, the closing-dialog focus fix, a removed widget kept until the
+/// focus has left it, the popup-parent release, the Cairo window shadows,
+/// switches that turn while their window is not drawn, the whole outline of a
+/// card that scrolls, Enter on a font of the font dialog and one popover with
+/// the pointer's grab at a time.
 ///
 /// Call once, after GTK and libadwaita are initialized (an application's
 /// `startup`). Idempotent.
 pub fn install() {
     tooltip::install();
     dialog::install();
+    focus::install();
     surface::install();
     shadow::install();
     switch::install();

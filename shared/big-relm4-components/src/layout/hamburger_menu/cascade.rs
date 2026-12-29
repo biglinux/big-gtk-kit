@@ -30,7 +30,7 @@ use super::action_row::{
     is_submenu_forward_key, submenu_door_row,
 };
 use super::{BigMenuActionItem, StructuredMenuBuild, build_structured_menu_stack};
-use crate::feedback::popover_lifecycle::unparent_popover_on_parent_teardown;
+use big_gtk_kit::popover::unparent_on_parent_teardown;
 use big_gtk_kit::timer::OnceTimer;
 
 const OPENER_CSS_CLASS: &str = "big-menu-cascade-opener";
@@ -101,7 +101,7 @@ pub(super) fn attach(
     child.set_parent(row);
     set_popover(row.upcast_ref(), &child);
     // GTK does not take a popover off its parent when the parent goes.
-    unparent_popover_on_parent_teardown(row.upcast_ref(), &child);
+    unparent_on_parent_teardown(row, &child);
     let door = row.downgrade();
     child.connect_map(move |_| set_expanded(&door, true));
     let door = row.downgrade();

@@ -62,7 +62,7 @@ main: `icontheme` 21 passed and `/icontheme/cache` skipped, `icontheme-cached`
 `icontheme`, and a hash that is off by one makes `icontheme-cached` fail
 ("simple" resolves to `image-missing`) while `icontheme` still passes. GTK
 4.24.1 without the patch also passes `icontheme-cached`, through its listing of
-the cache, so the test holds the behaviour of a cached theme rather than one
+the cache, so the test holds the behavior of a cached theme rather than one
 implementation.
 
 ## Measurements

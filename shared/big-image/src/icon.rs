@@ -94,10 +94,24 @@ thread_local! {
     /// Where the theme found each themed icon asked for, by the icon's string
     /// form, size and scale. Forgotten whenever the theme changes.
     static RESOLVED: RefCell<HashMap<(String, i32, i32), Resolved>> = RefCell::new(HashMap::new());
+    /// The icon files whose first stat has run, off the main thread, by file
+    /// and pixels. The cache key is kept for a file the theme named, until the
+    /// theme changes; `None` has it read again at each ask.
+    static STAMPED: RefCell<HashMap<(PathBuf, i32), Option<String>>> =
+        RefCell::new(HashMap::new());
+    /// Who waits for the first stat of a file, until it starts: a folder opens
+    /// on hundreds of cells with one icon.
+    static STAMPING: RefCell<HashMap<(PathBuf, i32), Vec<StampWaiter>>> =
+        RefCell::new(HashMap::new());
     static WATCHING_THEME: Cell<bool> = const { Cell::new(false) };
+    /// How many times the theme has changed.
+    static THEME_CHANGES: Cell<u32> = const { Cell::new(0) };
     /// Keys the sandbox could not draw, and when it last tried.
     static FAILED: RefCell<HashMap<String, Instant>> = RefCell::new(HashMap::new());
 }
+
+/// Runs with the cache key of a file, or `None` when its stat did not end.
+type StampWaiter = Box<dyn FnOnce(Option<String>)>;
 
 /// What the theme answered for one icon.
 #[derive(Clone)]
@@ -105,8 +119,9 @@ enum Resolved {
     /// GTK draws it: a symbolic theme icon, recolored as it is drawn, or a
     /// picture compiled into a program (GTK's own one for a theme miss).
     Gtk,
-    /// A local file for the sandbox, and its cache key.
-    File(PathBuf, String),
+    /// A local file for the sandbox, and whether the theme named it: such a
+    /// file changes only with the theme.
+    File { path: PathBuf, themed: bool },
     /// Nothing the sandbox reads here and GTK must not decode: a remote file,
     /// bytes.
     Refused,
@@ -127,7 +142,11 @@ const MAX_FAILED: usize = 1024;
 fn resolve(display: &gdk::Display, gicon: &gio::Icon, size: i32, scale: i32) -> Resolved {
     let theme = gtk::IconTheme::for_display(display);
     if !WATCHING_THEME.replace(true) {
-        theme.connect_changed(|_| RESOLVED.with(|memo| memo.borrow_mut().clear()));
+        theme.connect_changed(|_| {
+            RESOLVED.with(|memo| memo.borrow_mut().clear());
+            STAMPED.with(|memo| memo.borrow_mut().values_mut().for_each(|key| *key = None));
+            THEME_CHANGES.set(THEME_CHANGES.get().wrapping_add(1));
+        });
     }
     // GTK draws an emblemed icon's own icon and leaves the emblems out.
     let base = gicon
@@ -172,10 +191,10 @@ fn resolve(display: &gdk::Display, gicon: &gio::Icon, size: i32, scale: i32) -> 
             // Only when asked for: a symbolic file GTK settles on for a regular
             // name, or a file icon named like one, is drawn by the sandbox.
             Some(path) if asks_symbolic && symbolic_file(&path) => Resolved::Gtk,
-            Some(path) => {
-                let key = source_key(&path, (size * scale).max(1), "");
-                Resolved::File(path, key)
-            }
+            Some(path) => Resolved::File {
+                path,
+                themed: themed.is_some(),
+            },
             None if file.has_uri_scheme("resource") => Resolved::Gtk,
             None => Resolved::Refused,
         },
@@ -284,9 +303,10 @@ pub fn set_icon_file(image: &gtk::Image, path: &Path) {
 /// pixel size.
 ///
 /// The file behind the icon is decoded by the sandbox at that size off the main
-/// thread and arrives a moment later (at once when cached); the image is blank
-/// meanwhile. GTK draws what [`gicon_texture`] leaves to it. An answer that
-/// arrives after the image was set again, as a recycled list row is, is dropped.
+/// thread and arrives a moment later, the image blank meanwhile; at once when
+/// the file was asked for before and its picture is still in memory. GTK draws
+/// what [`gicon_texture`] leaves to it. An answer that arrives after the image
+/// was set again, as a recycled list row is, is dropped.
 pub fn set_gicon(image: &gtk::Image, gicon: &gio::Icon) {
     let size = image.pixel_size().max(16);
     let scale = image.scale_factor().max(1);
@@ -323,8 +343,8 @@ pub type DeliverIcon = Box<dyn FnOnce(Result<gdk::Texture, gio::Icon>)>;
 /// picture compiled into a program, and `image-missing-symbolic` when the
 /// sandbox could not decode the file or the icon is not a local file (a remote
 /// one, bytes). GTK never gets a file the sandbox refused. `deliver` runs once,
-/// on the main thread, at once when cached; a failure is answered at once for
-/// ten minutes after it.
+/// on the main thread: a moment later the first time a file is asked for, then
+/// at once while its picture is in memory, or for ten minutes after a failure.
 ///
 /// GTK's own loader keeps a raster icon at the size of its file (pixmaps ship
 /// 1024-pixel PNGs), and every image embedded in an SVG for the life of the
@@ -338,7 +358,7 @@ pub fn gicon_texture(
 ) {
     let size = size.max(16);
     let scale = scale.max(1);
-    let (path, key) = match resolve(display, gicon, size, scale) {
+    let (path, themed) = match resolve(display, gicon, size, scale) {
         Resolved::Gtk => {
             deliver(Err(gicon.clone()));
             return;
@@ -347,10 +367,75 @@ pub fn gicon_texture(
             deliver(Err(missing_icon()));
             return;
         }
-        Resolved::File(path, key) => (path, key),
+        Resolved::File { path, themed } => (path, themed),
     };
     let deliver = move |texture: Option<gdk::Texture>| deliver(texture.ok_or_else(missing_icon));
     let px = (size * scale).max(1);
+    let stamped = STAMPED.with(|memo| memo.borrow().get(&(path.clone(), px)).cloned());
+    if let Some(stamped) = stamped {
+        let key = stamped.filter(|_| themed).unwrap_or_else(|| {
+            // The kernel keeps what the first stat read from the disk.
+            let key = source_key(&path, px, "");
+            if themed {
+                remember_stamp(&path, px, Some(key.clone()));
+            }
+            key
+        });
+        draw_icon_file(path, px, key, deliver);
+        return;
+    }
+    let file = path.clone();
+    let waiter: StampWaiter = Box::new(move |key| match key {
+        Some(key) => draw_icon_file(path, px, key, deliver),
+        None => deliver(None),
+    });
+    let is_due = STAMPING.with(|waiting| {
+        let mut waiting = waiting.borrow_mut();
+        let waiters = waiting.entry((file.clone(), px)).or_default();
+        waiters.push(waiter);
+        waiters.len() > 1
+    });
+    if is_due {
+        return;
+    }
+    // On a busy disk the first stat of a file took half a second.
+    glib::spawn_future_local(async move {
+        // Whoever asks from here on may know of a newer file than this reads.
+        let waiters = STAMPING.with(|waiting| waiting.borrow_mut().remove(&(file.clone(), px)));
+        let theme_changes = THEME_CHANGES.get();
+        let stamp_path = file.clone();
+        let key = gio::spawn_blocking(move || source_key(&stamp_path, px, ""))
+            .await
+            .ok();
+        if let Some(key) = &key {
+            // A theme changed meanwhile may have rewritten the file.
+            let lasts = themed && THEME_CHANGES.get() == theme_changes;
+            remember_stamp(&file, px, lasts.then(|| key.clone()));
+        }
+        for waiter in waiters.into_iter().flatten() {
+            waiter(key.clone());
+        }
+    });
+}
+
+fn remember_stamp(path: &Path, px: i32, key: Option<String>) {
+    STAMPED.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        if memo.len() >= MAX_RESOLVED {
+            memo.clear();
+        }
+        memo.insert((path.to_owned(), px), key);
+    });
+}
+
+/// Draw the icon file at `path`, `px` square, from the caches under `key` or
+/// by the sandbox.
+fn draw_icon_file(
+    path: PathBuf,
+    px: i32,
+    key: String,
+    deliver: impl FnOnce(Option<gdk::Texture>) + 'static,
+) {
     if path.extension().and_then(|ext| ext.to_str()) != Some("svg") {
         raster_texture(path, (px, px), key, deliver);
         return;
@@ -971,6 +1056,61 @@ mod tests {
                 gio::FileIcon::new(&gio::File::for_uri("https://example.invalid/a.png")).upcast();
             assert!(missing(&answer(&remote).0));
             let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    /// The first ask for a file waits for its stat; the next one is answered at
+    /// once, and a file written again under the same name shows its new picture.
+    #[test]
+    fn known_file_answered_at_once() {
+        big_testkit::harness::require_gtk_test(|| {
+            let dir = scratch("known");
+            let path = dir.join("known.png");
+            std::fs::write(&path, png()).unwrap();
+            let (first, first_at_once) = answer(&file_icon(&path));
+            let (again, again_at_once) = answer(&file_icon(&path));
+            let wide = glib::Bytes::from_owned(vec![90u8; 16 * 8 * 4]);
+            gdk::MemoryTexture::new(16, 8, gdk::MemoryFormat::R8g8b8a8, &wide, 16 * 4)
+                .save_to_png(&path)
+                .unwrap();
+            let (replaced, _) = answer(&file_icon(&path));
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!((first_at_once, again_at_once), (false, true));
+            let first = first.expect("a picture");
+            assert_eq!(first, again.expect("the same picture"));
+            assert_ne!(first, replaced.expect("the new picture"));
+        });
+    }
+
+    /// Cells that ask for a file before its first stat starts share it; one that
+    /// asks later has it read again.
+    #[test]
+    fn asks_before_the_first_stat_share_it() {
+        big_testkit::harness::require_gtk_test(|| {
+            let dir = scratch("together");
+            let path = dir.join("together.png");
+            std::fs::write(&path, png()).unwrap();
+            let display = gdk::Display::default().expect("a display");
+            let answers = std::rc::Rc::new(RefCell::new(Vec::new()));
+            let ask = || {
+                let sink = answers.clone();
+                gicon_texture(&display, &file_icon(&path), 16, 1, move |texture| {
+                    sink.borrow_mut().push(texture);
+                });
+            };
+            let waiting =
+                || STAMPING.with_borrow(|stats| stats.get(&(path.clone(), 16)).map(Vec::len));
+            for asked in 1..=3 {
+                ask();
+                assert_eq!(waiting(), Some(asked));
+            }
+            assert!(big_testkit::harness::pump_until(|| waiting().is_none()));
+            ask();
+            assert!(big_testkit::harness::pump_until(
+                || answers.borrow().len() == 4
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(answers.borrow().iter().all(Result::is_ok));
         });
     }
 

@@ -9,10 +9,12 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gdk, glib, graphene};
+use gtk::{gdk, glib, graphene, pango};
 
 use crate::draw;
-use crate::{Composition, Corner, Geometry, ItemContent, ItemControl, ItemPresenter, TickMode};
+use crate::{
+    Composition, Corner, Geometry, IconFrame, ItemContent, ItemControl, ItemPresenter, TickMode,
+};
 
 /// Room around a section heading's words: above, and below them.
 const HEADING_AIR: f32 = 16.0;
@@ -27,9 +29,79 @@ const HEADING_BELOW: f32 = 4.0;
 pub(crate) enum Pending {
     SelectOnly(u32),
     Toggle(u32),
+    /// Shift on the empty part of a row; whether the rest is unselected.
+    Range(u32, bool),
+    /// The empty part of a selected row.
+    Clear(u32),
+    /// The second press of a double click on the empty part of a row.
+    Open(u32),
     /// Something on the item (its tick, an expander, a cell, an item control)
     /// took the press: the release does nothing more, whatever that changed.
     Taken,
+}
+
+/// An item's place and words, for what is asked of it besides drawing it.
+struct LaidOut {
+    /// Where its primary column starts, in the view's coordinates, and that
+    /// column's size.
+    origin: (f32, f32),
+    primary: (f32, f32),
+    title: pango::Layout,
+    subtitle: Option<pango::Layout>,
+    frame: IconFrame,
+}
+
+impl LaidOut {
+    /// Item controls need no area of their own: they lie on the part of the
+    /// picture inside the background (`draw::control_boxes`), which the card
+    /// covers.
+    fn card(&self, geometry: &Geometry, rtl: bool) -> graphene::Rect {
+        let subtitle = self.subtitle.as_ref();
+        draw::card(
+            geometry,
+            self.primary,
+            rtl,
+            self.frame,
+            &self.title,
+            subtitle,
+        )
+        .offset_r(self.origin.0, self.origin.1)
+    }
+}
+
+/// What lies under a point of the view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Under {
+    Item(u32),
+    /// In a list with columns and [`Geometry::hit_drawn_only`], the part of a row
+    /// where its item draws nothing. The side margins belong to no row.
+    EmptyPart(u32),
+}
+
+impl Under {
+    /// The item itself, or the one whose row has its empty part there.
+    pub(crate) fn position(self) -> u32 {
+        match self {
+            Self::Item(position) | Self::EmptyPart(position) => position,
+        }
+    }
+
+    pub(crate) fn item(self) -> Option<u32> {
+        match self {
+            Self::Item(position) => Some(position),
+            Self::EmptyPart(_) => None,
+        }
+    }
+
+    /// The same place after `removed` items at `position` were replaced by
+    /// `added`; `None` once its item is gone.
+    pub(crate) fn remap(self, position: u32, removed: u32, added: u32) -> Option<Self> {
+        let at = crate::layout::remap(self.position(), position, removed, added)?;
+        Some(match self {
+            Self::Item(_) => Self::Item(at),
+            Self::EmptyPart(_) => Self::EmptyPart(at),
+        })
+    }
 }
 
 impl Pending {
@@ -40,7 +112,12 @@ impl Pending {
         match self {
             Self::SelectOnly(old) => at(old).map(Self::SelectOnly),
             Self::Toggle(old) => at(old).map(Self::Toggle),
-            Self::Taken => Some(Self::Taken),
+            Self::Open(old) => at(old).map(Self::Open),
+            Self::Range(old, unselect_rest) => {
+                at(old).map(|position| Self::Range(position, unselect_rest))
+            }
+            Self::Clear(old) => at(old).map(Self::Clear),
+            Self::Taken => Some(self),
         }
     }
 }
@@ -227,10 +304,8 @@ impl ItemView {
         if position >= imp.n_items() {
             return;
         }
-        if flags.contains(gtk::ListScrollFlags::SELECT)
-            && let Some(model) = imp.model()
-        {
-            model.select_item(position, true);
+        let selects = flags.contains(gtk::ListScrollFlags::SELECT);
+        if selects {
             imp.anchor.set(Some(position));
         }
         if flags.contains(gtk::ListScrollFlags::FOCUS) {
@@ -239,6 +314,10 @@ impl ItemView {
             self.grab_focus();
         }
         crate::input::bring_into_view(self, position);
+        // Last: a handler of the selection may put another model in.
+        if selects && let Some(model) = imp.model() {
+            model.select_item(position, true);
+        }
     }
 
     /// Scroll to `offset` pixels from the start, once the items the model
@@ -302,6 +381,15 @@ impl ItemView {
     /// its cover ([`Self::cover`]) stands instead.
     #[must_use]
     pub fn position_at(&self, x: f64, y: f64) -> Option<u32> {
+        match self.under(x, y)? {
+            Under::Item(position) => Some(position),
+            Under::EmptyPart(_) => None,
+        }
+    }
+
+    /// What lies under `(x, y)` in the view's coordinates; `None` for the
+    /// background and for a widget laid over the items.
+    pub(crate) fn under(&self, x: f64, y: f64) -> Option<Under> {
         let imp = self.imp();
         let scroll = imp.scroll();
         let position =
@@ -312,7 +400,7 @@ impl ItemView {
             return None;
         }
         if !self.hits_drawn_only() {
-            return Some(position);
+            return Some(Under::Item(position));
         }
         let point = graphene::Point::new(x as f32, y as f32);
         let drawn = self
@@ -320,7 +408,18 @@ impl ItemView {
             .iter()
             .any(|area| area.contains_point(&point));
         // An expander and the cells that act are drawn outside the card.
-        (drawn || crate::input::row_control_at(self, position, x, y).is_some()).then_some(position)
+        if drawn || crate::input::row_control_at(self, position, x, y).is_some() {
+            return Some(Under::Item(position));
+        }
+        let geometry = imp.geometry.borrow();
+        if geometry.columns.is_empty() {
+            return None;
+        }
+        let row = self.item_rect(position)?;
+        let margin = geometry.margin.1 as f32;
+        (row.x() + margin..row.x() + row.width() - margin)
+            .contains(&(x as f32))
+            .then_some(Under::EmptyPart(position))
     }
 
     /// Where the item at `position`, `size` big, draws its picture and name:
@@ -355,75 +454,75 @@ impl ItemView {
     pub(crate) fn drawn_areas(&self, position: u32) -> Option<Vec<graphene::Rect>> {
         let imp = self.imp();
         let geometry = imp.geometry.borrow();
-        let cell = self.item_rect(position)?;
-        let size = (cell.width(), cell.height());
+        let item = self.laid_out(position, &geometry)?;
         let rtl = self.direction() == gtk::TextDirection::Rtl;
-        let mut areas = Vec::new();
-        // In a row the tick and the card are in its primary column.
-        let (offset, primary) = self.primary_of(position, &geometry, size);
+        let mut areas = vec![item.card(&geometry, rtl)];
         if geometry.tick != TickMode::None {
-            areas.push(
-                draw::tick_box(&geometry, imp.tick.get(), primary, rtl).offset_r(offset, 0.0),
-            );
+            let tick = draw::tick_box(&geometry, imp.tick.get(), item.primary, rtl);
+            areas.push(tick.offset_r(item.origin.0, item.origin.1));
         }
-        // The card the item is drawn on (`draw::card`), from the layouts of the
-        // last drawing; a new shape drops them until the next frame, and an
-        // item not drawn yet has none, so they are made now from what the item
-        // says.
-        let words = draw::text_box(&geometry, primary, rtl);
-        let item = imp.model().and_then(|model| model.item(position))?;
+        Some(areas)
+    }
+
+    /// The part of its cell the item at `position` draws its picture and words
+    /// on, in the view's coordinates: in a row, from the picture to the end of
+    /// the longest line.
+    #[must_use]
+    pub fn drawn_rect(&self, position: u32) -> Option<graphene::Rect> {
+        let geometry = self.imp().geometry.borrow();
+        let rtl = self.direction() == gtk::TextDirection::Rtl;
+        Some(self.laid_out(position, &geometry)?.card(&geometry, rtl))
+    }
+
+    /// Whether the name of the item at `position` is too long for its lines and
+    /// is drawn cut.
+    #[must_use]
+    pub fn name_is_cut(&self, position: u32) -> bool {
+        self.laid_out(position, &self.imp().geometry.borrow())
+            .is_some_and(|item| item.title.is_ellipsized())
+    }
+
+    /// The item at `position` as last drawn, or as it would be now: a new shape
+    /// drops the layouts until the next frame, and an item not drawn yet has
+    /// none.
+    fn laid_out(&self, position: u32, geometry: &Geometry) -> Option<LaidOut> {
+        let imp = self.imp();
+        let cell = self.item_rect(position)?;
+        // In a row the card is in its primary column.
+        let (offset, primary) = self.primary_of(position, geometry, (cell.width(), cell.height()));
+        let item = imp.model()?.item(position)?;
         let key = item.as_ptr() as usize;
-        // The words are copied only where their layouts have to be made.
-        let drawn = imp.cache.borrow().entries.get(&key).map(|entry| {
-            let words = entry
-                .title
-                .is_none()
-                .then(|| (entry.content.title.clone(), entry.content.subtitle.clone()));
-            (
-                entry.title.clone(),
-                entry.subtitle.clone(),
-                entry.content.frame,
-                words,
-            )
+        let drawn = imp.cache.borrow().entries.get(&key).and_then(|entry| {
+            let title = entry.title.clone()?;
+            Some((title, entry.subtitle.clone(), entry.content.frame))
         });
-        let (title, subtitle, frame, text) = drawn.unwrap_or_else(|| {
-            let mut content = ItemContent::default();
-            if let Some(presenter) = imp.presenter.borrow().clone() {
-                presenter.content(position, &crate::view::presented(&item), &mut content);
-            }
-            (
-                None,
-                None,
-                content.frame,
-                Some((content.title, content.subtitle)),
-            )
+        let (title, subtitle, frame) = drawn.unwrap_or_else(|| {
+            let kept = imp
+                .cache
+                .borrow()
+                .entries
+                .get(&key)
+                .map(|entry| entry.content.clone());
+            let content = kept.unwrap_or_else(|| {
+                let mut content = ItemContent::default();
+                if let Some(presenter) = imp.presenter.borrow().clone() {
+                    presenter.content(position, &presented(&item), &mut content);
+                }
+                content
+            });
+            let rtl = self.direction() == gtk::TextDirection::Rtl;
+            let width = draw::text_box(geometry, primary, rtl).width();
+            let (title, subtitle) =
+                draw::word_layouts(&imp.font_contexts(), geometry, &content, width);
+            (title, subtitle, content.frame)
         });
-        let (name, caption) = text.unwrap_or_default();
-        let title = title.unwrap_or_else(|| {
-            draw::title_layout(&self.pango_context(), &geometry, &name, words.width())
-        });
-        let subtitle = subtitle.or_else(|| {
-            let text = caption.as_deref().filter(|_| geometry.subtitle)?;
-            Some(draw::subtitle_layout(
-                &self.pango_context(),
-                &geometry,
-                text,
-                words.width(),
-            ))
-        });
-        areas.push(
-            draw::card(&geometry, primary, rtl, frame, &title, subtitle.as_ref())
-                .offset_r(offset, 0.0),
-        );
-        // Item controls need no area of their own: they lie on the part of
-        // the picture inside the background (`draw::control_boxes`), which
-        // the card covers.
-        Some(
-            areas
-                .into_iter()
-                .map(|area| area.offset_r(cell.x(), cell.y()))
-                .collect(),
-        )
+        Some(LaidOut {
+            origin: (cell.x() + offset, cell.y()),
+            primary,
+            title,
+            subtitle,
+            frame,
+        })
     }
 
     /// The first answer `pick` gives for a control of the item at `position`
@@ -571,20 +670,24 @@ impl ItemView {
             item,
             widget.clone().upcast(),
         )));
-        if self.imp().hover.get() == Some(position) {
+        if self.imp().under.get().map(Under::position) == Some(position) {
             self.set_hover(None);
         }
         self.refresh(position..position + 1);
         self.queue_allocate();
     }
 
-    /// The item under the pointer is `position` now; `hover` tells of a
-    /// change.
-    pub(crate) fn set_hover(&self, position: Option<u32>) {
-        if self.imp().hover.replace(position) == position {
+    /// The pointer is on `under` now. An item and the empty part of its row are
+    /// tinted alike; `hover` is emitted for the item alone.
+    pub(crate) fn set_hover(&self, under: Option<Under>) {
+        let before = self.imp().under.replace(under);
+        if before.map(Under::position) != under.map(Under::position) {
+            self.queue_draw();
+        }
+        let position = under.and_then(Under::item);
+        if before.and_then(Under::item) == position {
             return;
         }
-        self.queue_draw();
         let (position, rect) = match position.and_then(|p| Some((p, self.item_rect(p)?))) {
             Some((p, rect)) => (p, rect),
             None => (gtk::INVALID_LIST_POSITION, graphene::Rect::zero()),
@@ -742,7 +845,8 @@ impl ItemView {
         }
     }
 
-    /// Ask the presenter again about `positions`, e.g. after a thumbnail arrived.
+    /// Ask the presenter again about `positions`, e.g. after a thumbnail arrived
+    /// or a name changed.
     pub fn refresh(&self, positions: Range<u32>) {
         self.imp().refresh(positions);
     }
@@ -763,8 +867,10 @@ impl ItemView {
     }
 
     /// Run `f` when a context menu is asked for at `(x, y)`, on an item or on
-    /// empty space (`gtk::INVALID_LIST_POSITION`). A pointer or a finger asking
-    /// for it has moved the cursor to the item, and a Shift range goes on from it.
+    /// empty space (`gtk::INVALID_LIST_POSITION`). With
+    /// [`Geometry::hit_drawn_only`], the empty part of a row is empty space until the
+    /// row is selected. A pointer or a finger asking for it has moved the cursor to
+    /// the item, and a Shift range goes on from it.
     pub fn connect_context_menu<F: Fn(&Self, u32, f64, f64) + 'static>(
         &self,
         f: F,

@@ -1,0 +1,103 @@
+From 7089b6a2c41ac43c79e685fa5527832b621a4b0e Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bruno=20Gon=C3=A7alves?= <bigbruno@gmail.com>
+Date: Tue, 29 Dec 2026 08:21:17 -0300
+Subject: [PATCH] label: Don't look at the old focus after it changed
+
+gtk_label_grab_focus() keeps a pointer to the focus widget without a
+reference, moves the focus, and then asks whether that widget was inside
+the label. The window can hold the last reference to a focus widget that
+was just removed, and drops it when the focus moves, so the label reads
+freed memory.
+
+Ask before the focus moves, as GtkText does.
+---
+ gtk/gtklabel.c        |  8 ++++----
+ testsuite/gtk/label.c | 30 ++++++++++++++++++++++++++++++
+ 2 files changed, 34 insertions(+), 4 deletions(-)
+
+diff --git a/gtk/gtklabel.c b/gtk/gtklabel.c
+index 8c10c52d68..bd0685e5a2 100644
+--- a/gtk/gtklabel.c
++++ b/gtk/gtklabel.c
+@@ -1714,11 +1714,13 @@ gtk_label_grab_focus (GtkWidget *widget)
+   GtkLabel *self = GTK_LABEL (widget);
+   gboolean select_on_focus;
+   GtkWidget *prev_focus;
++  gboolean prev_focus_was_child;
+ 
+   if (self->select_info == NULL)
+     return FALSE;
+ 
+   prev_focus = gtk_root_get_focus (gtk_widget_get_root (widget));
++  prev_focus_was_child = prev_focus && gtk_widget_is_ancestor (prev_focus, widget);
+ 
+   if (!GTK_WIDGET_CLASS (gtk_label_parent_class)->grab_focus (widget))
+     return FALSE;
+@@ -1730,14 +1732,12 @@ gtk_label_grab_focus (GtkWidget *widget)
+                     &select_on_focus,
+                     NULL);
+ 
+-      if (select_on_focus && !self->in_click &&
+-          !(prev_focus && gtk_widget_is_ancestor (prev_focus, widget)))
++      if (select_on_focus && !self->in_click && !prev_focus_was_child)
+         gtk_label_select_region (self, 0, -1);
+     }
+   else
+     {
+-      if (self->select_info->links && !self->in_click &&
+-          !(prev_focus && gtk_widget_is_ancestor (prev_focus, widget)))
++      if (self->select_info->links && !self->in_click && !prev_focus_was_child)
+         {
+           guint i;
+ 
+diff --git a/testsuite/gtk/label.c b/testsuite/gtk/label.c
+index cd0fc6a243..bf57298f75 100644
+--- a/testsuite/gtk/label.c
++++ b/testsuite/gtk/label.c
+@@ -281,6 +281,35 @@ test_label_set_attributes_clears (void)
+     }
+ }
+ 
++/* The window can hold the last reference to a focus widget that was
++ * just removed, and drops it when the label takes the focus.
++ */
++static void
++test_label_focus_after_removal (void)
++{
++  GtkWidget *window, *box, *button, *label;
++
++  window = gtk_window_new ();
++  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
++  button = gtk_button_new ();
++  label = gtk_label_new ("Selectable");
++  gtk_label_set_selectable (GTK_LABEL (label), TRUE);
++  gtk_box_append (GTK_BOX (box), button);
++  gtk_box_append (GTK_BOX (box), label);
++  gtk_window_set_child (GTK_WINDOW (window), box);
++  gtk_window_present (GTK_WINDOW (window));
++
++  g_assert_true (gtk_widget_grab_focus (button));
++  g_object_add_weak_pointer (G_OBJECT (button), (gpointer *) &button);
++  gtk_box_remove (GTK_BOX (box), button);
++  g_assert_nonnull (button);
++
++  g_assert_true (gtk_widget_grab_focus (label));
++  g_assert_null (button);
++
++  gtk_window_destroy (GTK_WINDOW (window));
++}
++
+ int
+ main (int argc, char *argv[])
+ {
+@@ -290,6 +319,7 @@ main (int argc, char *argv[])
+   g_test_add_func ("/label/underline-parse", test_label_underline);
+   g_test_add_func ("/label/parse-more", test_label_parse_more);
+   g_test_add_func ("/label/set-attributes-clears", test_label_set_attributes_clears);
++  g_test_add_func ("/label/focus-after-removal", test_label_focus_after_removal);
+ 
+   return g_test_run ();
+ }
+-- 
+2.98.0
+

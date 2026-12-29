@@ -91,10 +91,7 @@ pub fn vertical_scale_popover(
     let resolved = resolve_spec(spec);
     let popover = gtk::Popover::new();
     popover.set_parent(parent.as_ref());
-    crate::feedback::popover_lifecycle::unparent_popover_on_parent_teardown(
-        parent.as_ref().upcast_ref(),
-        &popover,
-    );
+    big_gtk_kit::popover::unparent_on_parent_teardown(parent, &popover);
     popover.set_position(gtk::PositionType::Top);
     // Non-grabbing: an autohide popover takes a Wayland grab that anchors it to
     // the window origin (top-left) instead of the control.

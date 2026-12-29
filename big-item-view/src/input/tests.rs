@@ -467,7 +467,7 @@ fn single_click_double_activates_once() {
         view.set_single_click_activate(single);
         activations.borrow_mut().clear();
         for n_press in [1, 2] {
-            primary_pressed(&view, &click, n_press, view.position_at(x, y), x, y);
+            primary_pressed(&view, &click, n_press, view.under(x, y), x, y);
             primary_released(&view, &click, n_press, x, y);
         }
         assert_eq!(*activations.borrow(), [1], "single click: {single}");
@@ -774,7 +774,7 @@ fn removed_item_frees_its_place() {
     let motion: gtk::EventControllerMotion = controller(&view);
     let (x, y) = middle(&view, 1);
     motion.emit_by_name::<()>("motion", &[&x, &y]);
-    assert_eq!(view.imp().hover.get(), Some(1));
+    assert_eq!(view.imp().under.get(), Some(Under::Item(1)));
     window.destroy();
 }
 
@@ -859,7 +859,7 @@ fn selected(selection: &gtk::MultiSelection) -> Vec<u32> {
 fn tap(view: &ItemView, position: u32, n_press: i32) {
     let click: gtk::GestureClick = controller(view);
     let (x, y) = middle(view, position);
-    primary_pressed(view, &click, n_press, Some(position), x, y);
+    primary_pressed(view, &click, n_press, Some(Under::Item(position)), x, y);
     primary_released(view, &click, n_press, x, y);
 }
 
@@ -1089,11 +1089,11 @@ fn control_press_reports_item() {
     });
     let click: gtk::GestureClick = controller(&view);
     let tap = |position: u32, (x, y): (f64, f64)| {
-        primary_pressed(&view, &click, 1, Some(position), x, y);
+        primary_pressed(&view, &click, 1, Some(Under::Item(position)), x, y);
         primary_released(&view, &click, 1, x, y);
     };
 
-    view.imp().hover.set(Some(0));
+    view.set_hover(Some(Under::Item(0)));
     tap(0, control_middle(&view, 0, STAR));
     tap(2, control_middle(&view, 2, ACTIONS));
     assert_eq!(*pressed.borrow(), [(0, STAR), (2, ACTIONS)]);
@@ -1196,7 +1196,7 @@ fn toggle_press_follows_its_item() {
     view.set_toggle_selection(true);
     let click: gtk::GestureClick = controller(&view);
     let (x, y) = middle(&view, 1);
-    primary_pressed(&view, &click, 1, Some(1), x, y);
+    primary_pressed(&view, &click, 1, Some(Under::Item(1)), x, y);
     let list = selection
         .model()
         .and_downcast::<gtk::StringList>()
@@ -1255,7 +1255,7 @@ fn opened_by(
     });
     let click: gtk::GestureClick = controller(&view);
     let ((x, y), _) = points(&view);
-    primary_pressed(&view, &click, 1, Some(1), x, y);
+    primary_pressed(&view, &click, 1, Some(Under::Item(1)), x, y);
     change(&view, &list);
     let (_, (x, y)) = points(&view);
     primary_released(&view, &click, 1, x, y);
@@ -1437,13 +1437,13 @@ fn control_press_never_activates() {
     let opened = activations(&view);
     view.connect_control_pressed(|view, _, _| {
         // The pointer has gone, and the star that is off with it.
-        view.imp().hover.set(None);
+        view.set_hover(None);
         view.refresh_all();
     });
     let click: gtk::GestureClick = controller(&view);
-    view.imp().hover.set(Some(0));
+    view.set_hover(Some(Under::Item(0)));
     let (x, y) = control_middle(&view, 0, STAR);
-    primary_pressed(&view, &click, 1, Some(0), x, y);
+    primary_pressed(&view, &click, 1, Some(Under::Item(0)), x, y);
     primary_released(&view, &click, 1, x, y);
     assert_eq!(opened.get(), 0);
     window.destroy();
@@ -1502,7 +1502,7 @@ fn filled_row_is_hit_across() {
     let y = f64::from(rect.y() + rect.height() / 2.0);
     let far = f64::from(rect.x() + rect.width() - 10.0);
     assert_eq!(view.position_at(far, y), Some(0));
-    view.imp().hover.set(Some(0));
+    view.set_hover(Some(Under::Item(0)));
     let (x, y) = control_middle(&view, 0, STAR);
     assert_eq!(view.position_at(x, y), Some(0), "the star is on the item");
     window.destroy();
@@ -1528,7 +1528,7 @@ fn control_clears_the_tick() {
     });
     let click: gtk::GestureClick = controller(&view);
     let (x, y) = control_middle(&view, 1, STAR);
-    primary_pressed(&view, &click, 1, Some(1), x, y);
+    primary_pressed(&view, &click, 1, Some(Under::Item(1)), x, y);
     primary_released(&view, &click, 1, x, y);
     assert_eq!(*pressed.borrow(), [(1, STAR)]);
     assert_eq!(selection.selection().size(), 0, "the tick was not pressed");
@@ -1555,7 +1555,7 @@ fn edited_item_hides_its_controls() {
     view.begin_editing(0, &gtk::Entry::new());
     pump();
     let click: gtk::GestureClick = controller(&view);
-    primary_pressed(&view, &click, 1, Some(0), x, y);
+    primary_pressed(&view, &click, 1, Some(Under::Item(0)), x, y);
     primary_released(&view, &click, 1, x, y);
     assert!(pressed.borrow().is_empty());
     window.destroy();
@@ -1705,5 +1705,289 @@ fn reused_proxy_forgets_it_could_open() {
     model.set_model(Some(&flat));
     pump();
     assert_eq!(expandable(), 0);
+    window.destroy();
+}
+
+/// Three selectable rows with columns that answer only where they draw, as a
+/// file list's do, 12 pixels from each side of the view.
+fn file_rows() -> (ItemView, gtk::MultiSelection, gtk::Window) {
+    let column = |id, shows, expand| Column {
+        id,
+        title: String::new(),
+        shows,
+        width: 120,
+        expand,
+        xalign: 0.0,
+        sort: None,
+    };
+    let geometry = Geometry {
+        hit_drawn_only: true,
+        margin: (2, 12),
+        columns: vec![
+            column(0, ColumnShows::Primary, true),
+            column(1, ColumnShows::Cell(1), false),
+        ],
+        ..Geometry::rows(16)
+    };
+    let view = ItemView::new(Rc::new(Named::default()), geometry);
+    let selection = gtk::MultiSelection::new(Some(gtk::StringList::new(&["a", "b", "c"])));
+    view.set_model(Some(&selection));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(300)
+        .child(&view)
+        .build();
+    window.present();
+    pump();
+    (view, selection, window)
+}
+
+/// A point on the row at `position` that is on nothing it draws.
+fn empty_part(view: &ItemView, position: u32) -> (f64, f64) {
+    let row = view.item_rect(position).expect("a row on screen");
+    let x = f64::from(row.x() + row.width() - 40.0);
+    let y = f64::from(row.y() + row.height() / 2.0);
+    assert_eq!(view.position_at(x, y), None, "nothing is drawn there");
+    (x, y)
+}
+
+/// A point on the picture of the row at `position`.
+fn drawn_part(view: &ItemView, position: u32) -> (f64, f64) {
+    let row = view.item_rect(position).expect("a row on screen");
+    let x = f64::from(row.x() + row.height() / 2.0);
+    let y = f64::from(row.y() + row.height() / 2.0);
+    assert_eq!(view.position_at(x, y), Some(position), "on what it draws");
+    (x, y)
+}
+
+fn press_and_release(view: &ItemView, (x, y): (f64, f64), n_press: i32) {
+    let click: gtk::GestureClick = controller(view);
+    primary_pressed(view, &click, n_press, view.under(x, y), x, y);
+    primary_released(view, &click, n_press, x, y);
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_part_selects_then_clears() {
+    let (view, selection, window) = file_rows();
+    press_and_release(&view, empty_part(&view, 0), 1);
+    assert_eq!(selected(&selection), [0]);
+    press_and_release(&view, empty_part(&view, 1), 1);
+    assert_eq!(selected(&selection), [1]);
+    selection.select_item(2, false);
+    press_and_release(&view, empty_part(&view, 1), 1);
+    assert_eq!(selected(&selection), []);
+
+    // Beside the rows is the background, whatever is selected.
+    selection.select_item(0, true);
+    press_and_release(&view, (5.0, empty_part(&view, 1).1), 1);
+    assert_eq!(selected(&selection), []);
+    window.destroy();
+}
+
+/// A press on the empty part of a row may turn into a scroll or a band: until
+/// its release the keyboard goes on from where it was.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_part_moves_cursor_on_release() {
+    let (view, selection, window) = file_rows();
+    selection.select_item(2, true);
+    view.imp().set_cursor(Some(0));
+    view.imp().anchor.set(Some(0));
+    let places = |view: &ItemView| (view.cursor(), view.imp().anchor.get());
+    let (x, y) = empty_part(&view, 2);
+    let click: gtk::GestureClick = controller(&view);
+    for (released_at, expected) in [
+        ((x, y + 40.0), ((Some(0), Some(0)), vec![2])),
+        ((x, y), ((Some(2), Some(2)), vec![])),
+    ] {
+        primary_pressed(&view, &click, 1, view.under(x, y), x, y);
+        assert_eq!(places(&view), (Some(0), Some(0)), "moved by the press");
+        primary_released(&view, &click, 1, released_at.0, released_at.1);
+        assert_eq!((places(&view), selected(&selection)), expected);
+    }
+    window.destroy();
+}
+
+/// Ctrl or Shift held, a press on the empty part of a row that goes on as a
+/// band has moved nothing; released as a click it toggles the row or selects up
+/// to it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn modified_empty_part_waits_for_release() {
+    let (view, selection, window) = file_rows();
+    let (x, y) = empty_part(&view, 2);
+    let click: gtk::GestureClick = controller(&view);
+    let state = |view: &ItemView| {
+        (
+            (view.cursor(), view.imp().anchor.get()),
+            selected(&selection),
+        )
+    };
+    let start = ((Some(0), Some(0)), vec![0]);
+    for (ctrl, shift, released) in [
+        (true, false, ((Some(2), Some(2)), vec![0, 2])),
+        (false, true, ((Some(2), Some(0)), vec![0, 1, 2])),
+    ] {
+        for is_band in [true, false] {
+            selection.select_item(0, true);
+            go_on_from(&view, 0);
+            primary_pressed(&view, &click, 1, view.under(x, y), x, y);
+            press_empty_part(&view, 2, false, (ctrl, shift));
+            assert_eq!(state(&view), start, "ctrl {ctrl}, shift {shift}: the press");
+            if is_band {
+                let band = Band::start(&view, x, y, ctrl).expect("a band");
+                band.begin(&view);
+            }
+            primary_released(&view, &click, 1, x, y);
+            let expected = if is_band { &start } else { &released };
+            assert_eq!(&state(&view), expected, "band {is_band}, ctrl {ctrl}");
+        }
+    }
+    window.destroy();
+}
+
+/// The double click that selects a row opens nothing in the model a selection
+/// handler put in its place.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn swapped_model_opens_nothing() {
+    for place in [drawn_part, empty_part] {
+        let (view, selection, window) = file_rows();
+        let opened = activations(&view);
+        let fresh = gtk::MultiSelection::new(Some(gtk::StringList::new(&["x", "y", "z"])));
+        let weak = view.downgrade();
+        selection.connect_selection_changed(move |_, _, _| {
+            if let Some(view) = weak.upgrade() {
+                view.set_model(Some(&fresh));
+            }
+        });
+        let pressed = place(&view, 1);
+        for n_press in [1, 2] {
+            press_and_release(&view, pressed, n_press);
+        }
+        assert_eq!(opened.get(), 0);
+        window.destroy();
+    }
+}
+
+/// A model that a selection handler puts in starts with nothing to select a range
+/// from, and with no cursor but the one the focus places.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn swapped_model_starts_afresh() {
+    let selects: [fn(&ItemView); 4] = [
+        |view| press_and_release(view, drawn_part(view, 1), 1),
+        |view| press_and_release(view, empty_part(view, 1), 1),
+        |view| assert!(move_cursor(view, Step::Next, false, false)),
+        |view| {
+            view.scroll_to(
+                1,
+                gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS,
+            )
+        },
+    ];
+    for select in selects {
+        let (view, selection, window) = file_rows();
+        let fresh = gtk::MultiSelection::new(Some(gtk::StringList::new(&["x", "y", "z"])));
+        let weak = view.downgrade();
+        selection.connect_selection_changed(move |_, _, _| {
+            if let Some(view) = weak.upgrade() {
+                view.set_model(Some(&fresh));
+            }
+        });
+        select(&view);
+        assert_eq!(view.imp().anchor.get(), None);
+        assert!(view.cursor().is_none() || view.imp().cursor_unvisited.get());
+        window.destroy();
+    }
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn toggle_mode_adds_empty_parts() {
+    let (view, selection, window) = file_rows();
+    view.set_toggle_selection(true);
+    for (position, expected) in [(0, vec![0]), (2, vec![0, 2]), (0, vec![2])] {
+        press_and_release(&view, empty_part(&view, position), 1);
+        assert_eq!(selected(&selection), expected);
+    }
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_part_opens_on_double_click() {
+    let (view, selection, window) = file_rows();
+    let opened = activations(&view);
+    for already_selected in [false, true] {
+        selection.unselect_all();
+        if already_selected {
+            selection.select_item(1, true);
+        }
+        opened.set(0);
+        for n_press in [1, 2] {
+            press_and_release(&view, empty_part(&view, 1), n_press);
+        }
+        assert_eq!(
+            (opened.get(), selected(&selection)),
+            (1, vec![1]),
+            "selected before: {already_selected}"
+        );
+    }
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn single_click_mode_only_selects() {
+    let (view, selection, window) = file_rows();
+    let opened = activations(&view);
+    view.set_single_click_activate(true);
+    press_and_release(&view, empty_part(&view, 1), 1);
+    assert_eq!((opened.get(), selected(&selection)), (0, vec![1]));
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn band_from_selected_row_stays() {
+    let (view, selection, window) = file_rows();
+    selection.select_item(0, true);
+    selection.select_item(1, false);
+    let (x, y) = empty_part(&view, 1);
+    let click: gtk::GestureClick = controller(&view);
+    primary_pressed(&view, &click, 1, view.under(x, y), x, y);
+    let band = Band::start(&view, x, y, false).expect("a band from the empty part");
+    band.begin(&view);
+    let end = empty_part(&view, 2);
+    band.pointer.set(end);
+    band.update(&view);
+    primary_released(&view, &click, 1, end.0, end.1);
+    assert_eq!(selected(&selection), [1, 2]);
+    window.destroy();
+}
+
+/// Rows can fill the view, which leaves the background's menu only their empty
+/// parts: a press held there must not select the row first.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_part_menu_follows_selection() {
+    let (view, selection, window) = file_rows();
+    let asked = Rc::new(std::cell::Cell::new(None));
+    view.connect_context_menu({
+        let asked = Rc::clone(&asked);
+        move |_, position, _, _| asked.set(Some(position))
+    });
+    selection.select_item(0, true);
+    let click: gtk::GestureClick = controller(&view);
+    let hold: gtk::GestureLongPress = controller(&view);
+    for (position, expected) in [(0, 0), (1, gtk::INVALID_LIST_POSITION)] {
+        let (x, y) = empty_part(&view, position);
+        primary_pressed(&view, &click, 1, view.under(x, y), x, y);
+        hold.emit_by_name::<()>("pressed", &[&x, &y]);
+        assert_eq!(asked.take(), Some(expected));
+    }
+    assert_eq!(selected(&selection), [0]);
     window.destroy();
 }

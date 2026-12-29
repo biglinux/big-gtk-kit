@@ -8,7 +8,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use big_item_view::{
-    Column, ColumnHeader, ColumnShows, Geometry, IconSource, ItemContent, ItemPresenter, ItemView,
+    Badge, Column, ColumnHeader, ColumnShows, Corner, Geometry, Glyph, IconSource, ItemContent,
+    ItemPresenter, ItemView,
 };
 use gtk::glib::translate::IntoGlib;
 use gtk::prelude::*;
@@ -18,6 +19,8 @@ use gtk::{gdk, gio, glib};
 #[derive(Default)]
 struct Counting {
     asked: Cell<u32>,
+    /// How often a name was asked for.
+    titled: Cell<u32>,
 }
 
 impl ItemPresenter for Counting {
@@ -30,6 +33,7 @@ impl ItemPresenter for Counting {
     /// Answered alone, as a presenter with costly content does: rows fitted
     /// to their names ask it of every item.
     fn title(&self, _position: u32, item: &glib::Object) -> String {
+        self.titled.set(self.titled.get() + 1);
         item.downcast_ref::<gtk::StringObject>()
             .map(|name| name.string().to_string())
             .unwrap_or_default()
@@ -68,6 +72,142 @@ fn shown(n: u32) -> (gtk::Window, ItemView, Rc<Counting>, gtk::MultiSelection) {
     );
     pump();
     (window, view, presenter, model)
+}
+
+/// Names long enough to wrap in a 100-pixel cell, and short ones.
+fn mixed_names(range: std::ops::Range<u32>) -> Vec<String> {
+    range
+        .map(|i| {
+            if i % 3 == 0 {
+                format!("a rather long name that wraps {i}")
+            } else {
+                format!("e{i}")
+            }
+        })
+        .collect()
+}
+
+/// Items added in batches are measured once, and the rows fit their names
+/// as when every item came at once.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn added_items_measured_once() {
+    let natural_height = |view: &ItemView| view.measure(gtk::Orientation::Vertical, 800).1;
+    let (_window, view, presenter, model) = shown(1);
+    let list = model
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("a string list");
+    for batch in 0..4 {
+        let names = mixed_names(batch * 500..(batch + 1) * 500);
+        let before = presenter.titled.get();
+        list.splice(
+            list.n_items(),
+            0,
+            &names.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        let _ = natural_height(&view);
+        pump();
+        let asked = presenter.titled.get() - before;
+        assert!(asked < 1_000, "batch {batch} asked {asked} names");
+    }
+    let (_whole_window, whole, _, whole_model) = shown(1);
+    let names = mixed_names(0..2_000);
+    whole_model
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("a string list")
+        .splice(1, 0, &names.iter().map(String::as_str).collect::<Vec<_>>());
+    pump();
+    assert_eq!(natural_height(&view), natural_height(&whole));
+}
+
+/// Names its items, one of them otherwise once `renamed`.
+#[derive(Default)]
+struct Renaming {
+    renamed: Cell<Option<u32>>,
+}
+
+impl ItemPresenter for Renaming {
+    fn content(&self, position: u32, item: &glib::Object, out: &mut ItemContent) {
+        out.title = self.title(position, item);
+    }
+
+    fn title(&self, position: u32, item: &glib::Object) -> String {
+        if self.renamed.get() == Some(position) {
+            return "a name given later, longer than any of the others".into();
+        }
+        item.downcast_ref::<gtk::StringObject>()
+            .map(|name| name.string().to_string())
+            .unwrap_or_default()
+    }
+}
+
+/// After every change to the model or to a name, the items take the room they
+/// take in a view made after it. The widths asked of the grid give its cells a
+/// fraction of a pixel.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn changed_names_fit_as_fresh() {
+    let rows = Geometry::grid(100, 48);
+    let columns = Geometry {
+        flow: big_item_view::Flow::ColumnMajor,
+        ..Geometry::rows(16)
+    };
+    for (flow, geometry, orientation) in [
+        ("grid", rows, gtk::Orientation::Vertical),
+        ("columns", columns, gtk::Orientation::Horizontal),
+    ] {
+        let view_of = |presenter: &Rc<Renaming>, names: &gtk::StringList| {
+            let view = ItemView::new(presenter.clone(), geometry.clone());
+            view.set_model(Some(&gtk::NoSelection::new(Some(names.clone()))));
+            let window = gtk::Window::builder()
+                .default_width(800)
+                .default_height(600)
+                .child(&view)
+                .build();
+            window.present();
+            assert!(pump_until(|| view.is_mapped()), "the view never showed");
+            pump();
+            (window, view)
+        };
+        let fitted = |view: &ItemView| [805, 611].map(|across| view.measure(orientation, across).1);
+        let presenter = Rc::new(Renaming::default());
+        let names = gtk::StringList::new(&[]);
+        let splice = |at: u32, gone: u32, added: std::ops::Range<u32>| {
+            let added = mixed_names(added);
+            names.splice(
+                at,
+                gone,
+                &added.iter().map(String::as_str).collect::<Vec<_>>(),
+            );
+        };
+        splice(0, 0, 0..40);
+        let (window, view) = view_of(&presenter, &names);
+        let check = |change: &str| {
+            let (fresh_window, fresh) = view_of(&presenter, &names);
+            assert_eq!(fitted(&view), fitted(&fresh), "{flow}: {change}");
+            fresh_window.destroy();
+        };
+        check("shown");
+        splice(40, 0, 40..65);
+        check("appended");
+        splice(3, 0, 65..90);
+        check("inserted");
+        splice(2, 7, 0..0);
+        check("removed");
+        splice(10, 4, 90..95);
+        check("replaced");
+        presenter.renamed.set(Some(5));
+        view.refresh(5..6);
+        check("renamed");
+        presenter.renamed.set(Some(1));
+        view.refresh_all();
+        check("all asked again");
+        splice(0, names.n_items(), 95..120);
+        check("reloaded");
+        window.destroy();
+    }
 }
 
 #[gtk::test]
@@ -400,9 +540,8 @@ fn hits_only_drawn_parts() {
     window.destroy();
 }
 
-/// In a list with columns and `hit_drawn_only`, a row is its picture and its
-/// name; the rest of the row and the margin beside it are background, where
-/// a rubber band starts, as in Dolphin's details view.
+/// In a list with columns and `hit_drawn_only`, the item is its picture and its
+/// name: neither the rest of the row nor the margin beside it.
 #[gtk::test]
 #[ignore = "needs a display"]
 fn row_hits_picture_and_name() {
@@ -440,6 +579,114 @@ fn row_hits_picture_and_name() {
     assert_eq!(view.position_at(x + 4.0, y + h / 2.0), None);
     assert_eq!(view.position_at(x + w / 2.0, y + h / 2.0), None);
     assert_eq!(view.position_at(x + w - 40.0, y + h / 2.0), None);
+    window.destroy();
+}
+
+/// A row is drawn up to the end of its name, which is cut only where its
+/// column has no room for it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn drawn_rect_ends_with_name() {
+    let (window, view, _, model) = shown(2);
+    let long = "a name far too long for the column it is in";
+    model
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("the names")
+        .splice(1, 1, &[long]);
+    let primary = |width, expand| Geometry {
+        columns: vec![Column {
+            id: 0,
+            title: String::new(),
+            shows: ColumnShows::Primary,
+            width,
+            expand,
+            xalign: 0.0,
+            sort: None,
+        }],
+        ..Geometry::rows(22)
+    };
+    view.set_geometry(primary(120, true));
+    assert!(
+        pump_until(|| view.item_rect(0).is_some_and(|rect| rect.width() > 400.0)),
+        "the rows were never laid out"
+    );
+    pump();
+    let (short, whole) = (view.drawn_rect(0), view.drawn_rect(1));
+    let (short, whole) = (short.expect("drawn"), whole.expect("drawn"));
+    let row = view.item_rect(0).expect("the first row");
+    assert!(
+        short.width() < whole.width() && whole.width() < row.width(),
+        "{short:?} and {whole:?} in {row:?}"
+    );
+    assert!(!view.name_is_cut(0) && !view.name_is_cut(1));
+    view.set_geometry(primary(120, false));
+    pump();
+    assert!(!view.name_is_cut(0) && view.name_is_cut(1));
+    window.destroy();
+}
+
+/// Names each item, with a caption wider than a short name and a mark at the
+/// name's end.
+struct Marked;
+
+impl ItemPresenter for Marked {
+    fn content(&self, _position: u32, item: &glib::Object, out: &mut ItemContent) {
+        let name = item.downcast_ref::<gtk::StringObject>().expect("a name");
+        out.title = name.string().into();
+        out.subtitle = Some("a small caption".into());
+        out.badges = vec![Badge {
+            corner: Corner::Trailing,
+            fill: gdk::RGBA::BLACK,
+            glyph: Glyph::Text("!".into()),
+        }];
+    }
+}
+
+/// What an item draws, and whether its name is cut, is known before it is
+/// drawn.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn undrawn_item_measured_as_drawn() {
+    let names: Vec<String> = (1..12).map(|letters| "n".repeat(letters)).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let geometry = Geometry {
+        subtitle: true,
+        columns: vec![Column {
+            id: 0,
+            title: String::new(),
+            shows: ColumnShows::Primary,
+            width: 120,
+            expand: false,
+            xalign: 0.0,
+            sort: None,
+        }],
+        ..Geometry::rows(22)
+    };
+    let view = ItemView::new(Rc::new(Marked), geometry);
+    view.set_model(Some(&gtk::NoSelection::new(Some(gtk::StringList::new(
+        &names,
+    )))));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(600)
+        .child(&view)
+        .build();
+    window.present();
+    assert!(
+        pump_until(|| view.is_mapped() && view.height() > 0),
+        "the view never showed"
+    );
+    pump();
+    let said = || -> Vec<_> {
+        (0..11)
+            .map(|row| (view.drawn_rect(row), view.name_is_cut(row)))
+            .collect()
+    };
+    let drawn = said();
+    assert!(!drawn[0].1 && drawn[10].1, "{drawn:?}");
+    view.refresh_all();
+    assert_eq!(said(), drawn);
     window.destroy();
 }
 

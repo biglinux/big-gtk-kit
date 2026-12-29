@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{glib, graphene, gsk};
+use gtk::{glib, graphene, gsk, pango};
 
 use crate::a11y;
 use crate::draw;
@@ -20,7 +20,7 @@ use crate::palette::{Palette, Probes};
 use crate::{Geometry, ItemContent, ItemPresenter};
 
 use super::drawing::Cache;
-use super::{HEADING_AIR, Pending, tree_of};
+use super::{HEADING_AIR, Pending, Under, tree_of};
 
 /// The narrowest a list with columns asks to be when it scrolls sideways.
 const COLUMNS_MIN_WIDTH: f32 = 240.0;
@@ -63,12 +63,13 @@ pub struct ItemView {
     pub(crate) cursor_unvisited: Cell<bool>,
     pub(super) cursor_item: glib::WeakRef<glib::Object>,
     pub(crate) anchor: Cell<Option<u32>>,
-    pub(crate) hover: Cell<Option<u32>>,
+    /// What the pointer is on.
+    pub(crate) under: Cell<Option<Under>>,
     pub(crate) drop_target: Cell<Option<u32>>,
     /// An item asked onto the screen while the layout counted another number
     /// of items; the next allocation brings it.
     pub(crate) reveal_after_layout: Cell<Option<u32>>,
-    /// A scroll position asked for with [`ItemView::scroll_to_offset`]; the
+    /// A scroll position asked for with [`crate::ItemView::scroll_to_offset`]; the
     /// next allocation, which knows how long the content is, applies it.
     pub(crate) offset_after_layout: Cell<Option<f64>>,
     pub(crate) band: Cell<Option<layout::Rect>>,
@@ -80,6 +81,9 @@ pub struct ItemView {
     pub(crate) press_position: Cell<Option<u32>>,
     pub(crate) press_point: Cell<(f64, f64)>,
     pub(crate) press_disturbed: Cell<bool>,
+    /// The first press of a double click was on another model, whose items the
+    /// second one does not open.
+    pub(crate) model_swapped: Cell<bool>,
     pub(crate) single_click: Cell<bool>,
     pub(crate) toggle_selection: Cell<bool>,
     /// Every other row shaded, for a long list of rows read across.
@@ -127,13 +131,13 @@ pub struct ItemView {
     /// How wide each item would like to be, by position, in a column flow:
     /// what its columns are fitted to. Made when first needed after the
     /// model, the fonts or the geometry change, not at every allocation.
-    pub(super) natural_widths: RefCell<Option<Rc<[f32]>>>,
+    pub(super) natural_widths: RefCell<Option<Rc<Vec<f32>>>>,
     /// How wide each item's name is on one line, for the grid's rows to
     /// be as tall as their longest name needs. Made when the model, the
     /// fonts or the geometry change. Widths only: the few names too wide
     /// for one line are asked of the presenter again when laid out, and a
     /// copy of every name per open view was most of what this cost.
-    pub(super) titles: RefCell<Option<Rc<[f32]>>>,
+    pub(super) titles: RefCell<Option<Rc<Vec<f32>>>>,
     /// The widths of the characters names and subtitles are written
     /// with, in the title's and the caption's fonts: kept across changes
     /// of the model, since only the fonts make them wrong.
@@ -141,7 +145,7 @@ pub struct ItemView {
     pub(super) caption_chars: RefCell<crate::text_width::CharWidths>,
     /// How many lines each name takes at the width it was last laid out
     /// in: that width, and the counts.
-    pub(super) title_lines: RefCell<Option<(i32, Rc<[u8]>)>>,
+    pub(super) title_lines: RefCell<Option<(f32, Rc<Vec<u8>>)>>,
     /// The controller `input::install_wheel` put on the enclosing
     /// scrolled window.
     pub(crate) wheel: RefCell<Option<gtk::EventControllerScroll>>,
@@ -164,7 +168,7 @@ impl Default for ItemView {
             cursor_unvisited: Cell::new(false),
             cursor_item: glib::WeakRef::new(),
             anchor: Cell::new(None),
-            hover: Cell::new(None),
+            under: Cell::new(None),
             drop_target: Cell::new(None),
             reveal_after_layout: Cell::new(None),
             offset_after_layout: Cell::new(None),
@@ -174,6 +178,7 @@ impl Default for ItemView {
             press_position: Cell::new(None),
             press_point: Cell::default(),
             press_disturbed: Cell::new(false),
+            model_swapped: Cell::new(false),
             single_click: Cell::new(false),
             toggle_selection: Cell::new(false),
             stripes: Cell::new(false),
@@ -748,12 +753,13 @@ impl ItemView {
         self.cursor.set(None);
         self.cursor_item.set(None);
         self.anchor.set(None);
-        self.hover.set(None);
+        self.under.set(None);
         self.reveal_after_layout.set(None);
         // A press under way was on an item of the old model.
         self.pending.set(None);
         self.press_item.set(None);
         self.press_disturbed.set(true);
+        self.model_swapped.set(true);
         let gone = self.a11y.borrow_mut().clear();
         for proxy in gone {
             proxy.unparent();
@@ -818,7 +824,7 @@ impl ItemView {
     }
 
     fn items_changed(&self, position: u32, removed: u32, added: u32) {
-        self.forget_measures();
+        self.splice_measures(position, removed, added);
         // A reload replaces everything: the drawings of what left go with it.
         if removed > 0 && removed as usize >= self.cache.borrow().entries.len() {
             self.cache.borrow_mut().entries.clear();
@@ -836,7 +842,11 @@ impl ItemView {
                 .get()
                 .and_then(|pending| pending.remap(position, removed, added)),
         );
-        remap(&self.hover);
+        self.under.set(
+            self.under
+                .get()
+                .and_then(|under| under.remap(position, removed, added)),
+        );
         remap(&self.drop_target);
         remap(&self.reveal_after_layout);
         let walked = self.cursor.get().is_some() && !self.cursor_unvisited.get();
@@ -900,13 +910,17 @@ impl ItemView {
         self.obj().queue_draw();
     }
 
-    fn read_fonts(&self) {
-        let probes = self.probes.borrow();
-        // Before the view is first shown, its own font is the best guess.
-        let (title, caption) = match probes.as_ref() {
+    /// The fonts of the names and of the captions. Before the view is first
+    /// shown, its own is the best guess.
+    pub(super) fn font_contexts(&self) -> (pango::Context, pango::Context) {
+        match self.probes.borrow().as_ref() {
             Some(probes) => (probes.title_context(), probes.caption_context()),
             None => (self.obj().pango_context(), self.obj().pango_context()),
-        };
+        }
+    }
+
+    fn read_fonts(&self) {
+        let (title, caption) = self.font_contexts();
         let serials = (title.serial(), caption.serial());
         if serials != self.fonts.get() {
             self.fonts.set(serials);

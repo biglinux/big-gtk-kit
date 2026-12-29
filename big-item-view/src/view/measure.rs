@@ -22,6 +22,17 @@ use super::imp;
 /// tell whether it fits on one line.
 const SUMMED_SHORT_BY: f32 = 2.0;
 
+/// `measures` with the items at `gone` replaced by `new`, in place when nothing
+/// else holds them: rows appended one at a time copy none of the earlier ones.
+fn spliced<T: Clone>(
+    mut measures: Rc<Vec<T>>,
+    gone: std::ops::Range<usize>,
+    new: Vec<T>,
+) -> Rc<Vec<T>> {
+    Rc::make_mut(&mut measures).splice(gone, new);
+    measures
+}
+
 impl imp::ItemView {
     /// Drops what the items measured of themselves; it is stale.
     pub(super) fn forget_measures(&self) {
@@ -71,24 +82,38 @@ impl imp::ItemView {
     /// A name narrower than the width on one line is one line, which is
     /// most names; only the others are laid out at the width, so a window
     /// being resized pays for its long names rather than for all of them.
-    fn lines_at(&self, geometry: &Geometry, width: f32) -> Option<Rc<[u8]>> {
-        let key = width.round() as i32;
+    fn lines_at(&self, geometry: &Geometry, width: f32) -> Option<Rc<Vec<u8>>> {
         if let Some((at, lines)) = self.title_lines.borrow().as_ref()
-            && *at == key
+            && at.round() == width.round()
         {
             return Some(lines.clone());
         }
         let titles = self.titles()?;
+        let lines =
+            Rc::new(self.count_lines(geometry, width, &titles, 0..self.model()?.n_items())?);
+        self.title_lines.replace(Some((width, lines.clone())));
+        Some(lines)
+    }
+
+    /// [`Self::lines_at`] for the items at `positions`, whose one-line widths
+    /// `titles` holds.
+    fn count_lines(
+        &self,
+        geometry: &Geometry,
+        width: f32,
+        titles: &[f32],
+        positions: std::ops::Range<u32>,
+    ) -> Option<Vec<u8>> {
         let (model, presenter) = (self.model()?, self.presenter.borrow().clone()?);
         let context = self
             .probes
             .borrow()
             .as_ref()
             .map_or_else(|| self.obj().pango_context(), Probes::title_context);
-        let lines: Rc<[u8]> = (0_u32..)
-            .zip(titles.iter())
-            .map(|(position, single)| {
-                if *single + SUMMED_SHORT_BY <= width {
+        let lines = positions
+            .map(|position| {
+                let single = titles.get(position as usize).copied().unwrap_or(0.0);
+                if single + SUMMED_SHORT_BY <= width {
                     return 1;
                 }
                 let Some(item) = model.item(position) else {
@@ -99,15 +124,22 @@ impl imp::ItemView {
                 u8::try_from(layout.line_count()).unwrap_or(u8::MAX)
             })
             .collect();
-        self.title_lines.replace(Some((key, lines.clone())));
         Some(lines)
     }
 
     /// How wide each item's name is on one line.
-    fn titles(&self) -> Option<Rc<[f32]>> {
+    fn titles(&self) -> Option<Rc<Vec<f32>>> {
         if let Some(titles) = self.titles.borrow().clone() {
             return Some(titles);
         }
+        let count = self.model()?.n_items();
+        let titles = Rc::new(self.measure_titles(0..count)?);
+        self.titles.replace(Some(titles.clone()));
+        Some(titles)
+    }
+
+    /// [`Self::titles`] for the items at `positions`.
+    fn measure_titles(&self, positions: std::ops::Range<u32>) -> Option<Vec<f32>> {
         let (model, presenter) = (self.model()?, self.presenter.borrow().clone()?);
         let context = self
             .probes
@@ -116,7 +148,7 @@ impl imp::ItemView {
             .map_or_else(|| self.obj().pango_context(), Probes::title_context);
         let layout = pango::Layout::new(&context);
         let mut widths = self.title_chars.borrow_mut();
-        let titles: Rc<[f32]> = (0..model.n_items())
+        let titles = positions
             .map(|position| {
                 model.item(position).map_or(0.0, |item| {
                     widths.measure(
@@ -126,9 +158,89 @@ impl imp::ItemView {
                 })
             })
             .collect();
-        drop(widths);
-        self.titles.replace(Some(titles.clone()));
         Some(titles)
+    }
+
+    /// Keep what the items measured of themselves across a change of the
+    /// model: `removed` items at `position` gave way to `added` ones, and only
+    /// those are measured. A load that adds its rows a batch at a time would
+    /// otherwise measure every row again for each batch.
+    pub(super) fn splice_measures(&self, position: u32, removed: u32, added: u32) {
+        let Some(count) = self.model().map(|model| model.n_items() as usize) else {
+            self.forget_measures();
+            return;
+        };
+        // Nothing to keep, and a view nobody sees never has to measure it.
+        if added as usize == count {
+            self.forget_measures();
+            return;
+        }
+        let new = position..position + added;
+        let gone = position as usize..(position + removed) as usize;
+        let fits = |len: usize| len + new.len() == count + gone.len() && gone.end <= len;
+        let titles = self
+            .titles
+            .take()
+            .filter(|old| fits(old.len()))
+            .and_then(|old| {
+                Some(spliced(
+                    old,
+                    gone.clone(),
+                    self.measure_titles(new.clone())?,
+                ))
+            });
+        let lines = self
+            .title_lines
+            .take()
+            .filter(|(_, old)| fits(old.len()))
+            .zip(titles.as_ref())
+            .and_then(|((width, old), titles)| {
+                let geometry = self.geometry.borrow().clone();
+                let new = self.count_lines(&geometry, width, titles, new.clone())?;
+                Some((width, spliced(old, gone.clone(), new)))
+            });
+        let natural = self
+            .natural_widths
+            .take()
+            .filter(|old| fits(old.len()))
+            .and_then(|old| {
+                Some(spliced(
+                    old,
+                    gone.clone(),
+                    self.measure_natural(new.clone())?,
+                ))
+            });
+        self.titles.replace(titles);
+        self.title_lines.replace(lines);
+        self.natural_widths.replace(natural);
+    }
+
+    /// Measure the items at `positions` again, whose words may have changed.
+    /// Whether the layout has to follow.
+    pub(super) fn remeasure(&self, positions: std::ops::Range<u32>) -> bool {
+        let at = positions.start as usize..positions.end as usize;
+        // The copies go before the splice, which would copy what they share.
+        let same = {
+            let titles = self.titles.borrow().clone();
+            let natural = self.natural_widths.borrow().clone();
+            let lines = self.title_lines.borrow().clone();
+            titles.as_ref().is_none_or(|old| {
+                old.get(at.clone()) == self.measure_titles(positions.clone()).as_deref()
+            }) && natural.is_none_or(|old| {
+                old.get(at.clone()) == self.measure_natural(positions.clone()).as_deref()
+            }) && lines.zip(titles).is_none_or(|((width, old), titles)| {
+                let geometry = self.geometry.borrow().clone();
+                old.get(at.clone())
+                    == self
+                        .count_lines(&geometry, width, &titles, positions.clone())
+                        .as_deref()
+            })
+        };
+        if !same {
+            let count = positions.end - positions.start;
+            self.splice_measures(positions.start, count, count);
+        }
+        !same
     }
 
     /// `metrics` with each column as wide as its widest item, in a column
@@ -157,17 +269,20 @@ impl imp::ItemView {
     }
 
     /// How wide each item would be with its whole name on one line.
-    fn natural_widths(&self) -> Option<Rc<[f32]>> {
+    fn natural_widths(&self) -> Option<Rc<Vec<f32>>> {
         if let Some(widths) = self.natural_widths.borrow().clone() {
             return Some(widths);
         }
+        let count = self.model()?.n_items();
+        let widths = Rc::new(self.measure_natural(0..count)?);
+        self.natural_widths.replace(Some(widths.clone()));
+        Some(widths)
+    }
+
+    /// [`Self::natural_widths`] for the items at `positions`.
+    fn measure_natural(&self, positions: std::ops::Range<u32>) -> Option<Vec<f32>> {
         let (model, presenter) = (self.model()?, self.presenter.borrow().clone()?);
-        let probes = self.probes.borrow();
-        let (title_context, caption_context) = match probes.as_ref() {
-            Some(probes) => (probes.title_context(), probes.caption_context()),
-            None => (self.obj().pango_context(), self.obj().pango_context()),
-        };
-        drop(probes);
+        let (title_context, caption_context) = self.font_contexts();
         let geometry = self.geometry.borrow().clone();
         let (picture, _) = geometry.picture();
         // The words' box starts after the margin, the padding, the picture
@@ -188,7 +303,7 @@ impl imp::ItemView {
         let caption_layout = pango::Layout::new(&caption_context);
         let mut title_chars = self.title_chars.borrow_mut();
         let mut caption_chars = self.caption_chars.borrow_mut();
-        let widths: Rc<[f32]> = (0..model.n_items())
+        let widths = positions
             .map(|position| {
                 let Some(item) = model.item(position) else {
                     return 1.0;
@@ -209,8 +324,6 @@ impl imp::ItemView {
                 around + title.max(subtitle)
             })
             .collect();
-        drop((title_chars, caption_chars));
-        self.natural_widths.replace(Some(widths.clone()));
         Some(widths)
     }
 
