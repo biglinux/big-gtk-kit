@@ -94,9 +94,9 @@ thread_local! {
     /// Where the theme found each themed icon asked for, by the icon's string
     /// form, size and scale. Forgotten whenever the theme changes.
     static RESOLVED: RefCell<HashMap<(String, i32, i32), Resolved>> = RefCell::new(HashMap::new());
-    /// The cache key of each themed icon file drawn so far, by file and
-    /// pixels: its stamp is read off the main thread once. Forgotten
-    /// whenever the theme changes.
+    /// The cache key of each icon file asked for, by file and pixels: the
+    /// first stat of a file runs off the main thread. Forgotten whenever the
+    /// theme changes.
     static STAMPED: RefCell<HashMap<(PathBuf, i32), String>> = RefCell::new(HashMap::new());
     static WATCHING_THEME: Cell<bool> = const { Cell::new(false) };
     /// Keys the sandbox could not draw, and when it last tried.
@@ -109,8 +109,8 @@ enum Resolved {
     /// GTK draws it: a symbolic theme icon, recolored as it is drawn, or a
     /// picture compiled into a program (GTK's own one for a theme miss).
     Gtk,
-    /// A local file for the sandbox, and whether it is a themed icon's, whose
-    /// cache key is kept (`STAMPED`).
+    /// A local file for the sandbox, and whether the theme named it: such a
+    /// file changes only with the theme.
     File(PathBuf, bool),
     /// Nothing the sandbox reads here and GTK must not decode: a remote file,
     /// bytes.
@@ -343,7 +343,7 @@ pub fn gicon_texture(
 ) {
     let size = size.max(16);
     let scale = scale.max(1);
-    let (path, key_kept) = match resolve(display, gicon, size, scale) {
+    let (path, themed) = match resolve(display, gicon, size, scale) {
         Resolved::Gtk => {
             deliver(Err(gicon.clone()));
             return;
@@ -357,27 +357,30 @@ pub fn gicon_texture(
     let deliver = move |texture: Option<gdk::Texture>| deliver(texture.ok_or_else(missing_icon));
     let px = (size * scale).max(1);
     let stamped = STAMPED.with(|memo| memo.borrow().get(&(path.clone(), px)).cloned());
-    if let Some(key) = stamped.filter(|_| key_kept) {
+    if let Some(stamped) = stamped {
+        let key = if themed {
+            stamped
+        } else {
+            // The kernel keeps what the first stat read from the disk.
+            source_key(&path, px, "")
+        };
         draw_icon_file(path, px, key, deliver);
         return;
     }
-    // The file's stamp is read off the main thread: on a busy disk a first
-    // icon's took half a second.
+    // On a busy disk the first stat of a file took half a second.
     glib::spawn_future_local(async move {
         let stamp_path = path.clone();
         let Ok(key) = gio::spawn_blocking(move || source_key(&stamp_path, px, "")).await else {
             deliver(None);
             return;
         };
-        if key_kept {
-            STAMPED.with(|memo| {
-                let mut memo = memo.borrow_mut();
-                if memo.len() >= MAX_RESOLVED {
-                    memo.clear();
-                }
-                memo.insert((path.clone(), px), key.clone());
-            });
-        }
+        STAMPED.with(|memo| {
+            let mut memo = memo.borrow_mut();
+            if memo.len() >= MAX_RESOLVED {
+                memo.clear();
+            }
+            memo.insert((path.clone(), px), key.clone());
+        });
         draw_icon_file(path, px, key, deliver);
     });
 }
