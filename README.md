@@ -151,6 +151,7 @@ the last three.
 | `print::preview_in_viewer` | a `gtk::PrintOperation` with no `preview` handler | GTK 4.24's own preview frees its surface twice when the operation does not block, and aborts the program |
 | `slider::with_range`, `slider::build` | `Scale::new`, `with_range`, `ScaleBuilder::build` | a `GtkScale` takes every wheel turn over it, so scrolling a page moves the slider under the pointer |
 | `source::remove` | `glib::SourceId::remove` | panics, and so aborts the program, when the source already ran |
+| `split_view::set_show_content` | `NavigationSplitView::set_show_content` | libadwaita up to 1.10 ends the change in an idle that holds no reference: a window closed right after it has the idle write into freed memory |
 | `switch::set_active` | `Switch::set_active` | GTK 4.22 cancels a click's slide on an unchanged value |
 | `timer::OnceTimer` | a `timeout_add_local_once` id kept to cancel | GLib gives the id of a timer that ran to another source, which the cancel then removes |
 | `toggle::set_child` | `adw::Toggle::set_child`, `ToggleBuilder::child` | libadwaita up to 1.10 never releases the child, so every group built leaves a widget tree per toggle |

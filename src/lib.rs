@@ -36,6 +36,7 @@ mod shadow;
 pub mod side_card;
 pub mod slider;
 pub mod source;
+pub mod split_view;
 mod surface;
 pub mod switch;
 pub mod task;

@@ -47,6 +47,7 @@ disallowed-methods = [
     { path = "gtk4::builders::WindowHandleBuilder::build", reason = "a double-click on an insensitive button inside it maximizes the window; pass the builder to `big_gtk_kit::window_handle::build`" },
     { path = "libadwaita::HeaderBar::new", reason = "its own handle maximizes the window on a double-click on an insensitive button in the bar; pass `adw::HeaderBar::builder()` to `big_gtk_kit::window_handle::header_bar`" },
     { path = "libadwaita::builders::HeaderBarBuilder::build", reason = "its own handle maximizes the window on a double-click on an insensitive button in the bar; pass the builder to `big_gtk_kit::window_handle::header_bar`" },
+    { path = "libadwaita::NavigationSplitView::set_show_content", reason = "ends in an idle that holds no reference, which writes into freed memory when the window closes first (libadwaita up to 1.10); use `big_gtk_kit::split_view::set_show_content`" },
     { path = "libadwaita::Toggle::set_child", reason = "the toggle never releases its child (libadwaita up to 1.10); use `big_gtk_kit::toggle::set_child`" },
     { path = "libadwaita::builders::ToggleBuilder::child", reason = "the toggle never releases its child (libadwaita up to 1.10); use `big_gtk_kit::toggle::set_child`" },
 ]
