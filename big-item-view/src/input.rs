@@ -16,7 +16,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
 
 use crate::layout::{Rect, Step};
-use crate::view::{ItemView, Pending};
+use crate::view::{ItemView, Pending, Under};
 use crate::{Flow, ItemPresenter, TickMode};
 
 /// How close to an edge a rubber band has to be for the view to scroll under it.
@@ -294,10 +294,9 @@ fn install_long_press(view: &ItemView) {
 /// on from the item it is of. The empty part of a row is the row's once the row
 /// is selected, and the view's background before that.
 fn ask_for_menu(view: &ItemView, x: f64, y: f64) {
-    let position = view.position_at(x, y).or_else(|| {
-        let model = view.model()?;
-        view.empty_part_at(x, y)
-            .filter(|position| model.is_selected(*position))
+    let position = view.under(x, y).and_then(|under| match under {
+        Under::Item(position) => Some(position),
+        Under::EmptyPart(position) => view.model()?.is_selected(position).then_some(position),
     });
     if position.is_some() {
         view.imp().set_cursor(position);
@@ -327,7 +326,7 @@ fn primary_pressed(
     imp.press_point.set((x, y));
     imp.press_disturbed.set(false);
     let Some(position) = position else {
-        if let Some(position) = view.empty_part_at(x, y) {
+        if let Some(Under::EmptyPart(position)) = view.under(x, y) {
             press_empty_part(view, position, n_press, (ctrl, shift));
         } else if !ctrl
             && !shift
@@ -672,8 +671,13 @@ fn install_motion(view: &ItemView) {
         let Some(view) = weak.upgrade() else {
             return;
         };
-        view.set_hover(x.and_then(|(x, y)| view.position_at(x, y)));
-        view.set_hovered_row(x.and_then(|(x, y)| view.empty_part_at(x, y)));
+        let (item, row) = match x.and_then(|(x, y)| view.under(x, y)) {
+            Some(Under::Item(position)) => (Some(position), None),
+            Some(Under::EmptyPart(position)) => (None, Some(position)),
+            None => (None, None),
+        };
+        view.set_hover(item);
+        view.set_hovered_row(row);
     };
     let hovered = Rc::new(hovered);
     let on_motion = Rc::clone(&hovered);

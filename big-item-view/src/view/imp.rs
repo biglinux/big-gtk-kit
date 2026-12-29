@@ -64,7 +64,7 @@ pub struct ItemView {
     pub(super) cursor_item: glib::WeakRef<glib::Object>,
     pub(crate) anchor: Cell<Option<u32>>,
     pub(crate) hover: Cell<Option<u32>>,
-    /// The row whose empty part is under the pointer (`ItemView::empty_part_at`).
+    /// The row whose empty part is under the pointer ([`super::Under::EmptyPart`]).
     pub(crate) hovered_row: Cell<Option<u32>>,
     pub(crate) drop_target: Cell<Option<u32>>,
     /// An item asked onto the screen while the layout counted another number

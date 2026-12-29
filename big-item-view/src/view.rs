@@ -34,6 +34,16 @@ pub(crate) enum Pending {
     Taken,
 }
 
+/// What of an item a point of the view is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Under {
+    Item(u32),
+    /// The part of a row of a list with columns where the item draws nothing, where
+    /// only what it draws is the item ([`Geometry::hit_drawn_only`]). The margin at
+    /// each side is of no row.
+    EmptyPart(u32),
+}
+
 impl Pending {
     /// The same press after `removed` items at `position` were replaced by
     /// `added`; `None` once its item is gone.
@@ -304,6 +314,14 @@ impl ItemView {
     /// its cover ([`Self::cover`]) stands instead.
     #[must_use]
     pub fn position_at(&self, x: f64, y: f64) -> Option<u32> {
+        match self.under(x, y)? {
+            Under::Item(position) => Some(position),
+            Under::EmptyPart(_) => None,
+        }
+    }
+
+    /// What of an item is under `(x, y)` in the view's coordinates.
+    pub(crate) fn under(&self, x: f64, y: f64) -> Option<Under> {
         let imp = self.imp();
         let scroll = imp.scroll();
         let position =
@@ -314,7 +332,7 @@ impl ItemView {
             return None;
         }
         if !self.hits_drawn_only() {
-            return Some(position);
+            return Some(Under::Item(position));
         }
         let point = graphene::Point::new(x as f32, y as f32);
         let drawn = self
@@ -322,30 +340,18 @@ impl ItemView {
             .iter()
             .any(|area| area.contains_point(&point));
         // An expander and the cells that act are drawn outside the card.
-        (drawn || crate::input::row_control_at(self, position, x, y).is_some()).then_some(position)
-    }
-
-    /// The row of a list with columns whose empty part is under `(x, y)`, where
-    /// only what an item draws is the item ([`Geometry::hit_drawn_only`]). The
-    /// margin at each side is of no row.
-    pub(crate) fn empty_part_at(&self, x: f64, y: f64) -> Option<u32> {
-        let imp = self.imp();
-        let margin = {
-            let geometry = imp.geometry.borrow();
-            if !geometry.hit_drawn_only || geometry.columns.is_empty() {
-                return None;
-            }
-            geometry.margin.1 as f32
-        };
-        if self.on_laid_widget(x, y) || self.position_at(x, y).is_some() {
+        if drawn || crate::input::row_control_at(self, position, x, y).is_some() {
+            return Some(Under::Item(position));
+        }
+        let geometry = imp.geometry.borrow();
+        if geometry.columns.is_empty() {
             return None;
         }
-        let scroll = imp.scroll();
-        let position =
-            imp.with_runs(|runs| runs.position_at(x as f32 + scroll.0, y as f32 + scroll.1))?;
         let row = self.item_rect(position)?;
-        let inside = (row.x() + margin..row.x() + row.width() - margin).contains(&(x as f32));
-        (inside && self.covered() != Some(position)).then_some(position)
+        let margin = geometry.margin.1 as f32;
+        (row.x() + margin..row.x() + row.width() - margin)
+            .contains(&(x as f32))
+            .then_some(Under::EmptyPart(position))
     }
 
     /// Where the item at `position`, `size` big, draws its picture and name:
@@ -598,6 +604,9 @@ impl ItemView {
         )));
         if self.imp().hover.get() == Some(position) {
             self.set_hover(None);
+        }
+        if self.imp().hovered_row.get() == Some(position) {
+            self.set_hovered_row(None);
         }
         self.refresh(position..position + 1);
         self.queue_allocate();
