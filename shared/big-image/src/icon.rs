@@ -99,9 +99,9 @@ thread_local! {
     /// theme changes; `None` has it read again at each ask.
     static STAMPED: RefCell<HashMap<(PathBuf, i32), Option<String>>> =
         RefCell::new(HashMap::new());
-    /// Who waits for the first stat of a file, by the theme's changes when it
-    /// started: a folder opens on hundreds of cells with one icon.
-    static STAMPING: RefCell<HashMap<(PathBuf, i32, u32), Vec<StampWaiter>>> =
+    /// Who waits for the first stat of a file, until it starts: a folder opens
+    /// on hundreds of cells with one icon.
+    static STAMPING: RefCell<HashMap<(PathBuf, i32), Vec<StampWaiter>>> =
         RefCell::new(HashMap::new());
     static WATCHING_THEME: Cell<bool> = const { Cell::new(false) };
     /// How many times the theme has changed.
@@ -389,20 +389,20 @@ pub fn gicon_texture(
         Some(key) => draw_icon_file(path, px, key, deliver),
         None => deliver(None),
     });
-    let theme_changes = THEME_CHANGES.get();
-    let stamping = STAMPING.with(|waiting| {
+    let is_due = STAMPING.with(|waiting| {
         let mut waiting = waiting.borrow_mut();
-        let waiters = waiting
-            .entry((file.clone(), px, theme_changes))
-            .or_default();
+        let waiters = waiting.entry((file.clone(), px)).or_default();
         waiters.push(waiter);
         waiters.len() > 1
     });
-    if stamping {
+    if is_due {
         return;
     }
     // On a busy disk the first stat of a file took half a second.
     glib::spawn_future_local(async move {
+        // Whoever asks from here on may know of a newer file than this reads.
+        let waiters = STAMPING.with(|waiting| waiting.borrow_mut().remove(&(file.clone(), px)));
+        let theme_changes = THEME_CHANGES.get();
         let stamp_path = file.clone();
         let key = gio::spawn_blocking(move || source_key(&stamp_path, px, ""))
             .await
@@ -412,8 +412,6 @@ pub fn gicon_texture(
             let lasts = themed && THEME_CHANGES.get() == theme_changes;
             remember_stamp(&file, px, lasts.then(|| key.clone()));
         }
-        let waiters =
-            STAMPING.with(|waiting| waiting.borrow_mut().remove(&(file, px, theme_changes)));
         for waiter in waiters.into_iter().flatten() {
             waiter(key.clone());
         }
@@ -1084,31 +1082,30 @@ mod tests {
         });
     }
 
-    /// Cells that ask for a file before its first stat ends wait for that one,
-    /// unless the theme changed since it started.
+    /// Cells that ask for a file before its first stat starts share it; one that
+    /// asks later has it read again.
     #[test]
-    fn asks_during_the_first_stat_share_it() {
+    fn asks_before_the_first_stat_share_it() {
         big_testkit::harness::require_gtk_test(|| {
             let dir = scratch("together");
             let path = dir.join("together.png");
             std::fs::write(&path, png()).unwrap();
             let display = gdk::Display::default().expect("a display");
             let answers = std::rc::Rc::new(RefCell::new(Vec::new()));
-            for theme_changed in [false, false, false, true] {
-                if theme_changed {
-                    THEME_CHANGES.set(THEME_CHANGES.get() + 1);
-                }
+            let ask = || {
                 let sink = answers.clone();
                 gicon_texture(&display, &file_icon(&path), 16, 1, move |texture| {
                     sink.borrow_mut().push(texture);
                 });
+            };
+            let waiting =
+                || STAMPING.with_borrow(|stats| stats.get(&(path.clone(), 16)).map(Vec::len));
+            for asked in 1..=3 {
+                ask();
+                assert_eq!(waiting(), Some(asked));
             }
-            let mut waiting: Vec<usize> = STAMPING.with_borrow(|stats| {
-                let of_file = stats.iter().filter(|((file, _, _), _)| *file == path);
-                of_file.map(|(_, waiters)| waiters.len()).collect()
-            });
-            waiting.sort_unstable();
-            assert_eq!(waiting, [1, 3]);
+            assert!(big_testkit::harness::pump_until(|| waiting().is_none()));
+            ask();
             assert!(big_testkit::harness::pump_until(
                 || answers.borrow().len() == 4
             ));
