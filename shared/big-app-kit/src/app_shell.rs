@@ -488,6 +488,9 @@ where
     let _relm_app = relm4::RelmApp::<()>::from_app(app.clone());
     let (root, local_command_line) = connect_root_activation::<C>(&app, watch_dark_mode);
     // Nothing changes the environment past here.
+    if let Some(gettext) = &spec.gettext {
+        gettext.load_off_thread();
+    }
     if let Some(start) = spec.start_threads {
         start();
     }
