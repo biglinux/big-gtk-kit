@@ -492,12 +492,16 @@ mod tests {
             idle();
             let delay = Duration::from_secs(1);
             controller.set_idle_timeout(delay);
-            controller.show_and_schedule_hide();
-            let until = Instant::now() + delay + MIN_IDLE_TIMEOUT;
-            while Instant::now() < until {
+            let mut steady_since = Instant::now();
+            while steady_since.elapsed() < delay + MIN_IDLE_TIMEOUT {
+                let active_at = Instant::now();
                 controller.show_and_schedule_hide();
                 pump();
                 std::thread::sleep(Duration::from_millis(20));
+                // A loaded host can hold the loop for as long as the delay.
+                if active_at.elapsed() >= delay / 2 {
+                    steady_since = Instant::now();
+                }
             }
             assert!(!hidden(&revealer), "steady activity keeps the bars");
             assert!(hides(&revealer));
