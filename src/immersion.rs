@@ -492,8 +492,10 @@ mod tests {
             idle();
             let delay = Duration::from_secs(1);
             controller.set_idle_timeout(delay);
-            let mut steady_since = Instant::now();
+            let started = Instant::now();
+            let mut steady_since = started;
             while steady_since.elapsed() < delay + MIN_IDLE_TIMEOUT {
+                assert!(started.elapsed() < 60 * delay, "the host is too loaded");
                 let active_at = Instant::now();
                 controller.show_and_schedule_hide();
                 pump();
