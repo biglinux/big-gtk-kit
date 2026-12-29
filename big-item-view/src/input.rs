@@ -355,9 +355,10 @@ fn primary_pressed(
         imp.pending.set(Some(Pending::Taken));
         return;
     }
-    select_on_press(view, position, ctrl, shift);
     imp.set_cursor(Some(position));
-    if opens {
+    select_on_press(view, position, ctrl, shift);
+    // A handler of the selection may have put another item there.
+    if opens && !imp.press_disturbed.get() {
         imp.pending.set(None);
         view.emit_by_name::<()>("activate", &[&position]);
     }

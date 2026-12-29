@@ -1751,6 +1751,15 @@ fn empty_part(view: &ItemView, position: u32) -> (f64, f64) {
     (x, y)
 }
 
+/// A point on the picture of the row at `position`.
+fn drawn_part(view: &ItemView, position: u32) -> (f64, f64) {
+    let row = view.item_rect(position).expect("a row on screen");
+    let x = f64::from(row.x() + row.height() / 2.0);
+    let y = f64::from(row.y() + row.height() / 2.0);
+    assert_eq!(view.position_at(x, y), Some(position), "on what it draws");
+    (x, y)
+}
+
 fn press_and_release(view: &ItemView, (x, y): (f64, f64), n_press: i32) {
     let click: gtk::GestureClick = controller(view);
     primary_pressed(view, &click, n_press, view.under(x, y), x, y);
@@ -1843,18 +1852,21 @@ fn modified_empty_part_waits_for_release() {
 #[gtk::test]
 #[ignore = "needs a display"]
 fn swapped_model_opens_nothing() {
-    let (view, selection, window) = file_rows();
-    let opened = activations(&view);
-    let fresh = gtk::MultiSelection::new(Some(gtk::StringList::new(&["x", "y", "z"])));
-    let weak = view.downgrade();
-    selection.connect_selection_changed(move |_, _, _| {
-        if let Some(view) = weak.upgrade() {
-            view.set_model(Some(&fresh));
-        }
-    });
-    press_and_release(&view, empty_part(&view, 1), 2);
-    assert_eq!(opened.get(), 0);
-    window.destroy();
+    for place in [drawn_part, empty_part] {
+        let (view, selection, window) = file_rows();
+        let opened = activations(&view);
+        let fresh = gtk::MultiSelection::new(Some(gtk::StringList::new(&["x", "y", "z"])));
+        let weak = view.downgrade();
+        selection.connect_selection_changed(move |_, _, _| {
+            if let Some(view) = weak.upgrade() {
+                view.set_model(Some(&fresh));
+            }
+        });
+        press_and_release(&view, place(&view, 1), 2);
+        assert_eq!(opened.get(), 0);
+        assert_ne!(view.cursor(), Some(1), "where the press was");
+        window.destroy();
+    }
 }
 
 #[gtk::test]
