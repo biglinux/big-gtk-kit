@@ -390,12 +390,36 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
     let Some(search) = first_descendant::<gtk::SearchEntry>(popover.upcast_ref()) else {
         return;
     };
-    let weak_owner = owner.downgrade();
-    let own = RefCell::new(None::<gtk::StringFilter>);
-    let nothing_found = NothingFound::below(&popover);
-    let followed = gtk::glib::WeakRef::<gtk::FilterListModel>::new();
-    let find = Rc::new(move |search: &gtk::SearchEntry| {
-        let Some(owner) = weak_owner.upgrade() else {
+    let plain = Rc::new(PlainSearch {
+        owner: owner.downgrade(),
+        searched,
+        filter: RefCell::new(None),
+        nothing_found: NothingFound::below(&popover),
+        followed: gtk::glib::WeakRef::new(),
+        is_due: Cell::new(false),
+    });
+    // The owner lists every choice of another model, whatever was searched for.
+    let (again, searching) = (Rc::clone(&plain), search.downgrade());
+    owner.connect_notify_local(Some("model"), move |_, _| again.run_again(&searching));
+    // After the owner's own handler, which filters by the text as typed.
+    search.connect_search_changed(move |search| plain.run(search));
+}
+
+/// A drop-down's search by letters without their accents.
+struct PlainSearch<W: IsA<gtk::Widget>> {
+    owner: gtk::glib::WeakRef<W>,
+    searched: fn(&W) -> (Option<gtk::Expression>, gtk::StringFilterMatchMode),
+    filter: RefCell<Option<gtk::StringFilter>>,
+    nothing_found: NothingFound,
+    /// The list whose changes are heard.
+    followed: gtk::glib::WeakRef<gtk::FilterListModel>,
+    /// The choices changed since the last search, and another is on its way.
+    is_due: Cell<bool>,
+}
+
+impl<W: IsA<gtk::Widget>> PlainSearch<W> {
+    fn run(self: &Rc<Self>, search: &gtk::SearchEntry) {
+        let Some(owner) = self.owner.upgrade() else {
             return;
         };
         let Some(list) = first_descendant::<gtk::Popover>(owner.upcast_ref())
@@ -411,62 +435,85 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
         else {
             return;
         };
-        let (expression, match_mode) = searched(&owner);
+        if self.followed.upgrade().as_ref() != Some(&choices) {
+            self.followed.set(Some(&choices));
+            self.follow(&choices, search);
+        }
+        let (expression, match_mode) = (self.searched)(&owner);
         let first = choices.model().and_then(|all| all.item(0));
-        let typed = plain_letters(&search.text());
-        if followed.upgrade().as_ref() != Some(&choices) {
-            followed.set(Some(&choices));
-            nothing_found.follow(&choices, search, &list);
+        if expression.is_some() || first.is_some_and(|choice| choice.is::<gtk::StringObject>()) {
+            self.narrow(
+                &choices,
+                &plain_letters(&search.text()),
+                expression,
+                match_mode,
+            );
         }
-        let tell = || nothing_found.tell(search, &list, &choices);
-        if expression.is_none() && !first.is_some_and(|choice| choice.is::<gtk::StringObject>()) {
-            tell();
-            return;
+        self.nothing_found.tell(search, &list, &choices);
+    }
+
+    /// Search changed choices for what is still in `search`.
+    fn run_again(self: &Rc<Self>, search: &gtk::glib::WeakRef<gtk::SearchEntry>) {
+        if let Some(search) = search.upgrade().filter(|search| !search.text().is_empty()) {
+            self.run(&search);
         }
+    }
+
+    /// Leave in `choices` the ones that hold `typed`.
+    fn narrow(
+        &self,
+        choices: &gtk::FilterListModel,
+        typed: &str,
+        expression: Option<gtk::Expression>,
+        match_mode: gtk::StringFilterMatchMode,
+    ) {
         // The owner puts in a filter of its own when what it searches changes.
         // Kept otherwise, a longer search without accents goes on from what the
         // last one found.
-        let kept = own
+        let kept = self
+            .filter
             .borrow()
             .clone()
             .filter(|filter| choices.filter().as_ref() == Some(filter.upcast_ref()));
         if let Some(filter) = kept {
-            filter.set_search(Some(&typed));
-        } else {
-            let plain =
-                gtk::ClosureExpression::with_callback(gtk::Expression::NONE, move |values| {
-                    let choice = values.first().and_then(|item| item.get().ok());
-                    choice
-                        .and_then(|choice| choice_text(&choice, expression.as_ref()))
-                        .map(|text| plain_letters(&text))
-                        .unwrap_or_default()
-                });
-            // A string filter, which the owner clears before it reads the
-            // position of the choice picked.
-            let filter = gtk::StringFilter::new(Some(plain));
-            filter.set_match_mode(match_mode);
-            filter.set_search(Some(&typed));
-            choices.set_filter(Some(&filter));
-            own.replace(Some(filter));
+            filter.set_search(Some(typed));
+            return;
         }
-        tell();
-    });
-    // The owner lists every choice of another model, whatever was searched for.
-    let (find_again, searching) = (Rc::clone(&find), search.downgrade());
-    owner.connect_notify_local(Some("model"), move |_, _| {
-        if let Some(search) = searching
-            .upgrade()
-            .filter(|search| !search.text().is_empty())
-        {
-            find_again(&search);
-        }
-    });
-    // After the owner's own handler, which filters by the text as typed.
-    search.connect_search_changed(move |search| find(search));
+        let plain = gtk::ClosureExpression::with_callback(gtk::Expression::NONE, move |values| {
+            let choice = values.first().and_then(|item| item.get().ok());
+            choice
+                .and_then(|choice| choice_text(&choice, expression.as_ref()))
+                .map(|text| plain_letters(&text))
+                .unwrap_or_default()
+        });
+        // A string filter, which the owner clears before it reads the position
+        // of the choice picked.
+        let filter = gtk::StringFilter::new(Some(plain));
+        filter.set_match_mode(match_mode);
+        filter.set_search(Some(typed));
+        choices.set_filter(Some(&filter));
+        self.filter.replace(Some(filter));
+    }
+
+    /// Search again once `choices` change under a search already made.
+    fn follow(self: &Rc<Self>, choices: &gtk::FilterListModel, search: &gtk::SearchEntry) {
+        let (plain, search) = (Rc::downgrade(self), search.downgrade());
+        choices.connect_items_changed(move |_, _, _, _| {
+            let Some(plain) = plain.upgrade().filter(|plain| !plain.is_due.replace(true)) else {
+                return;
+            };
+            let search = search.clone();
+            // As a person types, the owner filters by the text with its accents
+            // first, which may find nothing until the search here has run.
+            gtk::glib::idle_add_local_once(move || {
+                plain.is_due.set(false);
+                plain.run_again(&search);
+            });
+        });
+    }
 }
 
 /// What a popup says in place of a list its search left empty.
-#[derive(Clone)]
 struct NothingFound(gtk::Label);
 
 impl NothingFound {
@@ -485,35 +532,6 @@ impl NothingFound {
             label.insert_after(&content, Some(&scrolled));
         }
         Self(label)
-    }
-
-    /// Say it too when `choices` change under a search already made.
-    fn follow(
-        &self,
-        choices: &gtk::FilterListModel,
-        search: &gtk::SearchEntry,
-        list: &gtk::ListView,
-    ) {
-        let nothing_found = self.clone();
-        let (search, list) = (search.downgrade(), list.downgrade());
-        let waiting = Rc::new(Cell::new(false));
-        choices.connect_items_changed(move |choices, _, _, _| {
-            if waiting.replace(true) {
-                return;
-            }
-            let (nothing_found, waiting) = (nothing_found.clone(), Rc::clone(&waiting));
-            let (choices, search, list) = (choices.downgrade(), search.clone(), list.clone());
-            // As a person types, the owner filters by the text with its accents
-            // first, which may find nothing until the search here has run.
-            gtk::glib::idle_add_local_once(move || {
-                waiting.set(false);
-                if let (Some(choices), Some(search), Some(list)) =
-                    (choices.upgrade(), search.upgrade(), list.upgrade())
-                {
-                    nothing_found.tell(&search, &list, &choices);
-                }
-            });
-        });
     }
 
     fn tell(
@@ -895,27 +913,33 @@ mod tests {
                     popup.is_visible()
                 );
             }
-            // The choices change under a search already made.
-            choices.append("Front");
-            let searched = Rc::new(Cell::new(false));
-            let heard = Rc::clone(&searched);
-            search.connect_search_changed(move |_| heard.set(true));
+            // The choices change under a search already made, first of a list that
+            // had none.
             search.set_text("fr");
-            assert!(big_testkit::harness::pump_until(|| searched.get()));
-            for (front, said) in [(&[][..], true), (&["Front"], false)] {
-                choices.splice(0, choices.n_items(), front);
-                assert!(
-                    big_testkit::harness::pump_until(|| nothing_found.is_visible() == said),
-                    "{front:?}"
+            assert!(big_testkit::harness::pump_until(
+                || nothing_found.is_visible()
+            ));
+            let listed = || {
+                let list = first_descendant::<gtk::ListView>(popup.upcast_ref()).expect("list");
+                list.model().map_or(0, |model| model.n_items())
+            };
+            for (now, found) in [(&["Rear"][..], 0), (&["Rear", "Front"], 1), (&[], 0)] {
+                choices.splice(0, choices.n_items(), now);
+                big_testkit::harness::pump();
+                assert_eq!(
+                    (listed(), nothing_found.is_visible()),
+                    (found, found == 0),
+                    "{now:?}"
                 );
             }
             // Other choices are searched for it too.
             for (others, said) in [(["Rear", "Left"], true), (["Rear", "Front"], false)] {
                 dropdown.set_model(Some(&gtk::StringList::new(&others)));
-                assert_eq!(nothing_found.is_visible(), said, "{others:?}");
-                let list = first_descendant::<gtk::ListView>(popup.upcast_ref()).expect("list");
-                let shown = list.model().map_or(0, |model| model.n_items());
-                assert_eq!(shown, u32::from(!said), "{others:?}");
+                assert_eq!(
+                    (listed(), nothing_found.is_visible()),
+                    (u32::from(!said), said),
+                    "{others:?}"
+                );
             }
             window.destroy();
         });
