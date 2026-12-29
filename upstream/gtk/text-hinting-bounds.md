@@ -4,7 +4,7 @@ When a text goes away or changes, a faint line of dots can stay above or below
 it until something else redraws the place: in BigFiles' storage page, the dots of
 the "ê" and "í" of the text that was there before. It can happen in every GTK 4
 program unless the desktop turns hinting off: `gtk-font-rendering` set to
-automatic, the default, asks for slight hinting (`gtk/gtkwidget.c:6824`).
+automatic, the default, asks for slight hinting (`gtk_widget_update_pango_context()`).
 
 `gsk_text_node_new2()` (`gsk/gsktextnode.c`) takes the bounds of the node from
 `gsk_get_glyph_string_extents()` (`gsk/gskprivate.c`), which measures the font
@@ -60,8 +60,5 @@ and passes with it. `gsk-gl`, `gsk-cairo` and `gsk-serialize` have 5,667 tests.
   `text-mixed-color-nocairo` and `text-tiny-3d-scale-nocairo`.
 - Rendered in the frame of the old bounds, those ten match their references to the
   last bit with the GL renderer, and the nine that apply to cairo do with cairo.
-- `blur-child-bounds-oversize`, `fill-fractional-translate-gradient`,
-  `huge-height-hdr` and `huge-width-hdr` failed in one variation each; they hold no
-  text, keep their bounds, and match when rendered again.
 
 A merge request has to regenerate those ten reference pictures.

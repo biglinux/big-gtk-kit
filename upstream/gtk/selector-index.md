@@ -6,11 +6,12 @@ and all but a few are a name, a class or an id the widget does not have. The
 BigLinux desktop loads the sheets of libadwaita, BigStyle and its own programs,
 hundreds of roots, so most of the time of a restyle goes into walking past them.
 
-`selector-index.patch` applies on 4.24.1 and 4.24.2: three commits, the last one
-this fix (4 files, +193 −48). The first two are backports it is written on, both
-already on main: "css: one-pass selector match and change calculation"
-(25178dd00a) and "css: reuse selector counts while building the tree"
-(8dcb288753). `selector-index-main.patch` is the fix alone on main 5507fb5481.
+`selector-index.patch` applies on main 5507fb5481 (4 files, +193 −48). On 4.24,
+cherry-pick the two commits of main it is written on, "css: one-pass selector match
+and change calculation" (25178dd00a) and "css: reuse selector counts while building
+the tree" (8dcb288753), then `git apply -3`: one conflict is left, in
+`gtkcssprovider.c`, where 4.24 has no `gtk_css_provider_unload()` and the index is
+freed in `gtk_css_provider_reset()`.
 
 ## Change
 
@@ -30,8 +31,7 @@ already on main: "css: one-pass selector match and change calculation"
 ## Test
 
 GTK's own suite covers it. `VERIFY_TREE`, a check in `gtkcssprovider.c` that
-matches every rule by itself and compares, is off in a normal build; it was
-turned on for one run of each version.
+matches every rule by itself and compares, is off in a normal build.
 
 | `meson test --suite css` | stock | patched | patched, `VERIFY_TREE` |
 |---|---|---|---|
@@ -39,15 +39,13 @@ turned on for one run of each version.
 | main 5507fb5481 | 288 of 288 | 288 of 288 | 288 of 288 |
 
 Run it with an empty `XDG_CONFIG_HOME`: the desktop's own theme changes what 8 or
-9 of the tests read, in every version. The suite without `VERIFY_TREE` catches a
-broken index: one test fails when only the first class is looked up, when the id is
-not, and when the other roots are not tried.
+9 of the tests read, in every version.
 
 ## Measurements
 
 The BigLinux shell with a Files and a Settings window in a hidden 1366×768
-session, GTK 4.24.2 built twice with the same flags, both sessions run at the
-same time over the same theme. Instructions of the main thread, in millions:
+session, GTK 4.24.2 built twice with the same flags. Instructions of the main
+thread, in millions:
 
 | | 4.24.2 | patched | |
 |---|---|---|---|
