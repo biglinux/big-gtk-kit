@@ -287,9 +287,9 @@ fn engine(native: &gtk::Widget) -> Option<Rc<Engine>> {
     }
 }
 
-/// Take no pointer on the surface of `card`. GTK gives a popover's surface the
-/// area of its card at every layout, even one that cannot be a target, and
-/// big-compositor draws the frame of a submenu round such a popup of a menu.
+/// Let the pointer through `card` to the menu item under it. GTK gives a
+/// popover's surface the area of its card at every layout, even one that cannot
+/// be a target.
 fn leave_the_pointer(card: &gtk::Popover) {
     if let Some(surface) = card.surface() {
         surface.connect_layout(|surface, _, _| {
