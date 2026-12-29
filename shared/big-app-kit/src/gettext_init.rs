@@ -110,8 +110,9 @@ impl GettextInit {
     /// A hosted product binds only its own catalog here and resolves its
     /// messages through [`dgettext`](gettextrs::dgettext).
     ///
-    /// The catalog is read on a thread of its own: call this once nothing
-    /// changes the environment, which gettext reads.
+    /// The catalog is read on a thread of its own, in the locale and from the
+    /// environment of this moment: call it after the locale is set (GTK's
+    /// start does) and after the program's last change to its environment.
     ///
     /// # Errors
     ///
