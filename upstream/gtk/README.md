@@ -14,11 +14,12 @@ which is for GTK main; each note says where else its patch applies.
 | [scale-animation-cache](scale-animation-cache.md) | the frames of a scale animation share cached glyphs, fills and strokes in GPU-rendered programs; text stays sharp at any scale (BigImages' About, 200 openings: 10 → 3 atlases, VRAM 55 → 27 MiB, measured before the fill and stroke cache keys gained the subpixel grid) | ready for 4.24, tests included; does not apply on main |
 | [selector-index](selector-index.md) | a restyle and a new window find their CSS rules by name, id and class instead of trying every one (BigLinux shell: restyle 76.8 → 26.2 million instructions, a second Files window 434 → 310) | ready, on main; its note says how to bring it to 4.24 |
 | [text-hinting-bounds](text-hinting-bounds.md) | a text that goes away takes its top and bottom row of pixels with it, with GTK's default hinting too (320 texts: 32 left a row → 0) | needs ten new reference pictures in GTK's tests; applies on 4.24 and main |
+| [label-focus-reference](label-focus-reference.md) | a selectable label that takes the focus from a widget just removed no longer reads freed memory (BigSound's Help with criticals fatal: 2 of 2 runs stopped → 0 of 4) | ready, on main with its test; the change alone applies on 4.24 |
 | [fonts-at-startup](fonts-at-startup.md) | where the font cost of a start goes; cuts for Pango and fontconfig | finding only, no patch |
 
 `package/` builds Arch's `gtk4` 4.24.1 for testing (same split packages and file
-lists as Arch's) with the patches above, except selector-index and
-text-hinting-bounds. Its `.patch` links point at them.
+lists as Arch's) with the patches above, except selector-index,
+text-hinting-bounds and label-focus-reference. Its `.patch` links point at them.
 
 ```sh
 cd package && makepkg -s
