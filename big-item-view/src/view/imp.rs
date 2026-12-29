@@ -68,7 +68,7 @@ pub struct ItemView {
     /// An item asked onto the screen while the layout counted another number
     /// of items; the next allocation brings it.
     pub(crate) reveal_after_layout: Cell<Option<u32>>,
-    /// A scroll position asked for with [`ItemView::scroll_to_offset`]; the
+    /// A scroll position asked for with [`crate::ItemView::scroll_to_offset`]; the
     /// next allocation, which knows how long the content is, applies it.
     pub(crate) offset_after_layout: Cell<Option<f64>>,
     pub(crate) band: Cell<Option<layout::Rect>>,
