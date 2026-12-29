@@ -4,7 +4,7 @@ Fixes to GTK itself, found while building the BigLinux desktop. They are kept
 here until it is decided which to send upstream; none has been sent. Each has a
 note with the cause, the change and how it was tested, with a patch where there
 is one. The patches apply on the GTK release BigLinux ships, except selector-index,
-which is for GTK main; each note says what else it applies on.
+which is for GTK main; each note says where else its patch applies.
 
 | fix | effect | state |
 |---|---|---|

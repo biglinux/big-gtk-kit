@@ -26,16 +26,12 @@ pub fn set_child(toggle: &adw::Toggle, child: &impl IsA<gtk::Widget>) {
             && let Some(toggle) = owner.upgrade()
             && toggle.child().as_ref() == Some(child)
         {
-            release(&toggle);
+            #[expect(clippy::disallowed_methods, reason = "lets the child go")]
+            toggle.set_child(None::<&gtk::Widget>);
         }
     });
     #[expect(clippy::disallowed_methods, reason = "released above")]
     toggle.set_child(Some(child));
-}
-
-fn release(toggle: &adw::Toggle) {
-    #[expect(clippy::disallowed_methods, reason = "lets the child go")]
-    toggle.set_child(None::<&gtk::Widget>);
 }
 
 #[cfg(test)]
