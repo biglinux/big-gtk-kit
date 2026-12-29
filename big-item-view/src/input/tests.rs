@@ -1707,3 +1707,142 @@ fn reused_proxy_forgets_it_could_open() {
     assert_eq!(expandable(), 0);
     window.destroy();
 }
+
+/// Three selectable rows with columns that answer only where they draw, as a
+/// file list's do, 12 pixels from each side of the view.
+fn file_rows() -> (ItemView, gtk::MultiSelection, gtk::Window) {
+    let column = |id, shows, expand| Column {
+        id,
+        title: String::new(),
+        shows,
+        width: 120,
+        expand,
+        xalign: 0.0,
+        sort: None,
+    };
+    let geometry = Geometry {
+        hit_drawn_only: true,
+        margin: (2, 12),
+        columns: vec![
+            column(0, ColumnShows::Primary, true),
+            column(1, ColumnShows::Cell(1), false),
+        ],
+        ..Geometry::rows(16)
+    };
+    let view = ItemView::new(Rc::new(Named::default()), geometry);
+    let selection = gtk::MultiSelection::new(Some(gtk::StringList::new(&["a", "b", "c"])));
+    view.set_model(Some(&selection));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(300)
+        .child(&view)
+        .build();
+    window.present();
+    pump();
+    (view, selection, window)
+}
+
+/// A point on the row at `position` that is on nothing it draws.
+fn empty_part(view: &ItemView, position: u32) -> (f64, f64) {
+    let row = view.item_rect(position).expect("a row on screen");
+    let x = f64::from(row.x() + row.width() - 40.0);
+    let y = f64::from(row.y() + row.height() / 2.0);
+    assert_eq!(view.position_at(x, y), None, "nothing is drawn there");
+    (x, y)
+}
+
+fn press_and_release(view: &ItemView, (x, y): (f64, f64), n_press: i32) {
+    let click: gtk::GestureClick = controller(view);
+    primary_pressed(view, &click, n_press, view.position_at(x, y), x, y);
+    primary_released(view, &click, n_press, x, y);
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_part_selects_then_clears() {
+    let (view, selection, window) = file_rows();
+    press_and_release(&view, empty_part(&view, 0), 1);
+    assert_eq!(selected(&selection), [0]);
+    press_and_release(&view, empty_part(&view, 1), 1);
+    assert_eq!(selected(&selection), [1]);
+    selection.select_item(2, false);
+    press_and_release(&view, empty_part(&view, 1), 1);
+    assert_eq!(selected(&selection), []);
+
+    // Beside the rows is the background, whatever is selected.
+    selection.select_item(0, true);
+    press_and_release(&view, (5.0, empty_part(&view, 1).1), 1);
+    assert_eq!(selected(&selection), []);
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_part_toggles_among_toggled() {
+    let (view, selection, window) = file_rows();
+    view.set_toggle_selection(true);
+    for (position, expected) in [(0, vec![0]), (2, vec![0, 2]), (0, vec![2])] {
+        press_and_release(&view, empty_part(&view, position), 1);
+        assert_eq!(selected(&selection), expected);
+    }
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_part_opens_on_double_click() {
+    let (view, selection, window) = file_rows();
+    let opened = activations(&view);
+    for (single, already_selected, expected) in [
+        (false, false, (1, vec![1])),
+        (false, true, (1, vec![1])),
+        (true, false, (0, vec![])),
+    ] {
+        view.set_single_click_activate(single);
+        selection.unselect_all();
+        if already_selected {
+            selection.select_item(1, true);
+        }
+        opened.set(0);
+        for n_press in [1, 2] {
+            press_and_release(&view, empty_part(&view, 1), n_press);
+        }
+        assert_eq!((opened.get(), selected(&selection)), expected, "{single}");
+    }
+    window.destroy();
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_part_still_starts_a_band() {
+    let (view, selection, window) = file_rows();
+    selection.select_item(0, true);
+    let (x, y) = empty_part(&view, 1);
+    let click: gtk::GestureClick = controller(&view);
+    primary_pressed(&view, &click, 1, view.position_at(x, y), x, y);
+    let band = Band::start(&view, x, y, false).expect("a band from the empty part");
+    band.pointer.set((x, empty_part(&view, 2).1));
+    band.update(&view);
+    assert_eq!(selected(&selection), [1, 2]);
+    window.destroy();
+}
+
+/// Paste and New Folder stay a right click away in a folder that fills the
+/// view: only a selected row's empty part asks for the row's menu.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn empty_part_menu_follows_selection() {
+    let (view, selection, window) = file_rows();
+    let asked = Rc::new(std::cell::Cell::new(None));
+    view.connect_context_menu({
+        let asked = Rc::clone(&asked);
+        move |_, position, _, _| asked.set(Some(position))
+    });
+    selection.select_item(0, true);
+    for (position, expected) in [(0, 0), (1, gtk::INVALID_LIST_POSITION)] {
+        let (x, y) = empty_part(&view, position);
+        ask_for_menu(&view, x, y);
+        assert_eq!(asked.take(), Some(expected));
+    }
+    window.destroy();
+}

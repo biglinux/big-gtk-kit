@@ -27,6 +27,8 @@ const HEADING_BELOW: f32 = 4.0;
 pub(crate) enum Pending {
     SelectOnly(u32),
     Toggle(u32),
+    /// The empty part of a selected row: clicked, it clears the selection.
+    Clear,
     /// Something on the item (its tick, an expander, a cell, an item control)
     /// took the press: the release does nothing more, whatever that changed.
     Taken,
@@ -40,7 +42,7 @@ impl Pending {
         match self {
             Self::SelectOnly(old) => at(old).map(Self::SelectOnly),
             Self::Toggle(old) => at(old).map(Self::Toggle),
-            Self::Taken => Some(Self::Taken),
+            Self::Clear | Self::Taken => Some(self),
         }
     }
 }
@@ -323,6 +325,29 @@ impl ItemView {
         (drawn || crate::input::row_control_at(self, position, x, y).is_some()).then_some(position)
     }
 
+    /// The row of a list with columns whose empty part is under `(x, y)`, where
+    /// only what an item draws is the item ([`Geometry::hit_drawn_only`]). The
+    /// margin at each side is of no row.
+    pub(crate) fn empty_part_at(&self, x: f64, y: f64) -> Option<u32> {
+        let imp = self.imp();
+        let margin = {
+            let geometry = imp.geometry.borrow();
+            if !geometry.hit_drawn_only || geometry.columns.is_empty() {
+                return None;
+            }
+            geometry.margin.1 as f32
+        };
+        if self.on_laid_widget(x, y) || self.position_at(x, y).is_some() {
+            return None;
+        }
+        let scroll = imp.scroll();
+        let position =
+            imp.with_runs(|runs| runs.position_at(x as f32 + scroll.0, y as f32 + scroll.1))?;
+        let row = self.item_rect(position)?;
+        let inside = (row.x() + margin..row.x() + row.width() - margin).contains(&(x as f32));
+        (inside && self.covered() != Some(position)).then_some(position)
+    }
+
     /// Where the item at `position`, `size` big, draws its picture and name:
     /// the primary span, past a tree row's expander.
     pub(crate) fn primary_of(
@@ -576,6 +601,14 @@ impl ItemView {
         }
         self.refresh(position..position + 1);
         self.queue_allocate();
+    }
+
+    /// The pointer is on the empty part of the row at `position`, which is
+    /// tinted as an item under the pointer is; `hover` tells nothing of it.
+    pub(crate) fn set_hovered_row(&self, position: Option<u32>) {
+        if self.imp().hovered_row.replace(position) != position {
+            self.queue_draw();
+        }
     }
 
     /// The item under the pointer is `position` now; `hover` tells of a

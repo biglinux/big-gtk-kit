@@ -108,7 +108,7 @@ impl imp::ItemView {
         let obj = self.obj();
         let focused = obj.has_focus();
         draw::State {
-            hovered: self.hover.get() == Some(position),
+            hovered: [self.hover.get(), self.hovered_row.get()].contains(&Some(position)),
             selected: self
                 .model()
                 .is_some_and(|model| model.is_selected(position)),

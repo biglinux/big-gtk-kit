@@ -291,9 +291,14 @@ fn install_long_press(view: &ItemView) {
 }
 
 /// Ask for the menu of what lies at `(x, y)`. The arrows and a Shift range go
-/// on from the item it is of.
+/// on from the item it is of. The empty part of a row is the row's once the row
+/// is selected, and the view's background before that.
 fn ask_for_menu(view: &ItemView, x: f64, y: f64) {
-    let position = view.position_at(x, y);
+    let position = view.position_at(x, y).or_else(|| {
+        let model = view.model()?;
+        view.empty_part_at(x, y)
+            .filter(|position| model.is_selected(*position))
+    });
     if position.is_some() {
         view.imp().set_cursor(position);
         view.imp().anchor.set(position);
@@ -322,7 +327,9 @@ fn primary_pressed(
     imp.press_point.set((x, y));
     imp.press_disturbed.set(false);
     let Some(position) = position else {
-        if !ctrl
+        if let Some(position) = view.empty_part_at(x, y) {
+            press_empty_part(view, position, n_press, (ctrl, shift));
+        } else if !ctrl
             && !shift
             && let Some(model) = view.model()
         {
@@ -338,6 +345,23 @@ fn primary_pressed(
     select_on_press(view, position, ctrl, shift);
     imp.set_cursor(Some(position));
     if n_press == 2 && !imp.single_click.get() && !toggling {
+        imp.pending.set(None);
+        view.emit_by_name::<()>("activate", &[&position]);
+    }
+}
+
+/// A click on the empty part of the row at `position` selects the row, and
+/// clears the selection the row is in: rows that fill the view leave no other
+/// place to do that.
+fn press_empty_part(view: &ItemView, position: u32, n_press: i32, (ctrl, shift): (bool, bool)) {
+    let imp = view.imp();
+    let opens = n_press == 2 && !imp.single_click.get() && !imp.toggle_selection.get();
+    select_on_press(view, position, ctrl, shift);
+    if !opens && matches!(imp.pending.get(), Some(Pending::SelectOnly(_))) {
+        imp.pending.set(Some(Pending::Clear));
+    }
+    imp.set_cursor(Some(position));
+    if opens {
         imp.pending.set(None);
         view.emit_by_name::<()>("activate", &[&position]);
     }
@@ -411,6 +435,11 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
         Some(Pending::SelectOnly(position)) => {
             if let Some(model) = view.model() {
                 model.select_item(position, true);
+            }
+        }
+        Some(Pending::Clear) => {
+            if let Some(model) = view.model() {
+                model.unselect_all();
             }
         }
         Some(Pending::Taken) => {
@@ -583,6 +612,8 @@ fn install_band(view: &ItemView) {
                 return;
             }
             band.moved.set(true);
+            // A band, not a click: what the press left for its release is off.
+            view.imp().pending.set(None);
         }
         band.pointer.set((x0 + dx, y0 + dy));
         band.update(&view);
@@ -641,8 +672,8 @@ fn install_motion(view: &ItemView) {
         let Some(view) = weak.upgrade() else {
             return;
         };
-        let position = x.and_then(|(x, y)| view.position_at(x, y));
-        view.set_hover(position);
+        view.set_hover(x.and_then(|(x, y)| view.position_at(x, y)));
+        view.set_hovered_row(x.and_then(|(x, y)| view.empty_part_at(x, y)));
     };
     let hovered = Rc::new(hovered);
     let on_motion = Rc::clone(&hovered);

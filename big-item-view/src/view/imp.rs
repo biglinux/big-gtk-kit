@@ -64,6 +64,8 @@ pub struct ItemView {
     pub(super) cursor_item: glib::WeakRef<glib::Object>,
     pub(crate) anchor: Cell<Option<u32>>,
     pub(crate) hover: Cell<Option<u32>>,
+    /// The row whose empty part is under the pointer (`ItemView::empty_part_at`).
+    pub(crate) hovered_row: Cell<Option<u32>>,
     pub(crate) drop_target: Cell<Option<u32>>,
     /// An item asked onto the screen while the layout counted another number
     /// of items; the next allocation brings it.
@@ -165,6 +167,7 @@ impl Default for ItemView {
             cursor_item: glib::WeakRef::new(),
             anchor: Cell::new(None),
             hover: Cell::new(None),
+            hovered_row: Cell::new(None),
             drop_target: Cell::new(None),
             reveal_after_layout: Cell::new(None),
             offset_after_layout: Cell::new(None),
@@ -749,6 +752,7 @@ impl ItemView {
         self.cursor_item.set(None);
         self.anchor.set(None);
         self.hover.set(None);
+        self.hovered_row.set(None);
         self.reveal_after_layout.set(None);
         // A press under way was on an item of the old model.
         self.pending.set(None);
@@ -837,6 +841,7 @@ impl ItemView {
                 .and_then(|pending| pending.remap(position, removed, added)),
         );
         remap(&self.hover);
+        remap(&self.hovered_row);
         remap(&self.drop_target);
         remap(&self.reveal_after_layout);
         let walked = self.cursor.get().is_some() && !self.cursor_unvisited.get();
