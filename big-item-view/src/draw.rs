@@ -85,7 +85,7 @@ pub(crate) fn background(geometry: &Geometry, size: (f32, f32)) -> graphene::Rec
 /// takes; in a row, from the picture to the end of the longest line, and
 /// all a filling picture covers.
 ///
-/// The same rectangle is what a press has to land in (`ItemView::drawn_areas`).
+/// The same rectangle is what a press has to land in (`ItemView::drawn_rect`).
 pub(crate) fn card(
     geometry: &Geometry,
     size: (f32, f32),

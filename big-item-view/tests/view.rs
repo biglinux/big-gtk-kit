@@ -581,6 +581,50 @@ fn row_hits_picture_and_name() {
     window.destroy();
 }
 
+/// A row is drawn up to the end of its name, which is cut only where its
+/// column has no room for it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn drawn_rect_ends_with_name() {
+    let (window, view, _, model) = shown(2);
+    let long = "a name far too long for the column it is in";
+    model
+        .model()
+        .and_downcast::<gtk::StringList>()
+        .expect("the names")
+        .splice(1, 1, &[long]);
+    let primary = |width, expand| Geometry {
+        columns: vec![Column {
+            id: 0,
+            title: String::new(),
+            shows: ColumnShows::Primary,
+            width,
+            expand,
+            xalign: 0.0,
+            sort: None,
+        }],
+        ..Geometry::rows(22)
+    };
+    view.set_geometry(primary(120, true));
+    assert!(
+        pump_until(|| view.item_rect(0).is_some_and(|rect| rect.width() > 400.0)),
+        "the rows were never laid out"
+    );
+    pump();
+    let (short, whole) = (view.drawn_rect(0), view.drawn_rect(1));
+    let (short, whole) = (short.expect("drawn"), whole.expect("drawn"));
+    let row = view.item_rect(0).expect("the first row");
+    assert!(
+        short.width() < whole.width() && whole.width() < row.width(),
+        "{short:?} and {whole:?} in {row:?}"
+    );
+    assert!(!view.name_is_cut(0) && !view.name_is_cut(1));
+    view.set_geometry(primary(120, false));
+    pump();
+    assert!(!view.name_is_cut(0) && view.name_is_cut(1));
+    window.destroy();
+}
+
 /// Where only what an item draws is the item, finding whether a point is on
 /// an item not drawn since a refresh asks the presenter about it once.
 #[gtk::test]

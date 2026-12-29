@@ -143,7 +143,7 @@ impl imp::ItemView {
         let obj = self.obj();
         let item = obj.item_rect(position)?;
         let node = self.item_node(position, (item.width(), item.height()))?;
-        let card = obj.drawn_areas(position)?.pop()?;
+        let card = obj.drawn_rect(position)?;
         let snapshot = gtk::Snapshot::new();
         snapshot.save();
         snapshot.translate(&graphene::Point::new(
