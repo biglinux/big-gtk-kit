@@ -8,7 +8,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use big_item_view::{
-    Column, ColumnHeader, ColumnShows, Geometry, IconSource, ItemContent, ItemPresenter, ItemView,
+    Badge, Column, ColumnHeader, ColumnShows, Corner, Geometry, Glyph, IconSource, ItemContent,
+    ItemPresenter, ItemView,
 };
 use gtk::glib::translate::IntoGlib;
 use gtk::prelude::*;
@@ -622,6 +623,70 @@ fn drawn_rect_ends_with_name() {
     view.set_geometry(primary(120, false));
     pump();
     assert!(!view.name_is_cut(0) && view.name_is_cut(1));
+    window.destroy();
+}
+
+/// Names each item, with a caption wider than a short name and a mark at the
+/// name's end.
+struct Marked;
+
+impl ItemPresenter for Marked {
+    fn content(&self, _position: u32, item: &glib::Object, out: &mut ItemContent) {
+        let name = item.downcast_ref::<gtk::StringObject>().expect("a name");
+        out.title = name.string().into();
+        out.subtitle = Some("a small caption".into());
+        out.badges = vec![Badge {
+            corner: Corner::Trailing,
+            fill: gdk::RGBA::BLACK,
+            glyph: Glyph::Text("!".into()),
+        }];
+    }
+}
+
+/// What an item draws, and whether its name is cut, is known before it is
+/// drawn.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn undrawn_item_measured_as_drawn() {
+    let names: Vec<String> = (1..12).map(|letters| "n".repeat(letters)).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let geometry = Geometry {
+        subtitle: true,
+        columns: vec![Column {
+            id: 0,
+            title: String::new(),
+            shows: ColumnShows::Primary,
+            width: 120,
+            expand: false,
+            xalign: 0.0,
+            sort: None,
+        }],
+        ..Geometry::rows(22)
+    };
+    let view = ItemView::new(Rc::new(Marked), geometry);
+    view.set_model(Some(&gtk::NoSelection::new(Some(gtk::StringList::new(
+        &names,
+    )))));
+    let window = gtk::Window::builder()
+        .default_width(400)
+        .default_height(600)
+        .child(&view)
+        .build();
+    window.present();
+    assert!(
+        pump_until(|| view.is_mapped() && view.height() > 0),
+        "the view never showed"
+    );
+    pump();
+    let said = || -> Vec<_> {
+        (0..11)
+            .map(|row| (view.drawn_rect(row), view.name_is_cut(row)))
+            .collect()
+    };
+    let drawn = said();
+    assert!(!drawn[0].1 && drawn[10].1, "{drawn:?}");
+    view.refresh_all();
+    assert_eq!(said(), drawn);
     window.destroy();
 }
 

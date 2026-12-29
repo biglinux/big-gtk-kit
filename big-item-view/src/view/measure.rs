@@ -282,12 +282,7 @@ impl imp::ItemView {
     /// [`Self::natural_widths`] for the items at `positions`.
     fn measure_natural(&self, positions: std::ops::Range<u32>) -> Option<Vec<f32>> {
         let (model, presenter) = (self.model()?, self.presenter.borrow().clone()?);
-        let probes = self.probes.borrow();
-        let (title_context, caption_context) = match probes.as_ref() {
-            Some(probes) => (probes.title_context(), probes.caption_context()),
-            None => (self.obj().pango_context(), self.obj().pango_context()),
-        };
-        drop(probes);
+        let (title_context, caption_context) = self.font_contexts();
         let geometry = self.geometry.borrow().clone();
         let (picture, _) = geometry.picture();
         // The words' box starts after the margin, the padding, the picture

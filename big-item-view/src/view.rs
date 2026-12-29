@@ -40,6 +40,35 @@ pub(crate) enum Pending {
     Taken,
 }
 
+/// An item's place and words, for what is asked of it besides drawing it.
+struct LaidOut {
+    /// Where its primary column starts, in the view's coordinates, and that
+    /// column's size.
+    origin: (f32, f32),
+    primary: (f32, f32),
+    title: pango::Layout,
+    subtitle: Option<pango::Layout>,
+    frame: IconFrame,
+}
+
+impl LaidOut {
+    /// Item controls need no area of their own: they lie on the part of the
+    /// picture inside the background (`draw::control_boxes`), which the card
+    /// covers.
+    fn card(&self, geometry: &Geometry, rtl: bool) -> graphene::Rect {
+        let subtitle = self.subtitle.as_ref();
+        draw::card(
+            geometry,
+            self.primary,
+            rtl,
+            self.frame,
+            &self.title,
+            subtitle,
+        )
+        .offset_r(self.origin.0, self.origin.1)
+    }
+}
+
 /// What lies under a point of the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Under {
@@ -424,17 +453,15 @@ impl ItemView {
     /// under its picture and words, and its tick.
     pub(crate) fn drawn_areas(&self, position: u32) -> Option<Vec<graphene::Rect>> {
         let imp = self.imp();
-        let card = self.drawn_rect(position)?;
         let geometry = imp.geometry.borrow();
-        if geometry.tick == TickMode::None {
-            return Some(vec![card]);
-        }
-        let cell = self.item_rect(position)?;
+        let item = self.laid_out(position, &geometry)?;
         let rtl = self.direction() == gtk::TextDirection::Rtl;
-        let (offset, primary) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
-        let tick = draw::tick_box(&geometry, imp.tick.get(), primary, rtl)
-            .offset_r(cell.x() + offset, cell.y());
-        Some(vec![tick, card])
+        let mut areas = vec![item.card(&geometry, rtl)];
+        if geometry.tick != TickMode::None {
+            let tick = draw::tick_box(&geometry, imp.tick.get(), item.primary, rtl);
+            areas.push(tick.offset_r(item.origin.0, item.origin.1));
+        }
+        Some(areas)
     }
 
     /// The part of its cell the item at `position` draws its picture and words
@@ -442,85 +469,60 @@ impl ItemView {
     /// the longest line.
     #[must_use]
     pub fn drawn_rect(&self, position: u32) -> Option<graphene::Rect> {
-        let cell = self.item_rect(position)?;
         let geometry = self.imp().geometry.borrow();
         let rtl = self.direction() == gtk::TextDirection::Rtl;
-        // In a row the card is in its primary column.
-        let (offset, primary) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
-        let words = draw::text_box(&geometry, primary, rtl);
-        let (title, subtitle, frame) = self.words_of(position, &geometry, words.width())?;
-        // Item controls need no area of their own: they lie on the part of
-        // the picture inside the background (`draw::control_boxes`), which
-        // the card covers.
-        Some(
-            draw::card(&geometry, primary, rtl, frame, &title, subtitle.as_ref())
-                .offset_r(cell.x() + offset, cell.y()),
-        )
+        Some(self.laid_out(position, &geometry)?.card(&geometry, rtl))
     }
 
     /// Whether the name of the item at `position` is too long for its lines and
     /// is drawn cut.
     #[must_use]
     pub fn name_is_cut(&self, position: u32) -> bool {
-        let geometry = self.imp().geometry.borrow();
-        geometry.title_lines > 0
-            && self
-                .name_rect(position)
-                .and_then(|name| self.words_of(position, &geometry, name.width()))
-                .is_some_and(|(title, _, _)| title.is_ellipsized())
+        self.laid_out(position, &self.imp().geometry.borrow())
+            .is_some_and(|item| item.title.is_ellipsized())
     }
 
-    /// The name and the caption of the item at `position` as laid out in
-    /// `width`, and the frame of its picture: from the last drawing, or made
-    /// now from what the item says, since a new shape drops the layouts until
-    /// the next frame and an item not drawn yet has none.
-    fn words_of(
-        &self,
-        position: u32,
-        geometry: &Geometry,
-        width: f32,
-    ) -> Option<(pango::Layout, Option<pango::Layout>, IconFrame)> {
+    /// The item at `position` as last drawn, or as it would be now: a new shape
+    /// drops the layouts until the next frame, and an item not drawn yet has
+    /// none.
+    fn laid_out(&self, position: u32, geometry: &Geometry) -> Option<LaidOut> {
         let imp = self.imp();
-        let item = imp.model().and_then(|model| model.item(position))?;
+        let cell = self.item_rect(position)?;
+        // In a row the card is in its primary column.
+        let (offset, primary) = self.primary_of(position, geometry, (cell.width(), cell.height()));
+        let item = imp.model()?.item(position)?;
         let key = item.as_ptr() as usize;
-        // The words are copied only where their layouts have to be made.
-        let drawn = imp.cache.borrow().entries.get(&key).map(|entry| {
-            let words = entry
-                .title
-                .is_none()
-                .then(|| (entry.content.title.clone(), entry.content.subtitle.clone()));
-            (
-                entry.title.clone(),
-                entry.subtitle.clone(),
-                entry.content.frame,
-                words,
-            )
+        let drawn = imp.cache.borrow().entries.get(&key).and_then(|entry| {
+            let title = entry.title.clone()?;
+            Some((title, entry.subtitle.clone(), entry.content.frame))
         });
-        let (title, subtitle, frame, text) = drawn.unwrap_or_else(|| {
-            let mut content = ItemContent::default();
-            if let Some(presenter) = imp.presenter.borrow().clone() {
-                presenter.content(position, &crate::view::presented(&item), &mut content);
-            }
-            (
-                None,
-                None,
-                content.frame,
-                Some((content.title, content.subtitle)),
-            )
+        let (title, subtitle, frame) = drawn.unwrap_or_else(|| {
+            let kept = imp
+                .cache
+                .borrow()
+                .entries
+                .get(&key)
+                .map(|entry| entry.content.clone());
+            let content = kept.unwrap_or_else(|| {
+                let mut content = ItemContent::default();
+                if let Some(presenter) = imp.presenter.borrow().clone() {
+                    presenter.content(position, &presented(&item), &mut content);
+                }
+                content
+            });
+            let rtl = self.direction() == gtk::TextDirection::Rtl;
+            let width = draw::text_box(geometry, primary, rtl).width();
+            let (title, subtitle) =
+                draw::word_layouts(&imp.font_contexts(), geometry, &content, width);
+            (title, subtitle, content.frame)
         });
-        let (name, caption) = text.unwrap_or_default();
-        let title = title
-            .unwrap_or_else(|| draw::title_layout(&self.pango_context(), geometry, &name, width));
-        let subtitle = subtitle.or_else(|| {
-            let text = caption.as_deref().filter(|_| geometry.subtitle)?;
-            Some(draw::subtitle_layout(
-                &self.pango_context(),
-                geometry,
-                text,
-                width,
-            ))
-        });
-        Some((title, subtitle, frame))
+        Some(LaidOut {
+            origin: (cell.x() + offset, cell.y()),
+            primary,
+            title,
+            subtitle,
+            frame,
+        })
     }
 
     /// The first answer `pick` gives for a control of the item at `position`

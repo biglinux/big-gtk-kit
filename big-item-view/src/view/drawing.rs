@@ -242,25 +242,11 @@ impl imp::ItemView {
             size.0.round() as i32,
         );
         if entry.layouts_for != layouts_for || entry.title.is_none() {
-            let probes = self.probes.borrow();
-            let probes = probes.as_ref()?;
-            // A mark at the end of the name keeps its room.
-            let trailing = entry
-                .content
-                .badges
-                .iter()
-                .any(|badge| badge.corner == crate::Corner::Trailing);
-            let title_width = if trailing {
-                (words.width() - draw::TRAILING_BADGE - geometry.gap as f32).max(1.0)
-            } else {
-                words.width()
-            };
-            entry.title = Some(draw::title_layout(
-                &probes.title_context(),
-                &geometry,
-                &entry.content.title,
-                title_width,
-            ));
+            let contexts = self.font_contexts();
+            let (title, subtitle) =
+                draw::word_layouts(&contexts, &geometry, &entry.content, words.width());
+            entry.title = Some(title);
+            entry.subtitle = subtitle;
             entry.cells = geometry
                 .columns
                 .iter()
@@ -276,25 +262,13 @@ impl imp::ItemView {
                         }
                     };
                     Some(draw::cell_layout(
-                        &probes.title_context(),
+                        &contexts.0,
                         &geometry,
                         entry.content.cells.get(index).map_or("", String::as_str),
                         room,
                     ))
                 })
                 .collect();
-            // Only where the shape keeps a line for it: a caption drawn in
-            // a cell with no room for one lands on the next row.
-            entry.subtitle = entry
-                .content
-                .subtitle
-                .as_deref()
-                .filter(|_| geometry.subtitle)
-                .map(|text| {
-                    let width =
-                        draw::caption_width(&geometry, words.width(), entry.content.controls.len());
-                    draw::subtitle_layout(&probes.caption_context(), &geometry, text, width)
-                });
             entry.layouts_for = layouts_for;
         }
         let picture = match (&entry.content.icon, &icon_state) {

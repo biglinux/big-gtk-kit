@@ -1493,6 +1493,36 @@ pub(crate) fn subtitle_layout(
     layout
 }
 
+/// The name and the caption of an item that says `content`, laid out in the
+/// `width` its shape gives its words, in the fonts of `contexts`: the name's,
+/// then the caption's.
+pub(crate) fn word_layouts(
+    contexts: &(pango::Context, pango::Context),
+    geometry: &Geometry,
+    content: &ItemContent,
+    width: f32,
+) -> (pango::Layout, Option<pango::Layout>) {
+    // A mark at the end of the name keeps its room.
+    let is_marked = content
+        .badges
+        .iter()
+        .any(|badge| badge.corner == Corner::Trailing);
+    let mark = if is_marked {
+        TRAILING_BADGE + geometry.gap as f32
+    } else {
+        0.0
+    };
+    let title = title_layout(&contexts.0, geometry, &content.title, width - mark);
+    // Only where the shape keeps a line for it: a caption drawn in a cell with
+    // no room for one lands on the next row.
+    let caption = content.subtitle.as_deref().filter(|_| geometry.subtitle);
+    let subtitle = caption.map(|text| {
+        let width = caption_width(geometry, width, content.controls.len());
+        subtitle_layout(&contexts.1, geometry, text, width)
+    });
+    (title, subtitle)
+}
+
 /// The height of one line of `context`'s font.
 pub(crate) fn line_height(context: &pango::Context) -> f32 {
     let metrics = context.metrics(None, None);

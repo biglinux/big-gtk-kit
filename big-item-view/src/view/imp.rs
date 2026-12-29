@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{glib, graphene, gsk};
+use gtk::{glib, graphene, gsk, pango};
 
 use crate::a11y;
 use crate::draw;
@@ -910,13 +910,17 @@ impl ItemView {
         self.obj().queue_draw();
     }
 
-    fn read_fonts(&self) {
-        let probes = self.probes.borrow();
-        // Before the view is first shown, its own font is the best guess.
-        let (title, caption) = match probes.as_ref() {
+    /// The fonts of the names and of the captions. Before the view is first
+    /// shown, its own is the best guess.
+    pub(super) fn font_contexts(&self) -> (pango::Context, pango::Context) {
+        match self.probes.borrow().as_ref() {
             Some(probes) => (probes.title_context(), probes.caption_context()),
             None => (self.obj().pango_context(), self.obj().pango_context()),
-        };
+        }
+    }
+
+    fn read_fonts(&self) {
+        let (title, caption) = self.font_contexts();
         let serials = (title.serial(), caption.serial());
         if serials != self.fonts.get() {
             self.fonts.set(serials);
