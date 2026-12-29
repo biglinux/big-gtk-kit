@@ -392,7 +392,8 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
     };
     let owner = owner.downgrade();
     let own = RefCell::new(None::<gtk::StringFilter>);
-    let nothing_found = NothingFound::below(&popover);
+    let nothing_found = Rc::new(NothingFound::below(&popover));
+    let followed = gtk::glib::WeakRef::<gtk::FilterListModel>::new();
     // After the owner's own handler, which filters by the text as typed.
     search.connect_search_changed(move |search| {
         let Some(owner) = owner.upgrade() else {
@@ -414,8 +415,11 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
         let (expression, match_mode) = searched(&owner);
         let first = choices.model().and_then(|all| all.item(0));
         let typed = plain_letters(&search.text());
-        let tell =
-            || nothing_found.tell(search, &list, choices.n_items() == 0 && !typed.is_empty());
+        if followed.upgrade().as_ref() != Some(&choices) {
+            followed.set(Some(&choices));
+            nothing_found.follow(&choices, search, &list);
+        }
+        let tell = || nothing_found.tell(search, &list, &choices);
         if expression.is_none() && !first.is_some_and(|choice| choice.is::<gtk::StringObject>()) {
             tell();
             return;
@@ -471,8 +475,38 @@ impl NothingFound {
         Self(label)
     }
 
-    fn tell(&self, search: &gtk::SearchEntry, list: &gtk::ListView, nothing: bool) {
+    /// Say it too when `choices` change under a search already made.
+    fn follow(
+        self: &Rc<Self>,
+        choices: &gtk::FilterListModel,
+        search: &gtk::SearchEntry,
+        list: &gtk::ListView,
+    ) {
+        let nothing_found = Rc::clone(self);
+        let (search, list) = (search.downgrade(), list.downgrade());
+        choices.connect_items_changed(move |choices, _, _, _| {
+            let nothing_found = Rc::clone(&nothing_found);
+            let (choices, search, list) = (choices.downgrade(), search.clone(), list.clone());
+            // As a person types, the owner filters by the text with its accents
+            // first, which may find nothing until the search here has run.
+            gtk::glib::idle_add_local_once(move || {
+                if let (Some(choices), Some(search), Some(list)) =
+                    (choices.upgrade(), search.upgrade(), list.upgrade())
+                {
+                    nothing_found.tell(&search, &list, &choices);
+                }
+            });
+        });
+    }
+
+    fn tell(
+        &self,
+        search: &gtk::SearchEntry,
+        list: &gtk::ListView,
+        choices: &gtk::FilterListModel,
+    ) {
         let Self(label) = self;
+        let nothing = choices.n_items() == 0 && !plain_letters(&search.text()).is_empty();
         if label.get_visible() == nothing {
             return;
         }
@@ -842,6 +876,16 @@ mod tests {
                     big_testkit::harness::pump_until(|| nothing_found.is_visible() == said),
                     "{typed:?}, open: {}",
                     popup.is_visible()
+                );
+            }
+            // The choices change under a search already typed.
+            choices.append("Front");
+            search.set_text("fr");
+            for (front, said) in [(&[][..], true), (&["Front"], false)] {
+                choices.splice(0, choices.n_items(), front);
+                assert!(
+                    big_testkit::harness::pump_until(|| nothing_found.is_visible() == said),
+                    "{front:?}"
                 );
             }
             window.destroy();
