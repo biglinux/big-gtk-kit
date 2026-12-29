@@ -16,6 +16,9 @@ use gtk::glib::translate::ToGlibPtr;
 /// set again. The label stays the toggle's accessible name.
 pub fn set_child(toggle: &adw::Toggle, child: &impl IsA<gtk::Widget>) {
     let child = child.as_ref();
+    if toggle.child().as_ref() == Some(child) {
+        return;
+    }
     let owner = toggle.downgrade();
     child.connect_parent_notify(move |child| {
         // SAFETY: reads the parent of a live widget. `WidgetExt::parent` would
