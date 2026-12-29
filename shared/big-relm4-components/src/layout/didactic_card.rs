@@ -292,7 +292,7 @@ fn card_root(orientation: gtk::Orientation, spacing: i32) -> gtk::Box {
 }
 
 /// The illustration, as wide in every card: the texts of stacked cards line up.
-fn illustration(spec: &BigDidacticCardSpec) -> Option<adw::Clamp> {
+fn illustration(spec: &BigDidacticCardSpec) -> Option<gtk::Picture> {
     let path = spec.resource_path()?;
     // Drawn by the suite's image path at the size the card shows it
     // (`ILLUSTRATION_HEIGHT`), and shared through its cache: a dialog opened
@@ -302,20 +302,33 @@ fn illustration(spec: &BigDidacticCardSpec) -> Option<adw::Clamp> {
     let weak = picture.downgrade();
     big_image::icon::resource_texture(&path, height, move |texture| {
         if let Some(picture) = weak.upgrade() {
-            picture.set_paintable(Some(&texture));
+            picture.set_paintable(in_its_room(&texture).as_ref());
         }
     });
     picture.add_css_class("didactic-illustration");
+    picture.set_valign(gtk::Align::Center);
     picture.set_accessible_role(gtk::AccessibleRole::Presentation);
-    // A picture asks for its texture's pixels, twice the room at scale 2.
-    Some(
-        adw::Clamp::builder()
-            .child(&picture)
-            .maximum_size(ILLUSTRATION_WIDTH)
-            .tightening_threshold(ILLUSTRATION_WIDTH)
-            .valign(gtk::Align::Center)
-            .build(),
-    )
+    Some(picture)
+}
+
+/// `texture` as large as fits the illustration's room, in its middle. As it is,
+/// it would ask for its own pixels, twice the room at scale 2.
+fn in_its_room(texture: &gtk::gdk::Texture) -> Option<gtk::gdk::Paintable> {
+    let room = (ILLUSTRATION_WIDTH as f32, ILLUSTRATION_HEIGHT as f32);
+    let (width, height) = (texture.width() as f32, texture.height() as f32);
+    let fit = (room.0 / width).min(room.1 / height);
+    let (width, height) = (width * fit, height * fit);
+    let snapshot = gtk::Snapshot::new();
+    snapshot.append_texture(
+        texture,
+        &gtk::graphene::Rect::new(
+            (room.0 - width) / 2.0,
+            (room.1 - height) / 2.0,
+            width,
+            height,
+        ),
+    );
+    snapshot.to_paintable(Some(&gtk::graphene::Size::new(room.0, room.1)))
 }
 
 /// The title and description, and the description label when there is one.
@@ -384,32 +397,31 @@ mod tests {
     }
 
     #[test]
-    fn illustration_width_is_fixed() {
+    fn illustration_room_is_fixed() {
         big_testkit::harness::require_gtk_test(|| {
             ensure_didactic_card_css_installed();
             let spec = BigDidacticCardSpec::new("/none", "none.svg", "Title", "Body");
-            let slot = illustration(&spec).unwrap();
+            let picture = illustration(&spec).unwrap();
             let card = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             card.add_css_class("didactic-card");
-            card.append(&slot);
-            let picture = slot.child().and_downcast::<gtk::Picture>().unwrap();
-            for scale in [0, 1, 2] {
-                if scale > 0 {
-                    let (width, height) = (138 * scale, 92 * scale);
-                    let pixels =
-                        gtk::glib::Bytes::from_owned(vec![0; (width * height * 4) as usize]);
-                    picture.set_paintable(Some(&gtk::gdk::MemoryTexture::new(
-                        width,
-                        height,
-                        gtk::gdk::MemoryFormat::R8g8b8a8,
-                        &pixels,
-                        width as usize * 4,
-                    )));
-                }
-                let (least, natural, ..) = slot.measure(gtk::Orientation::Horizontal, -1);
-                assert_eq!((least, natural), (138, 138), "at scale {scale}");
-                let (_, tall, ..) = slot.measure(gtk::Orientation::Vertical, 138);
-                assert_eq!(tall, 92, "at scale {scale}");
+            card.append(&picture);
+            let measured = || {
+                let (least, wide, ..) = picture.measure(gtk::Orientation::Horizontal, -1);
+                let (_, tall, ..) = picture.measure(gtk::Orientation::Vertical, wide);
+                (least, wide, tall)
+            };
+            assert_eq!(measured(), (138, 138, 92), "before it is drawn");
+            for (width, height) in [(138, 92), (276, 184), (92, 92), (300, 92)] {
+                let pixels = gtk::glib::Bytes::from_owned(vec![0; (width * height * 4) as usize]);
+                let texture = gtk::gdk::MemoryTexture::new(
+                    width,
+                    height,
+                    gtk::gdk::MemoryFormat::R8g8b8a8,
+                    &pixels,
+                    width as usize * 4,
+                );
+                picture.set_paintable(in_its_room(texture.upcast_ref()).as_ref());
+                assert_eq!(measured(), (138, 138, 92), "{width}x{height}");
             }
         });
     }
