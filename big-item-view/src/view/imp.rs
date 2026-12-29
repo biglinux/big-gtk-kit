@@ -142,7 +142,7 @@ pub struct ItemView {
     pub(super) caption_chars: RefCell<crate::text_width::CharWidths>,
     /// How many lines each name takes at the width it was last laid out
     /// in: that width, and the counts.
-    pub(super) title_lines: RefCell<Option<(i32, Rc<[u8]>)>>,
+    pub(super) title_lines: RefCell<Option<(f32, Rc<[u8]>)>>,
     /// The controller `input::install_wheel` put on the enclosing
     /// scrolled window.
     pub(crate) wheel: RefCell<Option<gtk::EventControllerScroll>>,

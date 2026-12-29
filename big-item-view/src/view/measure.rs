@@ -82,9 +82,8 @@ impl imp::ItemView {
     /// most names; only the others are laid out at the width, so a window
     /// being resized pays for its long names rather than for all of them.
     fn lines_at(&self, geometry: &Geometry, width: f32) -> Option<Rc<[u8]>> {
-        let key = width.round() as i32;
         if let Some((at, lines)) = self.title_lines.borrow().as_ref()
-            && *at == key
+            && at.round() == width.round()
         {
             return Some(lines.clone());
         }
@@ -92,7 +91,7 @@ impl imp::ItemView {
         let lines: Rc<[u8]> = self
             .count_lines(geometry, width, &titles, 0..self.model()?.n_items())?
             .into();
-        self.title_lines.replace(Some((key, lines.clone())));
+        self.title_lines.replace(Some((width, lines.clone())));
         Some(lines)
     }
 
@@ -171,6 +170,11 @@ impl imp::ItemView {
             self.forget_measures();
             return;
         };
+        // Nothing to keep, and a view nobody sees never has to measure it.
+        if added as usize == count {
+            self.forget_measures();
+            return;
+        }
         let new = position..position + added;
         let gone = position as usize..(position + removed) as usize;
         let fits = |len: usize| len + new.len() == count + gone.len() && gone.end <= len;
@@ -183,10 +187,10 @@ impl imp::ItemView {
             .clone()
             .filter(|(_, old)| fits(old.len()))
             .zip(titles.as_ref())
-            .and_then(|((key, old), titles)| {
+            .and_then(|((width, old), titles)| {
                 let geometry = self.geometry.borrow().clone();
-                let new = self.count_lines(&geometry, key as f32, titles, new.clone())?;
-                Some((key, spliced(&old, &gone, &new)))
+                let new = self.count_lines(&geometry, width, titles, new.clone())?;
+                Some((width, spliced(&old, &gone, &new)))
             });
         let natural = self
             .natural_widths
@@ -197,6 +201,31 @@ impl imp::ItemView {
         self.titles.replace(titles);
         self.title_lines.replace(lines);
         self.natural_widths.replace(natural);
+    }
+
+    /// Measure the items at `positions` again, whose words may have changed.
+    /// Whether the layout has to follow.
+    pub(super) fn remeasure(&self, positions: std::ops::Range<u32>) -> bool {
+        let at = positions.start as usize..positions.end as usize;
+        let titles = self.titles.borrow().clone();
+        let natural = self.natural_widths.borrow().clone();
+        let lines = self.title_lines.borrow().clone();
+        let same = titles.as_ref().is_none_or(|old| {
+            old.get(at.clone()) == self.measure_titles(positions.clone()).as_deref()
+        }) && natural.is_none_or(|old| {
+            old.get(at.clone()) == self.measure_natural(positions.clone()).as_deref()
+        }) && lines.zip(titles).is_none_or(|((width, old), titles)| {
+            let geometry = self.geometry.borrow().clone();
+            old.get(at.clone())
+                == self
+                    .count_lines(&geometry, width, &titles, positions.clone())
+                    .as_deref()
+        });
+        if !same {
+            let count = positions.end - positions.start;
+            self.splice_measures(positions.start, count, count);
+        }
+        !same
     }
 
     /// `metrics` with each column as wide as its widest item, in a column

@@ -423,6 +423,10 @@ impl imp::ItemView {
         let Some(model) = self.model() else {
             return;
         };
+        let positions = positions.start..positions.end.min(model.n_items());
+        if positions.is_empty() {
+            return;
+        }
         {
             let mut cache = self.cache.borrow_mut();
             for position in positions.clone() {
@@ -435,12 +439,17 @@ impl imp::ItemView {
         if positions.start < window.end && window.start < positions.end {
             self.describe_window();
         }
-        self.obj().queue_draw();
+        if self.remeasure(positions) {
+            self.obj().queue_resize();
+        } else {
+            self.obj().queue_draw();
+        }
     }
 
     pub(crate) fn refresh_all(&self) {
         self.cache.borrow_mut().entries.clear();
+        self.forget_measures();
         self.describe_window();
-        self.obj().queue_draw();
+        self.obj().queue_resize();
     }
 }

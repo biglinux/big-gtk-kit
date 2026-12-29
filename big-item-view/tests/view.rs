@@ -121,6 +121,94 @@ fn added_items_measured_once() {
     assert_eq!(natural_height(&view), natural_height(&whole));
 }
 
+/// Names its items, one of them otherwise once `renamed`.
+#[derive(Default)]
+struct Renaming {
+    renamed: Cell<Option<u32>>,
+}
+
+impl ItemPresenter for Renaming {
+    fn content(&self, position: u32, item: &glib::Object, out: &mut ItemContent) {
+        out.title = self.title(position, item);
+    }
+
+    fn title(&self, position: u32, item: &glib::Object) -> String {
+        if self.renamed.get() == Some(position) {
+            return "a name given later, longer than any of the others".into();
+        }
+        item.downcast_ref::<gtk::StringObject>()
+            .map(|name| name.string().to_string())
+            .unwrap_or_default()
+    }
+}
+
+/// After every change to the model or to a name, the items take the room they
+/// take in a view made after it. The widths asked of the grid give its cells a
+/// fraction of a pixel.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn changed_names_fit_as_fresh() {
+    let rows = Geometry::grid(100, 48);
+    let columns = Geometry {
+        flow: big_item_view::Flow::ColumnMajor,
+        ..Geometry::rows(16)
+    };
+    for (flow, geometry, orientation) in [
+        ("grid", rows, gtk::Orientation::Vertical),
+        ("columns", columns, gtk::Orientation::Horizontal),
+    ] {
+        let view_of = |presenter: &Rc<Renaming>, names: &gtk::StringList| {
+            let view = ItemView::new(presenter.clone(), geometry.clone());
+            view.set_model(Some(&gtk::NoSelection::new(Some(names.clone()))));
+            let window = gtk::Window::builder()
+                .default_width(800)
+                .default_height(600)
+                .child(&view)
+                .build();
+            window.present();
+            assert!(pump_until(|| view.is_mapped()), "the view never showed");
+            pump();
+            (window, view)
+        };
+        let fitted = |view: &ItemView| [805, 611].map(|across| view.measure(orientation, across).1);
+        let presenter = Rc::new(Renaming::default());
+        let names = gtk::StringList::new(&[]);
+        let splice = |at: u32, gone: u32, added: std::ops::Range<u32>| {
+            let added = mixed_names(added);
+            names.splice(
+                at,
+                gone,
+                &added.iter().map(String::as_str).collect::<Vec<_>>(),
+            );
+        };
+        splice(0, 0, 0..40);
+        let (window, view) = view_of(&presenter, &names);
+        let check = |change: &str| {
+            let (fresh_window, fresh) = view_of(&presenter, &names);
+            assert_eq!(fitted(&view), fitted(&fresh), "{flow}: {change}");
+            fresh_window.destroy();
+        };
+        check("shown");
+        splice(40, 0, 40..65);
+        check("appended");
+        splice(3, 0, 65..90);
+        check("inserted");
+        splice(2, 7, 0..0);
+        check("removed");
+        splice(10, 4, 90..95);
+        check("replaced");
+        presenter.renamed.set(Some(5));
+        view.refresh(5..6);
+        check("renamed");
+        presenter.renamed.set(Some(1));
+        view.refresh_all();
+        check("all asked again");
+        splice(0, names.n_items(), 95..120);
+        check("reloaded");
+        window.destroy();
+    }
+}
+
 #[gtk::test]
 #[ignore = "needs a display"]
 fn only_visible_items_are_asked() {

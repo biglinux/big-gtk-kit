@@ -807,7 +807,8 @@ impl ItemView {
         }
     }
 
-    /// Ask the presenter again about `positions`, e.g. after a thumbnail arrived.
+    /// Ask the presenter again about `positions`, e.g. after a thumbnail arrived
+    /// or a name changed.
     pub fn refresh(&self, positions: Range<u32>) {
         self.imp().refresh(positions);
     }
