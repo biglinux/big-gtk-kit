@@ -439,8 +439,14 @@ impl ValueRow {
     }
 }
 
-/// A card: `description`, then `choices`, held to [`CARD_WIDTH`].
+/// A card for [`SideCards`]: [`card_content`] in its scroller.
 pub fn card(description: &str, choices: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    scrolling_card(&card_content(description, choices))
+}
+
+/// What a card holds: `description`, then `choices`, held to [`CARD_WIDTH`].
+/// [`crate::hover_card::HoverCards`] takes it as it is.
+pub fn card_content(description: &str, choices: &impl IsA<gtk::Widget>) -> adw::Clamp {
     let about = gtk::Label::builder()
         .label(description)
         .xalign(0.0)
@@ -456,12 +462,11 @@ pub fn card(description: &str, choices: &impl IsA<gtk::Widget>) -> gtk::Scrolled
     content.append(&about);
     content.append(choices);
     // A long line wraps instead of widening the card.
-    let clamp = adw::Clamp::builder()
+    adw::Clamp::builder()
         .child(&content)
         .maximum_size(CARD_WIDTH)
         .tightening_threshold(CARD_WIDTH)
-        .build();
-    scrolling_card(&clamp)
+        .build()
 }
 
 /// `content` in a card that [`place_beside`] can hold to the overlay's height.
