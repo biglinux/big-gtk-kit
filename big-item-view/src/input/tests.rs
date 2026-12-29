@@ -1862,9 +1862,43 @@ fn swapped_model_opens_nothing() {
                 view.set_model(Some(&fresh));
             }
         });
-        press_and_release(&view, place(&view, 1), 2);
+        let pressed = place(&view, 1);
+        for n_press in [1, 2] {
+            press_and_release(&view, pressed, n_press);
+        }
         assert_eq!(opened.get(), 0);
-        assert_ne!(view.cursor(), Some(1), "where the press was");
+        window.destroy();
+    }
+}
+
+/// A model that a selection handler puts in starts with nothing to select a range
+/// from, and with no cursor but the one the focus places.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn swapped_model_starts_afresh() {
+    let selects: [fn(&ItemView); 4] = [
+        |view| press_and_release(view, drawn_part(view, 1), 1),
+        |view| press_and_release(view, empty_part(view, 1), 1),
+        |view| assert!(move_cursor(view, Step::Next, false, false)),
+        |view| {
+            view.scroll_to(
+                1,
+                gtk::ListScrollFlags::SELECT | gtk::ListScrollFlags::FOCUS,
+            )
+        },
+    ];
+    for select in selects {
+        let (view, selection, window) = file_rows();
+        let fresh = gtk::MultiSelection::new(Some(gtk::StringList::new(&["x", "y", "z"])));
+        let weak = view.downgrade();
+        selection.connect_selection_changed(move |_, _, _| {
+            if let Some(view) = weak.upgrade() {
+                view.set_model(Some(&fresh));
+            }
+        });
+        select(&view);
+        assert_eq!(view.imp().anchor.get(), None);
+        assert!(view.cursor().is_none() || view.imp().cursor_unvisited.get());
         window.destroy();
     }
 }

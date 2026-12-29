@@ -81,6 +81,9 @@ pub struct ItemView {
     pub(crate) press_position: Cell<Option<u32>>,
     pub(crate) press_point: Cell<(f64, f64)>,
     pub(crate) press_disturbed: Cell<bool>,
+    /// The first press of a double click was on another model, whose items the
+    /// second one does not open.
+    pub(crate) model_swapped: Cell<bool>,
     pub(crate) single_click: Cell<bool>,
     pub(crate) toggle_selection: Cell<bool>,
     /// Every other row shaded, for a long list of rows read across.
@@ -175,6 +178,7 @@ impl Default for ItemView {
             press_position: Cell::new(None),
             press_point: Cell::default(),
             press_disturbed: Cell::new(false),
+            model_swapped: Cell::new(false),
             single_click: Cell::new(false),
             toggle_selection: Cell::new(false),
             stripes: Cell::new(false),
@@ -755,6 +759,7 @@ impl ItemView {
         self.pending.set(None);
         self.press_item.set(None);
         self.press_disturbed.set(true);
+        self.model_swapped.set(true);
         let gone = self.a11y.borrow_mut().clear();
         for proxy in gone {
             proxy.unparent();

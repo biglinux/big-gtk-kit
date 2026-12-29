@@ -275,10 +275,8 @@ impl ItemView {
         if position >= imp.n_items() {
             return;
         }
-        if flags.contains(gtk::ListScrollFlags::SELECT)
-            && let Some(model) = imp.model()
-        {
-            model.select_item(position, true);
+        let selects = flags.contains(gtk::ListScrollFlags::SELECT);
+        if selects {
             imp.anchor.set(Some(position));
         }
         if flags.contains(gtk::ListScrollFlags::FOCUS) {
@@ -287,6 +285,10 @@ impl ItemView {
             self.grab_focus();
         }
         crate::input::bring_into_view(self, position);
+        // Last: a handler of the selection may put another model in.
+        if selects && let Some(model) = imp.model() {
+            model.select_item(position, true);
+        }
     }
 
     /// Scroll to `offset` pixels from the start, once the items the model

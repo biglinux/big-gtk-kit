@@ -326,7 +326,10 @@ fn primary_pressed(
     let (ctrl, shift) = modifiers(gesture);
     let toggling = imp.toggle_selection.get();
     let ctrl = ctrl || toggling;
-    let opens = n_press == 2 && !imp.single_click.get() && !toggling;
+    if n_press == 1 {
+        imp.model_swapped.set(false);
+    }
+    let opens = n_press == 2 && !imp.model_swapped.get() && !imp.single_click.get() && !toggling;
     let item = under.and_then(Under::item);
     imp.pending.set(None);
     let pressed = item.and_then(|position| view.model()?.item(position));
@@ -357,8 +360,7 @@ fn primary_pressed(
     }
     imp.set_cursor(Some(position));
     select_on_press(view, position, ctrl, shift);
-    // A handler of the selection may have put another item there.
-    if opens && !imp.press_disturbed.get() {
+    if opens && !imp.model_swapped.get() {
         imp.pending.set(None);
         view.emit_by_name::<()>("activate", &[&position]);
     }
@@ -402,12 +404,12 @@ fn take_press(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
         None => {}
     }
     if on_tick(view, position, x, y) {
+        go_on_from(view, position);
         if imp.geometry.borrow().tick == TickMode::Check {
             view.emit_by_name::<()>("check-toggled", &[&position]);
         } else {
             toggle(view, position);
         }
-        go_on_from(view, position);
         return true;
     }
     let Some((id, _)) = item_control_at(view, position, x, y) else {
@@ -434,10 +436,10 @@ fn select_on_press(view: &ItemView, position: u32, ctrl: bool, shift: bool) {
         imp.pending.set(Some(Pending::SelectOnly(position)));
         imp.anchor.set(Some(position));
     } else {
+        imp.anchor.set(Some(position));
         if let Some(model) = view.model() {
             model.select_item(position, true);
         }
-        imp.anchor.set(Some(position));
     }
 }
 
@@ -480,8 +482,7 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
             {
                 model.select_item(position, true);
             }
-            // A handler of the selection may have put another item there.
-            if !imp.press_disturbed.get() {
+            if !imp.model_swapped.get() {
                 view.emit_by_name::<()>("activate", &[&position]);
             }
         }
@@ -823,17 +824,18 @@ fn move_cursor(view: &ItemView, step: Step, ctrl: bool, shift: bool) -> bool {
         };
         target
     };
-    if shift {
-        select_range(view, imp.anchor.get().unwrap_or(from), target, !ctrl);
-    } else if !ctrl {
-        if let Some(model) = view.model() {
-            model.select_item(target, true);
-        }
-        imp.anchor.set(Some(target));
-    }
+    let anchor = imp.anchor.get().unwrap_or(from);
     imp.set_cursor(Some(target));
     imp.keyboard_cursor.set(true);
     bring_into_view(view, target);
+    if shift {
+        select_range(view, anchor, target, !ctrl);
+    } else if !ctrl {
+        imp.anchor.set(Some(target));
+        if let Some(model) = view.model() {
+            model.select_item(target, true);
+        }
+    }
     true
 }
 
@@ -882,15 +884,14 @@ pub(crate) fn tree_key(view: &ItemView, opens: bool) -> bool {
     };
     let target = parent.position();
     let imp = view.imp();
+    go_on_from(view, target);
+    imp.keyboard_cursor.set(true);
+    bring_into_view(view, target);
     if !imp.toggle_selection.get()
         && let Some(model) = view.model()
     {
         model.select_item(target, true);
     }
-    imp.anchor.set(Some(target));
-    imp.set_cursor(Some(target));
-    imp.keyboard_cursor.set(true);
-    bring_into_view(view, target);
     true
 }
 
