@@ -27,6 +27,23 @@ pub fn percent_decoded(text: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// `path` as the path of a URI: every byte but `/` and RFC 3986's unreserved ones as
+/// `%XX`.
+#[must_use]
+pub fn percent_encoded(path: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut encoded = String::with_capacity(path.len());
+    for &byte in path {
+        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            // A String takes every write.
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
 /// The addresses of a `text/uri-list` (RFC 2483), comment and blank lines
 /// left out. Producers differ about `\r\n` and a final newline; neither
 /// becomes an address.
@@ -79,6 +96,17 @@ mod tests {
         let list = b"# from a file manager\r\nfile:///home/a/x.txt\r\n\r\nfile:///home/a/y\n";
         assert_eq!(uri_list(list), ["file:///home/a/x.txt", "file:///home/a/y"]);
         assert!(uri_list(b"").is_empty());
+    }
+
+    /// RFC 3986, sections 2.1 and 2.3.
+    #[test]
+    fn encoded_path_decodes_to_itself() {
+        assert_eq!(
+            percent_encoded(b"/a b/caf\xe9~1%.t_x-t"),
+            "/a%20b/caf%E9~1%25.t_x-t"
+        );
+        let every: Vec<u8> = (0..=u8::MAX).collect();
+        assert_eq!(percent_decoded(&percent_encoded(&every)), Some(every));
     }
 
     /// RFC 8089 file URIs, with the bytes each escape stands for.
