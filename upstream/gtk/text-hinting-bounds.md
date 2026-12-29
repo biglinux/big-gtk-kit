@@ -5,6 +5,10 @@ it until something else redraws the place: in BigFiles' storage page, the dots o
 the "ê" and "í" of the text that was there before. It can happen in every GTK 4
 program unless the desktop turns hinting off: `gtk-font-rendering` set to
 automatic, the default, asks for slight hinting (`gtk_widget_update_pango_context()`).
+Manual rendering with `gtk-hint-font-metrics` on, as the BigLinux desktop sets,
+changes which texts leave a mark, not that they do: of ten labels in Noto Sans Nerd
+Font, 10 to 18 points, erased one at a time, three leave one; none does with
+`gtk-xft-hintstyle` at `hintnone`.
 
 `gsk_text_node_new2()` (`gsk/gsktextnode.c`) takes the bounds of the node from
 `gsk_get_glyph_string_extents()` (`gsk/gskprivate.c`), which measures the font
