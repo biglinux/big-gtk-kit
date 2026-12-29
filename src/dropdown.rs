@@ -390,13 +390,12 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
     let Some(search) = first_descendant::<gtk::SearchEntry>(popover.upcast_ref()) else {
         return;
     };
-    let owner = owner.downgrade();
+    let weak_owner = owner.downgrade();
     let own = RefCell::new(None::<gtk::StringFilter>);
     let nothing_found = NothingFound::below(&popover);
     let followed = gtk::glib::WeakRef::<gtk::FilterListModel>::new();
-    // After the owner's own handler, which filters by the text as typed.
-    search.connect_search_changed(move |search| {
-        let Some(owner) = owner.upgrade() else {
+    let find = Rc::new(move |search: &gtk::SearchEntry| {
+        let Some(owner) = weak_owner.upgrade() else {
             return;
         };
         let Some(list) = first_descendant::<gtk::Popover>(owner.upcast_ref())
@@ -452,6 +451,18 @@ fn search_without_accents<W: IsA<gtk::Widget>>(
         }
         tell();
     });
+    // The owner lists every choice of another model, whatever was searched for.
+    let (find_again, searching) = (Rc::clone(&find), search.downgrade());
+    owner.connect_notify_local(Some("model"), move |_, _| {
+        if let Some(search) = searching
+            .upgrade()
+            .filter(|search| !search.text().is_empty())
+        {
+            find_again(&search);
+        }
+    });
+    // After the owner's own handler, which filters by the text as typed.
+    search.connect_search_changed(move |search| find(search));
 }
 
 /// What a popup says in place of a list its search left empty.
@@ -884,15 +895,27 @@ mod tests {
                     popup.is_visible()
                 );
             }
-            // The choices change under a search already typed.
+            // The choices change under a search already made.
             choices.append("Front");
+            let searched = Rc::new(Cell::new(false));
+            let heard = Rc::clone(&searched);
+            search.connect_search_changed(move |_| heard.set(true));
             search.set_text("fr");
+            assert!(big_testkit::harness::pump_until(|| searched.get()));
             for (front, said) in [(&[][..], true), (&["Front"], false)] {
                 choices.splice(0, choices.n_items(), front);
                 assert!(
                     big_testkit::harness::pump_until(|| nothing_found.is_visible() == said),
                     "{front:?}"
                 );
+            }
+            // Other choices are searched for it too.
+            for (others, said) in [(["Rear", "Left"], true), (["Rear", "Front"], false)] {
+                dropdown.set_model(Some(&gtk::StringList::new(&others)));
+                assert_eq!(nothing_found.is_visible(), said, "{others:?}");
+                let list = first_descendant::<gtk::ListView>(popup.upcast_ref()).expect("list");
+                let shown = list.model().map_or(0, |model| model.n_items());
+                assert_eq!(shown, u32::from(!said), "{others:?}");
             }
             window.destroy();
         });
