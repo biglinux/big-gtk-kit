@@ -485,7 +485,7 @@ fn rename_while_pointed(
             .css_classes(["big-menu-choice-name"])
             .build();
         bubble.set_parent(choice);
-        crate::feedback::popover_lifecycle::unparent_popover_on_parent_teardown(choice, &bubble);
+        big_gtk_kit::popover::unparent_on_parent_teardown(choice, &bubble);
         bubble
     });
     // How many of the pointer and the keyboard are on the choice.

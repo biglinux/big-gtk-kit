@@ -68,10 +68,7 @@ impl BigMediaChrome {
         let menu_popover = build_flat_action_popover(&menu_button, &menu.items);
         menu_popover.set_position(gtk::PositionType::Bottom);
         menu_popover.set_parent(&menu_button);
-        crate::feedback::popover_lifecycle::unparent_popover_on_parent_teardown(
-            menu_button.upcast_ref(),
-            &menu_popover,
-        );
+        big_gtk_kit::popover::unparent_on_parent_teardown(&menu_button, &menu_popover);
         let menu_scroll = scroll_wrap_menu_popover(&menu_popover);
         menu_button.connect_clicked({
             let menu_popover = menu_popover.downgrade();

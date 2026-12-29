@@ -141,8 +141,8 @@ fn close_beside(popover: &gtk::Popover) -> bool {
 /// GTK 4 does not unparent a popover attached with `set_parent` when that
 /// widget is disposed: the parent finalizes "with children left" and the live
 /// popover keeps its whole subtree, one per use, forever. Call this right
-/// after `set_parent` on a transient popover; one owned by a struct should be
-/// unparented in that owner's `Drop` instead.
+/// after `set_parent` on a transient popover; for one kept and opened again, use
+/// [`unparent_on_parent_teardown`].
 pub fn auto_unparent_on_close(popover: &impl IsA<gtk::Popover>) {
     // Actions finish after `closed`; keep their ancestry until an idle, and the
     // parent alive with it, in case the action closes the parent's owner. One
@@ -157,6 +157,45 @@ pub fn auto_unparent_on_close(popover: &impl IsA<gtk::Popover>) {
             drop(parent);
         });
     });
+}
+
+/// Unparent `popover` when `parent` leaves its window or is destroyed, for a
+/// popover its owner keeps and opens again.
+///
+/// GTK leaves this to the parent's `dispose`, which only a subclass can
+/// extend: otherwise the parent finalizes "with children left" and the popover
+/// leaks. A parent that was never shown does not unrealize, and one that
+/// something else still holds is not destroyed yet, so both are watched.
+///
+/// A parent put back in a window (a tab moved, a window hidden and shown) gets
+/// the popover back: GTK aborts on a `popup()` with no window under it. The
+/// popover is held weakly.
+pub fn unparent_on_parent_teardown(
+    parent: &impl IsA<gtk::Widget>,
+    popover: &impl IsA<gtk::Popover>,
+) {
+    let parent = parent.as_ref();
+    let popover = popover.as_ref().downgrade();
+    let attached = popover.clone();
+    parent.connect_realize(move |parent| {
+        if let Some(popover) = attached.upgrade()
+            && popover.parent().is_none()
+        {
+            popover.set_parent(parent);
+        }
+    });
+    let attached = popover.clone();
+    parent.connect_unrealize(move |_| release(&attached));
+    parent.connect_destroy(move |_| release(&popover));
+}
+
+fn release(popover: &glib::WeakRef<gtk::Popover>) {
+    if let Some(popover) = popover.upgrade()
+        && popover.parent().is_some()
+    {
+        popover.popdown();
+        popover.unparent();
+    }
 }
 
 #[cfg(test)]
@@ -407,5 +446,40 @@ mod tests {
         pump();
         assert!(popover.parent().is_none());
         window.destroy();
+    }
+
+    /// A control moved between boxes keeps a popover that still opens, while a
+    /// parent that only leaves the tree lets its popover go.
+    #[test]
+    fn popover_survives_parent_reparent() {
+        big_testkit::harness::require_gtk_test(|| {
+            let first = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            let second = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            row.append(&first);
+            row.append(&second);
+            let window = gtk::Window::new();
+            window.set_child(Some(&row));
+            let button = gtk::Button::new();
+            first.append(&button);
+            let popover = gtk::Popover::new();
+            popover.set_parent(&button);
+            unparent_on_parent_teardown(&button, &popover);
+            window.present();
+            assert!(button.is_realized());
+
+            button.unparent();
+            second.append(&button);
+            assert_eq!(popover.parent().as_ref(), Some(button.upcast_ref()));
+
+            let detached_parent = gtk::Button::new();
+            let detached = gtk::Popover::new();
+            detached.set_parent(&detached_parent);
+            unparent_on_parent_teardown(&detached_parent, &detached);
+            second.append(&detached_parent);
+            second.remove(&detached_parent);
+            assert!(detached.parent().is_none());
+            window.destroy();
+        });
     }
 }
