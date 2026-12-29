@@ -13,10 +13,11 @@ whether it applies on GTK main.
 | [glyph-scaled-font-leak](glyph-scaled-font-leak.md) | GPU-rendered programs free the font of each frame of a scale animation (BigFiles' Connect to Server, 100 openings: 982 → 12 fonts, 17 MiB) | fixed on GTK main by 8c4460ce (the same change); the test is not there |
 | [scale-animation-cache](scale-animation-cache.md) | the frames of a scale animation share cached glyphs, fills and strokes in GPU-rendered programs; text stays sharp at any scale (BigImages' About, 200 openings: 10 → 3 atlases, VRAM 55 → 27 MiB, measured before the fill and stroke cache keys gained the subpixel grid) | ready for 4.24, tests included; does not apply on main |
 | [selector-index](selector-index.md) | a restyle and a new window find their CSS rules by name, id and class instead of trying every one (BigLinux shell: restyle 76.8 → 26.2 million instructions, a second Files window 434 → 310) | ready, on 4.24 with two backports from main |
+| [text-hinting-bounds](text-hinting-bounds.md) | a text that goes away takes its top and bottom row of pixels with it, with GTK's default hinting too (320 texts: 32 left a row → 0) | ready, on 4.24 and main; ten reference pictures of GTK's tests to regenerate |
 | [fonts-at-startup](fonts-at-startup.md) | where the font cost of a start goes; cuts for Pango and fontconfig | finding only, no patch |
 
 `package/` builds Arch's `gtk4` 4.24.1 for testing (same split packages and file
-lists as Arch's) with the patches above, except selector-index. Its `.patch` links
+lists as Arch's) with the patches above, except selector-index and text-hinting-bounds. Its `.patch` links
 point at them.
 
 ```sh

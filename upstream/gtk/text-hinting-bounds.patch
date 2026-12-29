@@ -1,0 +1,136 @@
+From a0edd5e1ed68872d5eb88ce6832b9c95f49a01b4 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Bruno=20Gon=C3=A7alves?= <bigbruno@gmail.com>
+Date: Mon, 28 Dec 2026 21:35:33 -0300
+Subject: [PATCH] textnode: Cover the ink of hinted glyphs with the bounds
+
+The bounds of a text node come from the extents of the unhinted glyphs.
+Hinting moves the outlines, and the renderers place hinted glyphs on
+whole pixels vertically, so a row of ink can fall outside the bounds.
+When the text goes away or changes, that row is not redrawn and stays
+on the screen as a faint line of dots over or under the new text.
+
+Grow the bounds by one pixel above and below when the font is hinted.
+---
+ gsk/gsktextnode.c    |  7 ++++
+ testsuite/gsk/misc.c | 80 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 87 insertions(+)
+
+diff --git a/gsk/gsktextnode.c b/gsk/gsktextnode.c
+index 420417d4ef..e0e539eeb1 100644
+--- a/gsk/gsktextnode.c
++++ b/gsk/gsktextnode.c
+@@ -298,6 +298,13 @@ gsk_text_node_new2 (PangoFont              *font,
+                  pango_units_to_float (ink_rect.width),
+                  pango_units_to_float (ink_rect.height));
+ 
++  /* The extents are those of the unhinted glyphs. Hinting moves their
++   * outlines, and hinted glyphs are drawn on whole pixels vertically,
++   * so the ink can reach into the next pixel.
++   */
++  if (self->hint_style != CAIRO_HINT_STYLE_NONE)
++    graphene_rect_inset (&node->bounds, 0, -1);
++
+   return node;
+ }
+ 
+diff --git a/testsuite/gsk/misc.c b/testsuite/gsk/misc.c
+index a1dc9c8274..f332ab13a2 100644
+--- a/testsuite/gsk/misc.c
++++ b/testsuite/gsk/misc.c
+@@ -323,6 +323,85 @@ test_radial_gradient_opaque (void)
+   gsk_gradient_free (gradient);
+ }
+ 
++/* The bounds of a text node decide what is redrawn when the text goes
++ * away, so no ink may fall outside the pixels they touch.
++ */
++static void
++test_text_node_hinted_bounds (void)
++{
++  const graphene_rect_t viewport = GRAPHENE_RECT_INIT (0, 0, 120, 60);
++  GskRenderer *renderer;
++  PangoContext *context;
++  PangoLayout *layout;
++  cairo_font_options_t *options;
++  GError *error = NULL;
++
++  renderer = gsk_cairo_renderer_new ();
++  gsk_renderer_realize_for_display (renderer, gdk_display_get_default (), &error);
++  g_assert_no_error (error);
++
++  context = pango_font_map_create_context (pango_cairo_font_map_get_default ());
++  options = cairo_font_options_create ();
++  cairo_font_options_set_hint_style (options, CAIRO_HINT_STYLE_SLIGHT);
++  cairo_font_options_set_hint_metrics (options, CAIRO_HINT_METRICS_OFF);
++  pango_cairo_context_set_font_options (context, options);
++  cairo_font_options_destroy (options);
++  pango_context_set_round_glyph_positions (context, FALSE);
++
++  layout = pango_layout_new (context);
++  pango_layout_set_text (layout, "\303\212xpfgqy", -1);
++
++  for (int size = 8; size <= 24; size++)
++    {
++      PangoFontDescription *desc;
++
++      desc = pango_font_description_from_string ("Cantarell");
++      pango_font_description_set_absolute_size (desc, size * PANGO_SCALE);
++      pango_layout_set_font_description (layout, desc);
++      pango_font_description_free (desc);
++
++      for (int phase = 0; phase < 8; phase++)
++        {
++          GtkSnapshot *snapshot;
++          GskRenderNode *node;
++          GdkTexture *texture;
++          graphene_rect_t bounds;
++          guchar *data;
++
++          snapshot = gtk_snapshot_new ();
++          gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (8, 8 + phase / 8.f));
++          gtk_snapshot_append_layout (snapshot, layout, &(GdkRGBA) { 0, 0, 0, 1 });
++          node = gtk_snapshot_free_to_node (snapshot);
++          gsk_render_node_get_bounds (node, &bounds);
++          graphene_rect_round_extents (&bounds, &bounds);
++
++          texture = gsk_renderer_render_texture (renderer, node, &viewport);
++          data = g_malloc (120 * 60 * 4);
++          gdk_texture_download (texture, data, 120 * 4);
++
++          for (int y = 0; y < 60; y++)
++            for (int x = 0; x < 120; x++)
++              {
++                guint32 pixel = ((guint32 *) data)[y * 120 + x];
++
++                if (pixel >> 24 != 0 &&
++                    (x < bounds.origin.x || x >= bounds.origin.x + bounds.size.width ||
++                     y < bounds.origin.y || y >= bounds.origin.y + bounds.size.height))
++                  g_error ("size %d, phase %d/8: ink at %d,%d", size, phase, x, y);
++              }
++
++          g_free (data);
++          g_object_unref (texture);
++          gsk_render_node_unref (node);
++        }
++    }
++
++  g_object_unref (layout);
++  g_object_unref (context);
++  gsk_renderer_unrealize (renderer);
++  g_object_unref (renderer);
++}
++
+ int
+ main (int argc, char *argv[])
+ {
+@@ -334,6 +413,7 @@ main (int argc, char *argv[])
+   g_test_add_func ("/rendernode/border/uniform", test_bordernode_uniform);
+   g_test_add_func ("/rendernode/conic-gradient/angle", test_conic_gradient_angle);
+   g_test_add_func ("/rendernode/container/disjoint", test_container_disjoint);
++  g_test_add_func ("/rendernode/text/hinted-bounds", test_text_node_hinted_bounds);
+   g_test_add_func ("/renderer/cairo", test_cairo_renderer);
+   g_test_add_func ("/renderer/gl", test_gl_renderer);
+   g_test_add_func ("/renderer/vulkan", test_vulkan_renderer);
+-- 
+2.98.0
+
