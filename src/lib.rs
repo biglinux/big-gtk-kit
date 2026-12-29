@@ -40,6 +40,7 @@ mod surface;
 pub mod switch;
 pub mod task;
 pub mod timer;
+pub mod toggle;
 pub mod tooltip;
 pub mod view_switcher;
 pub mod widget_tree;

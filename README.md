@@ -153,6 +153,7 @@ the last three.
 | `source::remove` | `glib::SourceId::remove` | panics, and so aborts the program, when the source already ran |
 | `switch::set_active` | `Switch::set_active` | GTK 4.22 cancels a click's slide on an unchanged value |
 | `timer::OnceTimer` | a `timeout_add_local_once` id kept to cancel | GLib gives the id of a timer that ran to another source, which the cancel then removes |
+| `toggle::set_child` | `adw::Toggle::set_child`, `ToggleBuilder::child` | libadwaita up to 1.10 never releases the child, so every group built leaves a widget tree per toggle |
 | `view_switcher::toggles_for` | `AdwViewStack`, `AdwInlineViewSwitcher` | leak their animation and a tree per page |
 | `window_handle::build`, `header_bar` | `WindowHandle::new`, `WindowHandleBuilder::build`, `adw::HeaderBar::new`, `HeaderBarBuilder::build` | an insensitive button cannot be picked, so a press on it lands on the handle, and a double-click there maximizes the window |
 
