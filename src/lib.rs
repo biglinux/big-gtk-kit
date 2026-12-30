@@ -26,6 +26,7 @@ mod font_dialog;
 pub mod hover_card;
 pub mod immersion;
 pub mod list;
+#[cfg(target_os = "linux")]
 mod lost_frame;
 pub mod menu;
 pub mod notice;
@@ -67,6 +68,7 @@ pub fn install() {
     dialog::install();
     focus::install();
     surface::install();
+    #[cfg(target_os = "linux")]
     lost_frame::install();
     shadow::install();
     switch::install();

@@ -49,6 +49,9 @@ pub(crate) fn install() {
         return;
     }
     crate::on_every_emission("render", |surface: gdk::Surface, parameters| {
+        if !surface.is::<gdk4_wayland::WaylandSurface>() {
+            return;
+        }
         let watch = watch_of(&surface);
         watch.drawn.set(surface.frame_clock().frame_counter());
         if watch.whole.take()
@@ -95,14 +98,19 @@ fn check_after(surface: &gdk::Surface, seconds: u32) {
 
 fn check(surface: &gdk::Surface) {
     let watch = watch_of(surface);
-    let frame = surface.frame_clock().timings(watch.drawn.get());
-    let unanswered = frame.filter(|frame| !frame.is_complete() && surface.is_mapped());
+    // A destroyed surface, which is not mapped, has no clock.
+    let clock = surface.is_mapped().then(|| surface.frame_clock());
+    let unanswered = clock
+        .and_then(|clock| clock.timings(watch.drawn.get()))
+        .filter(|frame| !frame.is_complete());
     let Some(frame) = unanswered else {
         watch.patience.set(PATIENCE);
         watch.waiting.set(false);
         return;
     };
-    let age = Duration::from_micros((glib::monotonic_time() - frame.frame_time()).unsigned_abs());
+    // A frame's time can be slightly ahead of now.
+    let age = u64::try_from(glib::monotonic_time() - frame.frame_time());
+    let age = age.map_or(Duration::ZERO, Duration::from_micros);
     let patience = watch.patience.get();
     let rest = Duration::from_secs(patience.into()).saturating_sub(age);
     if !rest.is_zero() {
@@ -117,8 +125,7 @@ fn check(surface: &gdk::Surface) {
     }
 }
 
-/// Send `surface`'s waiting requests, as `wl_surface_commit` does; whether it is a
-/// Wayland surface.
+/// Send `surface`'s waiting requests, as `wl_surface_commit` does; whether it could.
 fn commit(surface: &gdk::Surface) -> bool {
     const WL_SURFACE_COMMIT: u32 = 6;
     let raw = surface
@@ -268,5 +275,23 @@ mod tests {
         }
         assert_eq!(drawing.frames.get(), drawn);
         drawing.surface.destroy();
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn destroyed_window_ends_its_watch() {
+        gtk::init().expect("a display");
+        install();
+        let drawing = Drawing::new();
+        assert!(drawing.draws(1, Duration::from_secs(5)), "never drew");
+        drawing.surface.destroy();
+        let watch = watch_of(&drawing.surface);
+        assert!(watch.waiting.get());
+        let end = Instant::now() + Duration::from_secs(5);
+        while watch.waiting.get() && Instant::now() < end {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!watch.waiting.get());
     }
 }
