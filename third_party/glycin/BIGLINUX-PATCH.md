@@ -73,6 +73,9 @@ decoding under big-image), with these changes:
   picture as its Orientation says (`src/api_loader.rs`). Upstream hands the
   prefix to its EXIF parser, which refuses the block, and shows the picture
   unturned. big-image's tests check it (`prefixed_exif_turns_the_picture`).
+- The connection to a loader starts with `async_io_unix_stream`
+  (`src/dbus.rs`), the name zbus 5.19 gives the call it deprecates. The zbus
+  floor is 5.19.2, the first release without RUSTSEC-2026-0740.
 
 `Cargo.toml.orig`, `Cargo.lock` and the registry's bookkeeping files were left
 out.
