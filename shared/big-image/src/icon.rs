@@ -118,7 +118,8 @@ type StampWaiter = Box<dyn FnOnce(Option<String>)>;
 /// The images showing an icon of the theme, set again when it changes.
 #[derive(Default)]
 struct ThemedImages {
-    shown: Vec<ThemedImage>,
+    /// By the image's address.
+    shown: HashMap<usize, ThemedImage>,
     /// How many entries make [`Self::note`] drop those no longer on their image.
     prune_at: usize,
 }
@@ -145,14 +146,15 @@ impl ThemedImages {
             return;
         };
         if self.shown.len() >= self.prune_at {
-            self.shown.retain(|entry| entry.unchanged().is_some());
+            self.shown.retain(|_, entry| entry.unchanged().is_some());
             self.prune_at = (self.shown.len() * 2).max(64);
         }
-        self.shown.push(ThemedImage {
+        let entry = ThemedImage {
             image: image.downgrade(),
             gicon: gicon.clone(),
             given: given.downgrade(),
-        });
+        };
+        self.shown.insert(image.as_ptr() as usize, entry);
     }
 }
 
@@ -197,7 +199,7 @@ fn resolve(display: &gdk::Display, gicon: &gio::Icon, size: i32, scale: i32) -> 
             RESOLVED.with(|memo| memo.borrow_mut().clear());
             STAMPED.with(|memo| memo.borrow_mut().values_mut().for_each(|key| *key = None));
             THEME_CHANGES.set(THEME_CHANGES.get().wrapping_add(1));
-            for entry in THEMED.take().shown {
+            for entry in THEMED.take().shown.into_values() {
                 if let Some(image) = entry.unchanged() {
                     set_gicon(&image, &entry.gicon);
                 }
@@ -1151,6 +1153,9 @@ mod tests {
                 assert!(shows(&image, 200));
                 image
             });
+            set_gicon(&kept, &folder);
+            assert!(shows(&kept, 200));
+            assert_eq!(THEMED.with_borrow(|themed| themed.shown.len()), 2);
             replaced.set_icon_name(Some("edit-find-symbolic"));
             settings.set_gtk_icon_theme_name(Some("dark-theme"));
             assert!(shows(&kept, 60), "the old theme's icon stayed");

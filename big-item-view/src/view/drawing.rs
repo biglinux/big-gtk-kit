@@ -11,7 +11,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, pango};
 
 use crate::draw;
-use crate::icons::{IconKey, IconState, Icons};
+use crate::icons::{Asked, IconKey, IconState, Icons};
 use crate::layout;
 use crate::{IconFrame, IconSource, ItemContent};
 
@@ -322,9 +322,7 @@ impl imp::ItemView {
         if let Some(state) = self.icons.borrow().get(&key) {
             return Some(state);
         }
-        if !self.icons.borrow_mut().begin(key.clone()) {
-            return self.icons.borrow().get(&key);
-        }
+        let asked = self.icons.borrow_mut().begin(key.clone())?;
         let obj = self.obj();
         let (size, scale) = (key.1, key.2);
         let view = obj.downgrade();
@@ -343,7 +341,7 @@ impl imp::ItemView {
                     view.direction() == gtk::TextDirection::Rtl,
                 )),
             };
-            view.imp().icon_arrived(wanted, state);
+            view.imp().icon_arrived(&wanted, asked, state);
         };
         match self.icon_loader.get() {
             Some(load) => load(&obj.display(), gicon, size, scale, Box::new(deliver)),
@@ -377,18 +375,16 @@ impl imp::ItemView {
             .clone()
     }
 
-    fn icon_arrived(&self, key: IconKey, state: IconState) {
+    fn icon_arrived(&self, key: &IconKey, asked: Asked, state: IconState) {
         // One forgotten meanwhile, as when the icon theme changes, is asked for again by
         // the next frame.
-        if self.icons.borrow().get(&key).is_some() {
-            self.icons.borrow_mut().settle(key.clone(), state);
-        }
+        self.icons.borrow_mut().settle(key, asked, state);
         // Only the items drawing this icon are drawn again. The cache may be
         // borrowed when a cached icon answers at once, inside `item_node`;
         // that item picks the icon up itself.
         if let Ok(mut cache) = self.cache.try_borrow_mut() {
             for entry in cache.entries.values_mut() {
-                if entry.icon.as_ref() == Some(&key) {
+                if entry.icon.as_ref() == Some(key) {
                     entry.node = None;
                 }
             }
