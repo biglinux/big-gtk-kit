@@ -128,7 +128,8 @@ This turns on what needs no change at the call sites:
   follows a resize (`upstream/gtk/lost-frame.md`). A window or a menu that
   stopped has its request sent again and is drawn whole, within five seconds;
   the check wakes a program that draws once in two seconds at most, and ends
-  seconds after the last frame. A window whose first frame was lost stays out.
+  seconds after the last frame. A window stays out when the frame lost was its
+  first, or the one the check itself had it draw.
 
 ## Workarounds
 

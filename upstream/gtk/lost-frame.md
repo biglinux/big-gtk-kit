@@ -38,8 +38,8 @@ of its own when the swap reports a failure, and the lost frame drawn whole after
 `src/lost_frame.rs` looks at a surface two seconds after its last frame. The clock's
 timings say whether that frame was answered, except where a popup and its parent, which
 share the clock, drew in the same frame: one answer completes the timings for both. The
-surface is then asked to draw, which one that waits does not do. That one is committed
-once, and its next frame draws all of it.
+surface is then asked to draw. One that waits does not, is committed once, and its next
+frame draws all of it; one that draws was answered, and the look ends there.
 
 A window whose first frame was lost is not brought back: the commit has no buffer, and
 big-compositor answers no callback of a surface it does not show. Not tried: a change of

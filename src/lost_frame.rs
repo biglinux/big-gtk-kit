@@ -36,6 +36,8 @@ struct Watch {
     shared: Cell<bool>,
     /// Whether it was asked to draw since, and has not.
     asked: Cell<bool>,
+    /// Whether it drew that frame because it was asked to.
+    obeyed: Cell<bool>,
     /// Whether the next frame draws the whole surface.
     whole: Cell<bool>,
     /// Whether a timer checks for the answer.
@@ -83,7 +85,7 @@ impl Watch {
         self.drawn.set(Instant::now());
         self.frame
             .set((clock.as_ptr() as usize, clock.frame_counter()));
-        self.asked.set(false);
+        self.obeyed.set(self.asked.take());
         let last = LAST.replace(Some(Rc::clone(self)));
         let sharer = last.filter(|last| !Rc::ptr_eq(last, self) && last.frame == self.frame);
         self.shared.set(sharer.is_some());
@@ -92,13 +94,17 @@ impl Watch {
         }
     }
 
-    /// Whether `clock` proves that the last frame waits for no answer. A shared one
-    /// proves it when none of its surfaces had anything new: it is never presented.
+    /// Whether the last frame waits for no answer: `clock` has it, or the surface, asked
+    /// to draw, drew. What that one frame may show for the first time is not watched: with
+    /// nothing new in it, GTK 4.22 never calls it complete.
     fn is_answered(&self, clock: &gdk::FrameClock) -> bool {
         let (_, frame) = self.frame.get();
-        clock.timings(frame).is_some_and(|frame| {
-            frame.is_complete() && (!self.shared.get() || frame.presentation_time() == 0)
-        })
+        let complete = || {
+            clock
+                .timings(frame)
+                .is_some_and(|frame| frame.is_complete())
+        };
+        self.obeyed.get() || (!self.shared.get() && complete())
     }
 }
 
@@ -113,6 +119,7 @@ fn watch_of(surface: &gdk::Surface) -> Rc<Watch> {
         frame: Cell::new((0, 0)),
         shared: Cell::new(false),
         asked: Cell::new(false),
+        obeyed: Cell::new(false),
         whole: Cell::new(false),
         waiting: Cell::new(false),
     });
@@ -340,6 +347,17 @@ mod tests {
             })
         }
 
+        /// Both draw a change; whether in one frame of their clock.
+        fn changes_with(&self, other: &Self) -> bool {
+            let drawn = (self.drawn(), other.drawn());
+            self.change();
+            other.change();
+            assert!(run_until(Duration::from_secs(5), || {
+                self.drawn() > drawn.0 && other.drawn() > drawn.1
+            }));
+            watch_of(&self.surface).shared.get()
+        }
+
         /// Whether its watch ends.
         fn rests(&self) -> bool {
             let watch = watch_of(&self.surface);
@@ -383,18 +401,17 @@ mod tests {
         let menu = window.popup();
         assert!(menu.draws(5, Duration::from_secs(5)), "never drew");
         for (loses, other) in [(&menu, &window), (&window, &menu)] {
-            run_until(Duration::from_millis(100), || false);
-            loses.frames.loses.set(true);
-            let drawn = (loses.drawn(), other.drawn());
-            loses.change();
-            other.change();
-            assert!(run_until(Duration::from_secs(1), || {
-                loses.drawn() > drawn.0 && other.drawn() > drawn.1
-            }));
-            assert!(watch_of(&loses.surface).shared.get(), "two clock frames");
-            loses.change();
-            loses.comes_back();
-            assert!(other.draws(10, Duration::from_secs(5)));
+            // One of them may still wait for its last frame's answer, and draw later.
+            let together = (0..5).any(|_| {
+                run_until(Duration::from_millis(100), || false);
+                loses.frames.loses.set(true);
+                let together = loses.changes_with(other);
+                loses.change();
+                loses.comes_back();
+                assert!(other.draws(10, Duration::from_secs(5)));
+                together
+            });
+            assert!(together, "never in one clock frame");
         }
     }
 
@@ -429,13 +446,11 @@ mod tests {
 
         let menu = window.popup();
         assert!(menu.draws(10, Duration::from_secs(5)), "never drew");
-        let drawn = (window.drawn(), menu.drawn());
-        window.change();
-        menu.change();
-        assert!(run_until(Duration::from_secs(5), || {
-            window.drawn() > drawn.0 && menu.drawn() > drawn.1
-        }));
-        assert!(watch_of(&menu.surface).shared.get(), "two clock frames");
+        let together = (0..50).any(|_| {
+            run_until(Duration::from_millis(100), || false);
+            window.changes_with(&menu)
+        });
+        assert!(together, "never in one clock frame");
         run_until(Duration::from_secs(1), || false);
         let shown = SHOWN.get();
         assert!(window.rests() && menu.rests(), "watched without end");
