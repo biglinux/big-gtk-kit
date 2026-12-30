@@ -213,6 +213,9 @@ mod tests {
     }
 
     fn start() {
+        if DRIVER.get().is_some() {
+            return;
+        }
         gtk::init().expect("a display");
         install();
         // The pointer leads to the driver from the first frame on.
@@ -426,8 +429,13 @@ mod tests {
 
         let menu = window.popup();
         assert!(menu.draws(10, Duration::from_secs(5)), "never drew");
+        let drawn = (window.drawn(), menu.drawn());
         window.change();
         menu.change();
+        assert!(run_until(Duration::from_secs(5), || {
+            window.drawn() > drawn.0 && menu.drawn() > drawn.1
+        }));
+        assert!(watch_of(&menu.surface).shared.get(), "two clock frames");
         run_until(Duration::from_secs(1), || false);
         let shown = SHOWN.get();
         assert!(window.rests() && menu.rests(), "watched without end");
