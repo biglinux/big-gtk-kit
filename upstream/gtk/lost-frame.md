@@ -35,5 +35,13 @@ of its own when the swap reports a failure, and the lost frame drawn whole after
 
 ## In our programs
 
-`src/lost_frame.rs` commits the surface when a frame has had no answer for two seconds,
-and has the next frame draw the whole window.
+`src/lost_frame.rs` looks at a surface two seconds after its last frame. The clock's
+timings say whether that frame was answered, except where a popup and its parent, which
+share the clock, drew in the same frame: one answer completes the timings for both. The
+surface is then asked to draw, which one that waits does not do. That one is committed
+once, and its next frame draws all of it.
+
+A window whose first frame was lost is not brought back: the commit has no buffer, and
+big-compositor answers no callback of a surface it does not show. Not tried: a change of
+buffer scale lost on a compositor without `wp_fractional_scale_manager_v1`, where that
+commit applies the new scale to the old buffer.

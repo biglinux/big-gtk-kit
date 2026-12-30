@@ -125,9 +125,10 @@ This turns on what needs no change at the call sites:
 - bringing back a window whose frame the graphics driver lost: NVIDIA's EGL,
   refused memory by the kernel, drops a frame and reports it shown, and GDK
   waits without end for the answer to it, so the window neither draws nor
-  follows a resize (`upstream/gtk/lost-frame.md`). A frame unanswered for two
-  seconds has its request sent again and the window drawn whole; a window that
-  draws wakes up for this once in two seconds at most, one at rest never.
+  follows a resize (`upstream/gtk/lost-frame.md`). A window or a menu that
+  stopped has its request sent again and is drawn whole, within five seconds;
+  the check wakes a program that draws once in two seconds at most, and ends
+  seconds after the last frame. A window whose first frame was lost stays out.
 
 ## Workarounds
 
