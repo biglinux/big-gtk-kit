@@ -4,7 +4,7 @@
 //! The widget in a real window: what it asks the presenter, and what it keeps.
 #![expect(clippy::expect_used, reason = "a failed fixture fails the test")]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use big_item_view::{
@@ -239,6 +239,36 @@ fn only_visible_items_are_asked() {
         "a splice of 5000 asked about {} items",
         presenter.asked.get()
     );
+    window.destroy();
+}
+
+/// The icons drawn are asked for again when the icon theme changes, and an answer that
+/// comes after the view forgot its icons, being hidden, is not kept for the next frame.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn icons_follow_theme() {
+    type Deliver = Box<dyn FnOnce(Result<gdk::Texture, gio::Icon>)>;
+    thread_local! {
+        static ASKED: RefCell<Vec<Deliver>> = const { RefCell::new(Vec::new()) };
+    }
+    let asked = |times| pump_until(|| ASKED.with_borrow(Vec::len) == times);
+    let (window, view, ..) = shown(3);
+    let settings = gtk::Settings::for_display(&view.display());
+    settings.set_gtk_icon_theme_name(Some("one-theme"));
+    pump();
+    view.set_icon_loader(|_, _, _, _, deliver| ASKED.with_borrow_mut(|asked| asked.push(deliver)));
+    view.set_visible(false);
+    view.set_visible(true);
+    assert!(asked(1), "asked for the icon of three items once");
+
+    view.set_visible(false);
+    let late = ASKED.with_borrow_mut(|asked| std::mem::replace(&mut asked[0], Box::new(|_| {})));
+    late(Err(gio::ThemedIcon::new("folder").upcast()));
+    view.set_visible(true);
+    assert!(asked(2), "asked again once shown");
+
+    settings.set_gtk_icon_theme_name(Some("other-theme"));
+    assert!(asked(3), "asked of the new theme");
     window.destroy();
 }
 

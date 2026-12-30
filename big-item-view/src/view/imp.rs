@@ -336,6 +336,15 @@ impl WidgetImpl for ItemView {
         self.icons.borrow_mut().clear();
     }
 
+    fn system_setting_changed(&self, setting: &gtk::SystemSetting) {
+        self.parent_system_setting_changed(setting);
+        if *setting == gtk::SystemSetting::IconTheme {
+            self.icons.borrow_mut().clear();
+            self.cache.borrow_mut().entries.clear();
+            self.obj().queue_draw();
+        }
+    }
+
     fn request_mode(&self) -> gtk::SizeRequestMode {
         match self.geometry.borrow().flow {
             Flow::RowMajor { .. } => gtk::SizeRequestMode::HeightForWidth,

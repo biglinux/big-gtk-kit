@@ -378,7 +378,11 @@ impl imp::ItemView {
     }
 
     fn icon_arrived(&self, key: IconKey, state: IconState) {
-        self.icons.borrow_mut().settle(key.clone(), state);
+        // One forgotten meanwhile, as when the icon theme changes, is asked for again by
+        // the next frame.
+        if self.icons.borrow().get(&key).is_some() {
+            self.icons.borrow_mut().settle(key.clone(), state);
+        }
         // Only the items drawing this icon are drawn again. The cache may be
         // borrowed when a cached icon answers at once, inside `item_node`;
         // that item picks the icon up itself.
