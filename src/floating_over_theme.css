@@ -17,8 +17,19 @@ popover.big-float > contents {
 
 /* Under the theme's own fill: a translucent tint needs a plate over a picture. */
 button.big-float:not(.suggested-action):not(.destructive-action):not(.opaque) {
-  color: var(--window-fg-color);
   background-color: color-mix(in srgb, var(--window-bg-color) var(--big-float-opacity, 92%), transparent);
+}
+
+/* This button's tint is its fill, so the plate is mixed into the tint. */
+button.big-float.destructive-action {
+  background-color: color-mix(in srgb, color-mix(in srgb, var(--destructive-bg-color) 15%, var(--window-bg-color)) var(--big-float-opacity, 92%), transparent);
+}
+button.big-float.destructive-action:hover {
+  background-color: color-mix(in srgb, color-mix(in srgb, var(--destructive-bg-color) 22%, var(--window-bg-color)) var(--big-float-opacity, 92%), transparent);
+}
+button.big-float.destructive-action:active,
+button.big-float.destructive-action:checked {
+  background-color: color-mix(in srgb, color-mix(in srgb, var(--destructive-bg-color) 30%, var(--window-bg-color)) var(--big-float-opacity, 92%), transparent);
 }
 
 @media (prefers-contrast: more) {
@@ -29,6 +40,10 @@ button.big-float:not(.suggested-action):not(.destructive-action):not(.opaque) {
 
   button.big-float:not(.suggested-action):not(.destructive-action):not(.opaque) {
     background-color: var(--window-bg-color);
+  }
+
+  button.big-float.destructive-action {
+    --big-float-opacity: 100%;
   }
 
   popover.big-float > contents {
