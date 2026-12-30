@@ -62,6 +62,7 @@ mod tests {
           box-shadow: inset 0 0 0 9px red;
         }
         headerbar button:not(.circular):not(.osd):focus-visible { outline: none; }
+        button.big-float { background-color: transparent; }
         popover > arrow, popover > contents { background-color: alpha(red, 0.5); }";
     const COLORS: &str = "window.float-probe {
         --window-bg-color: rgb(0, 0, 255);
@@ -118,6 +119,21 @@ mod tests {
                 "the full ink"
             );
             settings.set_gtk_interface_contrast(gtk::InterfaceContrast::NoPreference);
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn button_keeps_its_plate_over_a_theme() {
+        big_testkit::harness::require_gtk_test(|| {
+            crate::css::install(RELIEF, gtk::STYLE_PROVIDER_PRIORITY_USER);
+            let button = gtk::Button::builder()
+                .css_classes(["big-float"])
+                .width_request(120)
+                .height_request(40)
+                .build();
+            let window = shown(&button);
+            assert_eq!(pixel(&button, 60, 20), [0, 0, 255, 255]);
             window.destroy();
         });
     }

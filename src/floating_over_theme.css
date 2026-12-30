@@ -15,10 +15,20 @@ popover.big-float > contents {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
 }
 
+/* Under the theme's own fill: a translucent tint needs a plate over a picture. */
+button.big-float:not(.suggested-action):not(.destructive-action):not(.opaque) {
+  color: var(--window-fg-color);
+  background-color: color-mix(in srgb, var(--window-bg-color) var(--big-float-opacity, 92%), transparent);
+}
+
 @media (prefers-contrast: more) {
   popover.big-float > arrow,
   popover.big-float > contents {
     background-color: var(--popover-bg-color);
+  }
+
+  button.big-float:not(.suggested-action):not(.destructive-action):not(.opaque) {
+    background-color: var(--window-bg-color);
   }
 
   popover.big-float > contents {
