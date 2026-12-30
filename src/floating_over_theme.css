@@ -46,6 +46,11 @@ button.big-float.destructive-action:checked {
     --big-float-opacity: 100%;
   }
 
+  /* A theme may draw the focus as a shadow. */
+  button.big-float:not(:focus-visible) {
+    box-shadow: inset 0 0 0 2px currentColor;
+  }
+
   popover.big-float > contents {
     box-shadow: inset 0 0 0 2px currentColor;
   }
