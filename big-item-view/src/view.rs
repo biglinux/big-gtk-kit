@@ -35,9 +35,24 @@ pub(crate) enum Pending {
     Clear(u32),
     /// The second press of a double click on the empty part of a row.
     Open(u32),
-    /// Something on the item (its tick, an expander, a cell, an item control)
-    /// took the press: the release does nothing more, whatever that changed.
-    Taken,
+    /// The press is this part's, and so is the release, whatever changed
+    /// between them.
+    Part(Part),
+}
+
+/// A part of an item that takes a press for itself; the press then neither
+/// selects nor opens the item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// A tree row's expander.
+    Expander,
+    Cell {
+        column: u32,
+        value: u32,
+    },
+    Tick,
+    /// An [`crate::ItemControl`], by its id.
+    Control(u32),
 }
 
 /// An item's place and words, for what is asked of it besides drawing it.
@@ -117,7 +132,7 @@ impl Pending {
                 at(old).map(|position| Self::Range(position, unselect_rest))
             }
             Self::Clear(old) => at(old).map(Self::Clear),
-            Self::Taken => Some(self),
+            Self::Part(_) => Some(self),
         }
     }
 }
@@ -216,7 +231,7 @@ impl ItemView {
     /// selecting, and a band from empty space adds what it meets. A click does
     /// not activate, Enter does, and every item shows its
     /// [`TickMode::Selection`] tick. With [`TickMode::Check`] Space is the
-    /// selection's, so an item's own check answers to a press on it alone.
+    /// selection's, so an item's own check answers to a click on it alone.
     pub fn set_toggle_selection(&self, toggle: bool) {
         if self.imp().toggle_selection.replace(toggle) != toggle {
             self.queue_draw();
@@ -934,9 +949,10 @@ impl ItemView {
         )
     }
 
-    /// Run `f` on a press on a [`crate::ColumnShows::Stars`] or
-    /// [`crate::ColumnShows::Button`] cell: the item's position, the column's
-    /// id, and the star pressed (1 to 5; 0 for a button).
+    /// Run `f` on a click on a [`crate::ColumnShows::Stars`],
+    /// [`crate::ColumnShows::Button`] or [`crate::ColumnShows::CellButton`]
+    /// cell: the item's position, the column's id, and the star clicked (1 to
+    /// 5; 0 for a button).
     pub fn connect_cell_pressed<F: Fn(&Self, u32, u32, u32) + 'static>(
         &self,
         f: F,
@@ -950,7 +966,7 @@ impl ItemView {
         )
     }
 
-    /// Run `f` on a press on an [`ItemControl`], by pointer or by assistive
+    /// Run `f` on a click on an [`ItemControl`], by pointer or by assistive
     /// technology: the item's position and the control's id.
     pub fn connect_control_pressed<F: Fn(&Self, u32, u32) + 'static>(
         &self,
@@ -963,7 +979,7 @@ impl ItemView {
         )
     }
 
-    /// Run `f` when an item's own check is pressed ([`crate::TickMode::Check`]).
+    /// Run `f` when an item's own check is clicked ([`crate::TickMode::Check`]).
     pub fn connect_check_toggled<F: Fn(&Self, u32) + 'static>(
         &self,
         f: F,

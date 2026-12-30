@@ -34,6 +34,8 @@ pub(crate) struct State {
     pub(crate) toggling: bool,
     /// In a tree: the row's depth, and whether it is expanded when it can be.
     pub(crate) tree: Option<(u16, Option<bool>)>,
+    /// The id of the item control being pressed.
+    pub(crate) pressed: Option<u32>,
 }
 
 /// The picture, resolved for drawing.
@@ -602,6 +604,12 @@ pub(crate) fn control_boxes(
         }
         spot
     })
+}
+
+/// What takes a press for the control drawn at `spot`: its disc's square and
+/// half the room between two controls on every side.
+pub(crate) fn control_target(spot: &graphene::Rect) -> graphene::Rect {
+    spot.inset_r(-CONTROL_GAP / 2.0, -CONTROL_GAP / 2.0)
 }
 
 /// Whether an item in `state` shows `control`, which is also whether a press
@@ -1372,6 +1380,9 @@ pub(crate) fn drag_count(
     snapshot.restore();
 }
 
+/// How much of a control's own ink tints its disc while it is pressed.
+const PRESS_FILL: f32 = 0.16;
+
 fn draw_control(
     snapshot: &gtk::Snapshot,
     item: &Item<'_>,
@@ -1391,8 +1402,14 @@ fn draw_control(
         snapshot.append_color(&item.palette.get(bg), spot);
         snapshot.pop();
     }
+    let ink = item.palette.get(fg);
+    if item.state.pressed == Some(control.id) {
+        snapshot.push_rounded_clip(&rounded(spot, spot.width() / 2.0));
+        snapshot.append_color(&ink.with_alpha(ink.alpha() * PRESS_FILL), spot);
+        snapshot.pop();
+    }
     let icon = fitted((CONTROL_ICON, CONTROL_ICON), spot);
-    symbolic_at(snapshot, item, &control.icon, &icon, item.palette.get(fg));
+    symbolic_at(snapshot, item, &control.icon, &icon, ink);
 }
 
 /// A symbolic icon filling `spot`, in `color`.

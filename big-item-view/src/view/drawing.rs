@@ -15,7 +15,7 @@ use crate::icons::{Asked, IconKey, IconPicture, Icons};
 use crate::layout;
 use crate::{IconFrame, IconSource, ItemContent};
 
-use super::{HEADING_BELOW, Under, imp, tree_of};
+use super::{HEADING_BELOW, Part, Pending, Under, imp, tree_of};
 
 /// Past this many items the drawing cache starts evicting the least recently
 /// drawn; a screenful is a few hundred.
@@ -107,8 +107,25 @@ impl imp::ItemView {
     pub(crate) fn state_of(&self, position: u32) -> draw::State {
         let obj = self.obj();
         let focused = obj.has_focus();
+        let item = self.model().and_then(|model| model.item(position));
+        let (hovered, pressed) = match self.pending.get() {
+            // The pointer counts as on the item of a held part, wherever it
+            // goes.
+            Some(Pending::Part(part)) => {
+                let held = item.is_some() && *self.press_item.borrow() == item;
+                let control = match part {
+                    Part::Control(id) if held => Some(id),
+                    _ => None,
+                };
+                (held, control)
+            }
+            _ => {
+                let under = self.under.get().map(Under::position);
+                (under == Some(position), None)
+            }
+        };
         draw::State {
-            hovered: self.under.get().map(Under::position) == Some(position),
+            hovered,
             selected: self
                 .model()
                 .is_some_and(|model| model.is_selected(position)),
@@ -125,10 +142,8 @@ impl imp::ItemView {
                 .as_ref()
                 .is_some_and(|(edited, _, _)| edited.get() == Some(position)),
             toggling: self.toggle_selection.get(),
-            tree: self
-                .model()
-                .and_then(|model| model.item(position))
-                .and_then(|item| tree_of(&item)),
+            tree: item.as_ref().and_then(tree_of),
+            pressed,
         }
     }
 
