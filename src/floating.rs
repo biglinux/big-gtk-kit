@@ -62,7 +62,7 @@ mod tests {
           box-shadow: inset 0 0 0 9px red;
         }
         headerbar button:not(.circular):not(.osd):focus-visible { outline: none; }
-        button.big-float { background-color: transparent; color: rgb(255, 255, 0); }
+        button.big-float { background-color: transparent; box-shadow: none; color: rgb(255, 255, 0); }
         popover > arrow, popover > contents { background-color: alpha(red, 0.5); }";
     const COLORS: &str = "window.float-probe {
         --window-bg-color: rgb(0, 0, 255);
@@ -154,6 +154,15 @@ mod tests {
                 }),
                 "a stronger tint"
             );
+            let settings = gtk::Settings::default().expect("a display");
+            settings.set_gtk_interface_contrast(gtk::InterfaceContrast::More);
+            for button in [&plain, &destructive] {
+                assert!(
+                    big_testkit::harness::pump_until(|| pixel(button, 60, 1) == [255, 255, 0, 255]),
+                    "an edge in the theme's ink"
+                );
+            }
+            settings.set_gtk_interface_contrast(gtk::InterfaceContrast::NoPreference);
             window.destroy();
         });
     }
