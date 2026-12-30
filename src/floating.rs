@@ -62,11 +62,12 @@ mod tests {
           box-shadow: inset 0 0 0 9px red;
         }
         headerbar button:not(.circular):not(.osd):focus-visible { outline: none; }
-        button.big-float { background-color: transparent; }
+        button.big-float { background-color: transparent; color: rgb(255, 255, 0); }
         popover > arrow, popover > contents { background-color: alpha(red, 0.5); }";
     const COLORS: &str = "window.float-probe {
         --window-bg-color: rgb(0, 0, 255);
         --window-fg-color: rgb(0, 255, 0);
+        --destructive-bg-color: rgb(255, 0, 0);
         --popover-bg-color: rgb(0, 0, 200);
         --big-float-opacity: 100%;
     }";
@@ -127,13 +128,32 @@ mod tests {
     fn button_keeps_its_plate_over_a_theme() {
         big_testkit::harness::require_gtk_test(|| {
             crate::css::install(RELIEF, gtk::STYLE_PROVIDER_PRIORITY_USER);
-            let button = gtk::Button::builder()
-                .css_classes(["big-float"])
-                .width_request(120)
-                .height_request(40)
-                .build();
-            let window = shown(&button);
-            assert_eq!(pixel(&button, 60, 20), [0, 0, 255, 255]);
+            let plain = gtk::ToggleButton::new();
+            let destructive = gtk::ToggleButton::new();
+            destructive.add_css_class("destructive-action");
+            let both = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            for button in [&plain, &destructive] {
+                button.add_css_class("big-float");
+                button.set_size_request(120, 40);
+                both.append(button);
+            }
+            let window = shown(&both);
+            assert_eq!(pixel(&plain, 60, 20), [0, 0, 255, 255]);
+            assert_eq!(
+                plain.color(),
+                gtk::gdk::RGBA::new(1.0, 1.0, 0.0, 1.0),
+                "the theme's ink"
+            );
+            let resting = pixel(&destructive, 60, 20);
+            assert_eq!(resting[3], 255, "nothing behind shows through");
+            destructive.set_active(true);
+            assert!(
+                big_testkit::harness::pump_until(|| {
+                    let checked = pixel(&destructive, 60, 20);
+                    checked[3] == 255 && checked[0] > resting[0]
+                }),
+                "a stronger tint"
+            );
             window.destroy();
         });
     }
