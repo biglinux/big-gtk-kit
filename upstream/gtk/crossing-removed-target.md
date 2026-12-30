@@ -7,15 +7,18 @@ left out of the tree. The same in a `GtkEventControllerMotion` handler reads a n
 pointer.
 
 `synthesize_focus_change_events()` (`gtk/gtkwindow.c`) tells every widget from the old
-focus up that the focus left, then walks from the old focus to the common ancestor
-again, twice, to fill `new_descendent` and `old_descendent`:
+focus up that the focus left, then every widget down to the new focus that it came. In
+each of the two loops the common ancestor is told with another walk up the live tree:
+from the new focus while the focus leaves, to fill `new_descendent`, and from the old
+focus while it comes, to fill `old_descendent`:
 
 ```c
 for (w = old_focus; w != ancestor; w = gtk_widget_get_parent (w))
 ```
 
-Once a handler has removed the old focus, or a parent of it below the ancestor, the
-walk goes past the top of the removed tree and `ancestor` never comes.
+Once a handler has removed the widget such a walk starts from, or a parent of it below
+the ancestor, the walk goes past the top of the removed tree and `ancestor` never comes.
+Removing the old focus stops the second loop; removing the new one, the first.
 `gtk_synthesize_crossing_events()` (`gtk/gtkmain.c` in 4.24, `gtk/gtkevents.c` on
 main) has the same two loops with `_gtk_widget_get_parent()`, which does not check its
 argument. Both are the same in 4.24.2 and on main 5507fb5481.
