@@ -132,11 +132,11 @@ struct ThemedImage {
 }
 
 impl ThemedImage {
-    /// The image, while it still shows what it was given.
-    fn unchanged(&self) -> Option<gtk::Image> {
+    /// The image and what it was given, while it still shows that.
+    fn unchanged(&self) -> Option<(gtk::Image, glib::Object)> {
         let image = self.image.upgrade()?;
         let given = self.given.upgrade()?;
-        (shown_by(&image).as_ref() == Some(&given)).then_some(image)
+        (shown_by(&image).as_ref() == Some(&given)).then_some((image, given))
     }
 }
 
@@ -200,8 +200,8 @@ fn resolve(display: &gdk::Display, gicon: &gio::Icon, size: i32, scale: i32) -> 
             STAMPED.with(|memo| memo.borrow_mut().values_mut().for_each(|key| *key = None));
             THEME_CHANGES.set(THEME_CHANGES.get().wrapping_add(1));
             for entry in THEMED.take().shown.into_values() {
-                if let Some(image) = entry.unchanged() {
-                    set_gicon(&image, &entry.gicon);
+                if let Some((image, given)) = entry.unchanged() {
+                    replace_with_gicon(&image, given, &entry.gicon);
                 }
             }
         });
@@ -365,12 +365,18 @@ pub fn set_icon_file(image: &gtk::Image, path: &Path) {
 /// the file was asked for before and its picture is still in memory. GTK draws
 /// what [`gicon_texture`] leaves to it. An answer that arrives after the image
 /// was set again, as a recycled list row is, is dropped. An image still showing the icon
-/// when the icon theme changes takes the new theme's.
+/// when the icon theme changes takes the new theme's, and keeps this one until it comes.
 pub fn set_gicon(image: &gtk::Image, gicon: &gio::Icon) {
     let size = image.pixel_size().max(16);
+    let blank = gdk::Paintable::new_empty(size, size);
+    image.set_paintable(Some(&blank));
+    replace_with_gicon(image, blank.upcast(), gicon);
+}
+
+/// Set `image` from `gicon` once its picture comes, if it still shows `shown` then.
+fn replace_with_gicon(image: &gtk::Image, shown: glib::Object, gicon: &gio::Icon) {
+    let size = image.pixel_size().max(16);
     let scale = image.scale_factor().max(1);
-    let asked = gdk::Paintable::new_empty(size, size);
-    image.set_paintable(Some(&asked));
     let weak = image.downgrade();
     let theme_changes = THEME_CHANGES.get();
     let wanted = gicon.clone();
@@ -378,11 +384,11 @@ pub fn set_gicon(image: &gtk::Image, gicon: &gio::Icon) {
         let Some(image) = weak.upgrade() else {
             return;
         };
-        if image.paintable().as_ref() != Some(&asked) {
+        if shown_by(&image).as_ref() != Some(&shown) {
             return;
         }
         if THEME_CHANGES.get() != theme_changes {
-            set_gicon(&image, &wanted);
+            replace_with_gicon(&image, shown, &wanted);
             return;
         }
         match answer {
@@ -1052,6 +1058,8 @@ fn prune_disk_cache(directory: &Path, now: SystemTime) {
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use super::*;
 
     /// A folder of its own under the temporary directory, for icon files.
@@ -1157,8 +1165,19 @@ mod tests {
             assert!(shows(&kept, 200));
             assert_eq!(THEMED.with_borrow(|themed| themed.shown.len()), 2);
             replaced.set_icon_name(Some("edit-find-symbolic"));
+            let blank = Rc::new(Cell::new(false));
+            kept.connect_paintable_notify(glib::clone!(
+                #[strong]
+                blank,
+                move |image| {
+                    blank.set(
+                        blank.get() || image.paintable().and_downcast::<gdk::Texture>().is_none(),
+                    );
+                }
+            ));
             settings.set_gtk_icon_theme_name(Some("dark-theme"));
             assert!(shows(&kept, 60), "the old theme's icon stayed");
+            assert!(!blank.get(), "blank until the new theme's icon came");
             assert_eq!(
                 replaced.icon_name().as_deref(),
                 Some("edit-find-symbolic"),

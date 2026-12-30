@@ -14,11 +14,9 @@ use std::collections::HashMap;
 use gtk::prelude::*;
 use gtk::{gdk, gio};
 
-/// Where one icon is at.
+/// What an icon is drawn as.
 #[derive(Clone)]
-pub(crate) enum IconState {
-    /// Asked for; a texture or a paintable arrives later, with this [`Asked`].
-    Pending(Asked),
+pub(crate) enum IconPicture {
     /// A picture of the icon at the size asked.
     Texture(gdk::Texture),
     /// A symbolic icon, or the icon the loader names in its place: drawn by GTK.
@@ -37,9 +35,16 @@ pub(crate) type IconKey = (String, i32, i32);
 /// the loader's own caches.
 const MAX_ICONS: usize = 2048;
 
+struct Icon {
+    /// The last request; `None` once the icon theme changed.
+    asked: Option<Asked>,
+    /// What the last answer brought, drawn while a newer one is waited for.
+    picture: Option<IconPicture>,
+}
+
 #[derive(Default)]
 pub(crate) struct Icons {
-    states: HashMap<IconKey, IconState>,
+    icons: HashMap<IconKey, Icon>,
     asked: u64,
 }
 
@@ -49,36 +54,53 @@ impl Icons {
         (name, size, scale)
     }
 
-    pub(crate) fn get(&self, key: &IconKey) -> Option<IconState> {
-        self.states.get(key).cloned()
+    pub(crate) fn picture(&self, key: &IconKey) -> Option<IconPicture> {
+        self.icons.get(key)?.picture.clone()
     }
 
     /// Note that `key` has been asked for, unless it already was.
-    pub(crate) fn begin(&mut self, key: IconKey) -> Option<Asked> {
-        if self.states.contains_key(&key) {
-            return None;
-        }
-        if self.states.len() >= MAX_ICONS {
-            self.states.clear();
+    pub(crate) fn begin(&mut self, key: &IconKey) -> Option<Asked> {
+        let asked = Asked(self.asked + 1);
+        if let Some(icon) = self.icons.get_mut(key) {
+            if icon.asked.is_some() {
+                return None;
+            }
+            icon.asked = Some(asked);
+        } else {
+            if self.icons.len() >= MAX_ICONS {
+                self.icons.clear();
+            }
+            let icon = Icon {
+                asked: Some(asked),
+                picture: None,
+            };
+            self.icons.insert(key.clone(), icon);
         }
         self.asked += 1;
-        let asked = Asked(self.asked);
-        self.states.insert(key, IconState::Pending(asked));
         Some(asked)
     }
 
-    /// Keep what `asked` brought for `key`, unless the icon was forgotten meanwhile, and
-    /// maybe asked for again.
-    pub(crate) fn settle(&mut self, key: &IconKey, asked: Asked, answer: IconState) {
-        if let Some(state) = self.states.get_mut(key)
-            && matches!(state, IconState::Pending(awaited) if *awaited == asked)
-        {
-            *state = answer;
+    /// Keep the `picture` that `asked` brought for `key`, unless the icon was forgotten
+    /// or asked for again meanwhile. Whether the items showing it are to be drawn again:
+    /// with a newer request, its own answer does that.
+    pub(crate) fn settle(&mut self, key: &IconKey, asked: Asked, picture: IconPicture) -> bool {
+        let Some(icon) = self.icons.get_mut(key) else {
+            return true;
+        };
+        if icon.asked != Some(asked) {
+            return icon.asked.is_none();
         }
+        icon.picture = Some(picture);
+        true
+    }
+
+    /// Have every icon asked for again, and drawn as it was until the answer.
+    pub(crate) fn renew(&mut self) {
+        self.icons.values_mut().for_each(|icon| icon.asked = None);
     }
 
     pub(crate) fn clear(&mut self) {
-        self.states.clear();
+        self.icons.clear();
     }
 }
 
@@ -125,22 +147,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn answer_from_before_a_clear_is_refused() {
-        let texture = |width| {
+    fn answer_to_an_older_request_refused() {
+        let picture = |width| {
             let pixels = gtk::glib::Bytes::from_static(&[0; 8]);
             let format = gdk::MemoryFormat::R8g8b8a8Premultiplied;
-            IconState::Texture(gdk::MemoryTexture::new(width, 1, format, &pixels, 8).upcast())
+            IconPicture::Texture(gdk::MemoryTexture::new(width, 1, format, &pixels, 8).upcast())
+        };
+        let shown = |icons: &Icons, key| match icons.picture(key) {
+            Some(IconPicture::Texture(texture)) => texture.width(),
+            _ => 0,
         };
         let key = ("folder".to_owned(), 32, 1);
         let mut icons = Icons::default();
-        let old = icons.begin(key.clone()).expect("not asked for yet");
-        assert_eq!(icons.begin(key.clone()), None);
+        let first = icons.begin(&key).expect("not asked for yet");
+        assert_eq!(icons.begin(&key), None);
         icons.clear();
-        let new = icons.begin(key.clone()).expect("forgotten");
-        icons.settle(&key, old, texture(1));
-        assert!(matches!(icons.get(&key), Some(IconState::Pending(asked)) if asked == new));
-        icons.settle(&key, new, texture(2));
-        icons.settle(&key, old, texture(1));
-        assert!(matches!(icons.get(&key), Some(IconState::Texture(shown)) if shown.width() == 2));
+        assert!(
+            icons.settle(&key, first, picture(1)),
+            "asked for by a frame"
+        );
+        assert_eq!(shown(&icons, &key), 0);
+
+        let second = icons.begin(&key).expect("forgotten");
+        assert!(!icons.settle(&key, first, picture(1)));
+        assert!(icons.settle(&key, second, picture(2)));
+        icons.renew();
+        let third = icons.begin(&key).expect("of the new theme");
+        assert_eq!(
+            shown(&icons, &key),
+            2,
+            "blank while the new one is waited for"
+        );
+        assert!(icons.settle(&key, third, picture(1)));
+        assert_eq!(shown(&icons, &key), 1);
     }
 }

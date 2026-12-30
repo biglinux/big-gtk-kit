@@ -339,7 +339,7 @@ impl WidgetImpl for ItemView {
     fn system_setting_changed(&self, setting: &gtk::SystemSetting) {
         self.parent_system_setting_changed(setting);
         if *setting == gtk::SystemSetting::IconTheme {
-            self.icons.borrow_mut().clear();
+            self.icons.borrow_mut().renew();
             self.cache.borrow_mut().entries.clear();
             self.obj().queue_draw();
         }

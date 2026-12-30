@@ -11,7 +11,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, pango};
 
 use crate::draw;
-use crate::icons::{Asked, IconKey, IconState, Icons};
+use crate::icons::{Asked, IconKey, IconPicture, Icons};
 use crate::layout;
 use crate::{IconFrame, IconSource, ItemContent};
 
@@ -214,7 +214,7 @@ impl imp::ItemView {
         let obj = self.obj();
         let scale = obj.scale_factor().max(1);
         let icon_size = self.geometry.borrow().icon_size;
-        let (icon_key, icon_state) = match &icon_source {
+        let (icon_key, icon_picture) = match &icon_source {
             IconSource::Gicon(gicon) => {
                 let key = Icons::key(gicon, icon_size, scale);
                 (Some(key.clone()), self.icon(gicon, key))
@@ -271,10 +271,10 @@ impl imp::ItemView {
                 .collect();
             entry.layouts_for = layouts_for;
         }
-        let picture = match (&entry.content.icon, &icon_state) {
+        let picture = match (&entry.content.icon, &icon_picture) {
             (IconSource::Texture(texture), _) => draw::Picture::Texture(texture),
-            (_, Some(IconState::Texture(texture))) => draw::Picture::Texture(texture),
-            (_, Some(IconState::Paintable(paintable))) => draw::Picture::Paintable(paintable),
+            (_, Some(IconPicture::Texture(texture))) => draw::Picture::Texture(texture),
+            (_, Some(IconPicture::Paintable(paintable))) => draw::Picture::Paintable(paintable),
             (IconSource::Gicon(_), _) => draw::Picture::Placeholder,
             (IconSource::None, _)
                 if matches!(entry.content.frame, IconFrame::Cover | IconFrame::Fill) =>
@@ -317,12 +317,16 @@ impl imp::ItemView {
         node
     }
 
-    /// What is known of `gicon` at this size, asking for it the first time.
-    fn icon(&self, gicon: &gtk::gio::Icon, key: IconKey) -> Option<IconState> {
-        if let Some(state) = self.icons.borrow().get(&key) {
-            return Some(state);
+    /// The picture of `gicon` at this size, asked for where it was not yet.
+    fn icon(&self, gicon: &gtk::gio::Icon, key: IconKey) -> Option<IconPicture> {
+        let asked = self.icons.borrow_mut().begin(&key);
+        if let Some(asked) = asked {
+            self.ask_icon(gicon, &key, asked);
         }
-        let asked = self.icons.borrow_mut().begin(key.clone())?;
+        self.icons.borrow().picture(&key)
+    }
+
+    fn ask_icon(&self, gicon: &gtk::gio::Icon, key: &IconKey, asked: Asked) {
         let obj = self.obj();
         let (size, scale) = (key.1, key.2);
         let view = obj.downgrade();
@@ -331,9 +335,9 @@ impl imp::ItemView {
             let Some(view) = view.upgrade() else {
                 return;
             };
-            let state = match answer {
-                Ok(texture) => IconState::Texture(texture),
-                Err(icon) => IconState::Paintable(crate::icons::paintable(
+            let picture = match answer {
+                Ok(texture) => IconPicture::Texture(texture),
+                Err(icon) => IconPicture::Paintable(crate::icons::paintable(
                     &view.display(),
                     &icon,
                     size,
@@ -341,13 +345,12 @@ impl imp::ItemView {
                     view.direction() == gtk::TextDirection::Rtl,
                 )),
             };
-            view.imp().icon_arrived(&wanted, asked, state);
+            view.imp().icon_arrived(&wanted, asked, picture);
         };
         match self.icon_loader.get() {
             Some(load) => load(&obj.display(), gicon, size, scale, Box::new(deliver)),
             None => deliver(Err(gicon.clone())),
         }
-        self.icons.borrow().get(&key)
     }
 
     /// Read what `item` showed when last drawn; `None` for an item not
@@ -375,10 +378,10 @@ impl imp::ItemView {
             .clone()
     }
 
-    fn icon_arrived(&self, key: &IconKey, asked: Asked, state: IconState) {
-        // One forgotten meanwhile, as when the icon theme changes, is asked for again by
-        // the next frame.
-        self.icons.borrow_mut().settle(key, asked, state);
+    fn icon_arrived(&self, key: &IconKey, asked: Asked, picture: IconPicture) {
+        if !self.icons.borrow_mut().settle(key, asked, picture) {
+            return;
+        }
         // Only the items drawing this icon are drawn again. The cache may be
         // borrowed when a cached icon answers at once, inside `item_node`;
         // that item picks the icon up itself.
