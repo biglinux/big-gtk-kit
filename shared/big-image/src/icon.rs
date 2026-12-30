@@ -391,11 +391,18 @@ fn replace_with_gicon(image: &gtk::Image, shown: glib::Object, gicon: &gio::Icon
             replace_with_gicon(&image, shown, &wanted);
             return;
         }
-        match answer {
-            Ok(texture) => image.set_paintable(Some(&texture)),
-            Err(icon) => image.set_from_gicon(&icon),
-        }
-        if !wanted.is::<gio::FileIcon>() {
+        let given: glib::Object = match answer {
+            Ok(texture) => {
+                image.set_paintable(Some(&texture));
+                texture.upcast()
+            }
+            Err(icon) => {
+                image.set_from_gicon(&icon);
+                icon.upcast()
+            }
+        };
+        // Whoever watches the image may have set it again from its notification.
+        if !wanted.is::<gio::FileIcon>() && shown_by(&image).as_ref() == Some(&given) {
             THEMED.with(|themed| themed.borrow_mut().note(&image, &wanted));
         }
     });
@@ -1163,6 +1170,14 @@ mod tests {
             });
             set_gicon(&kept, &folder);
             assert!(shows(&kept, 200));
+            let turned = gtk::Image::builder().pixel_size(32).build();
+            turned.connect_paintable_notify(|image| {
+                if image.paintable().and_downcast::<gdk::Texture>().is_some() {
+                    image.set_from_gicon(&gio::ThemedIcon::new("edit-find-symbolic"));
+                }
+            });
+            set_gicon(&turned, &folder);
+            assert!(turned.gicon().is_some(), "set again as its picture came");
             assert_eq!(THEMED.with_borrow(|themed| themed.shown.len()), 2);
             replaced.set_icon_name(Some("edit-find-symbolic"));
             let blank = Rc::new(Cell::new(false));
