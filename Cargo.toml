@@ -77,8 +77,11 @@ cairo-rs = { version = "0.22", features = ["pdf"] }
 futures-channel = "0.3"
 log = { version = "0.4", features = ["std"] }
 
-# The file dialog's portal request: a window handle exported over Wayland.
+# The file dialog's portal request, a window handle exported over Wayland, and the
+# surface of a window whose frame was lost, committed by a function of the libwayland
+# GDK loaded.
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
 gdk4-wayland = { version = "0.11", features = ["v4_12"] }
 
 [dev-dependencies]

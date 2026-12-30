@@ -270,6 +270,7 @@ dependencies = [
  "gdk4-wayland",
  "gtk4",
  "libadwaita",
+ "libc",
  "log",
 ]
 

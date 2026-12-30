@@ -26,6 +26,7 @@ mod font_dialog;
 pub mod hover_card;
 pub mod immersion;
 pub mod list;
+mod lost_frame;
 pub mod menu;
 pub mod notice;
 pub mod painted_side;
@@ -53,10 +54,11 @@ use gtk::prelude::*;
 
 /// Turn on what every program gets without changing a call site: the
 /// tooltip card, the closing-dialog focus fix, a removed widget kept until the
-/// focus has left it, the popup-parent release, the Cairo window shadows,
-/// switches that turn while their window is not drawn, the whole outline of a
-/// card that scrolls, Enter on a font of the font dialog and one popover with
-/// the pointer's grab at a time.
+/// focus has left it, the popup-parent release, a frame the graphics driver
+/// refused shown again, the Cairo window shadows, switches that turn while
+/// their window is not drawn, the whole outline of a card that scrolls, Enter
+/// on a font of the font dialog and one popover with the pointer's grab at a
+/// time.
 ///
 /// Call once, after GTK and libadwaita are initialized (an application's
 /// `startup`). Idempotent.
@@ -65,6 +67,7 @@ pub fn install() {
     dialog::install();
     focus::install();
     surface::install();
+    lost_frame::install();
     shadow::install();
     switch::install();
     list::install();
