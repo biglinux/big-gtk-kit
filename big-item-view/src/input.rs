@@ -150,9 +150,7 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
     let geometry = imp.geometry.borrow();
     let shown = match geometry.tick {
         TickMode::None => false,
-        TickMode::Selection => {
-            imp.under.get() == Some(Under::Item(position)) || imp.toggle_selection.get()
-        }
+        TickMode::Selection => crate::draw::selection_tick_shown(imp.state_of(position)),
         TickMode::Check => true,
     };
     let Some(rect) = view.item_rect(position) else {
@@ -224,7 +222,7 @@ pub(crate) fn row_control_at(view: &ItemView, position: u32, x: f64, y: f64) -> 
             crate::draw::star_at(&geometry, column, span, size.1, point.x(), rtl)?
         }
         crate::ColumnShows::Button(_)
-            if imp.drawn(&item, |content| content.hides_button) == Some(true) =>
+            if imp.read_content(position, &item, |content| content.hides_button) == Some(true) =>
         {
             return None;
         }
@@ -249,6 +247,27 @@ fn part_at(view: &ItemView, position: u32, x: f64, y: f64) -> Option<Part> {
     row_control_at(view, position, x, y)
         .or_else(|| on_tick(view, position, x, y).then_some(Part::Tick))
         .or_else(|| item_control_at(view, position, x, y).map(|(id, _)| Part::Control(id)))
+}
+
+/// Whether the item at `position` still shows `part`, the one a press took, at
+/// `(x, y)` in view coordinates. Asked of that part alone: while it is held, its item
+/// also shows what only the pointer brings, which may reach over it.
+fn shows_part(view: &ItemView, position: u32, part: Part, x: f64, y: f64) -> bool {
+    match part {
+        Part::Tick => on_tick(view, position, x, y),
+        Part::Control(id) => {
+            let state = view.imp().state_of(position);
+            let point = graphene::Point::new(x as f32, y as f32);
+            view.find_control(position, |control, spot| {
+                (control.id == id
+                    && crate::draw::control_shown(control, state)
+                    && crate::draw::control_target(&spot).contains_point(&point))
+                .then_some(())
+            })
+            .is_some()
+        }
+        Part::Expander | Part::Cell { .. } => row_control_at(view, position, x, y) == Some(part),
+    }
 }
 
 fn install_click(view: &ItemView) {
@@ -428,24 +447,31 @@ fn press_empty_part(view: &ItemView, position: u32, opens: bool, (ctrl, shift): 
 }
 
 /// The release of the press that `part` of an item took, which acts while that
-/// item is still where it was pressed. One that slid to `slid_to` acts only over
-/// the same part, so sliding off it takes the press back.
+/// item still shows it where it was pressed. One that slid to `slid_to` acts only
+/// over the same part, so sliding off it takes the press back.
 fn release_part(view: &ItemView, part: Part, slid_to: Option<(f64, f64)>) {
     let imp = view.imp();
-    imp.pending.set(None);
-    view.queue_draw();
-    let pressed = imp.press_item.take();
+    let pressed = imp.press_item.borrow().clone();
     let (x, y) = slid_to.unwrap_or(imp.press_point.get());
     // A row just refreshed has no drawing to tell its empty part by.
     let under = view.under(x, y).map(Under::position);
-    let Some(position) = under.filter(|position| {
-        pressed.is_some() && view.model().and_then(|model| model.item(*position)) == pressed
-    }) else {
+    let released_on = under.filter(|position| {
+        pressed.is_some()
+            && view.model().and_then(|model| model.item(*position)) == pressed
+            && if slid_to.is_some() {
+                part_at(view, *position, x, y) == Some(part)
+            } else {
+                shows_part(view, *position, part, x, y)
+            }
+    });
+    // Cleared only now: what shows under the pointer alone counts as shown while its
+    // press is pending.
+    imp.pending.set(None);
+    imp.press_item.take();
+    view.queue_draw();
+    let Some(position) = released_on else {
         return;
     };
-    if slid_to.is_some() && part_at(view, position, x, y) != Some(part) {
-        return;
-    }
     match part {
         Part::Expander => {
             if let Some(row) = pressed.and_downcast::<gtk::TreeListRow>() {

@@ -354,18 +354,21 @@ impl imp::ItemView {
         }
     }
 
-    /// Read what `item` showed when last drawn; `None` for an item not
-    /// drawn, which is never pressed.
-    pub(crate) fn drawn<R>(
+    /// Read what `item` at `position` shows: what was last drawn, or the
+    /// presenter's word for one that has no drawing.
+    pub(crate) fn read_content<R>(
         &self,
+        position: u32,
         item: &glib::Object,
         read: impl FnOnce(&ItemContent) -> R,
     ) -> Option<R> {
-        self.cache
-            .borrow()
-            .entries
-            .get(&(item.as_ptr() as usize))
-            .map(|entry| read(&entry.content))
+        if let Some(entry) = self.cache.borrow().entries.get(&(item.as_ptr() as usize)) {
+            return Some(read(&entry.content));
+        }
+        let presenter = self.presenter.borrow().clone()?;
+        let mut content = ItemContent::default();
+        presenter.content(position, &crate::view::presented(item), &mut content);
+        Some(read(&content))
     }
 
     /// The words of the column `index`, `width` wide, of `item` at `position`: the
@@ -382,11 +385,10 @@ impl imp::ItemView {
         if let Some(entry) = self.cache.borrow().entries.get(&(item.as_ptr() as usize)) {
             return entry.cells.get(index)?.clone();
         }
-        let presenter = self.presenter.borrow().clone()?;
-        let mut content = ItemContent::default();
-        presenter.content(position, &crate::view::presented(item), &mut content);
         let column = geometry.columns.get(index)?;
-        draw::column_words(&self.font_contexts().0, geometry, column, &content, width)
+        self.read_content(position, item, |content| {
+            draw::column_words(&self.font_contexts().0, geometry, column, content, width)
+        })?
     }
 
     fn icon_arrived(&self, key: &IconKey, asked: Asked, picture: IconPicture) {

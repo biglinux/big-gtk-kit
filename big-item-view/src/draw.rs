@@ -612,6 +612,15 @@ pub(crate) fn control_target(spot: &graphene::Rect) -> graphene::Rect {
     spot.inset_r(-CONTROL_GAP / 2.0, -CONTROL_GAP / 2.0)
 }
 
+/// Whether an item in `state` shows the tick of [`TickMode::Selection`], which is also
+/// whether a press there is the tick's.
+pub(crate) fn selection_tick_shown(state: State) -> bool {
+    !state.editing
+        && (state.hovered
+            || state.toggling
+            || (state.selected && state.cursor && state.focus_visible))
+}
+
 /// Whether an item in `state` shows `control`, which is also whether a press
 /// there is the control's. None while the item's name is edited.
 pub(crate) fn control_shown(control: &ItemControl, state: State) -> bool {
@@ -840,12 +849,7 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     }
 
     match geometry.tick {
-        TickMode::Selection
-            if !state.editing
-                && (state.hovered
-                    || state.toggling
-                    || (state.selected && state.cursor && state.focus_visible)) =>
-        {
+        TickMode::Selection if selection_tick_shown(state) => {
             draw_tick(&snapshot, item, state.selected);
         }
         TickMode::Check => draw_tick(&snapshot, item, item.content.checked.unwrap_or(false)),

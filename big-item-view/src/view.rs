@@ -556,7 +556,7 @@ impl ItemView {
         let rtl = self.direction() == gtk::TextDirection::Rtl;
         let (offset, primary) = self.primary_of(position, &geometry, (cell.width(), cell.height()));
         let tick = draw::tick_area(&geometry, imp.tick.get(), primary, rtl);
-        let mut search = |content: &ItemContent| {
+        imp.read_content(position, &item, |content| {
             let area = draw::controls_area(&geometry, content.frame, primary, rtl);
             content
                 .controls
@@ -571,14 +571,7 @@ impl ItemView {
                 .find_map(|(control, spot)| {
                     pick(control, spot?.offset_r(cell.x() + offset, cell.y()))
                 })
-        };
-        if let Some(found) = imp.drawn(&item, &mut search) {
-            return found;
-        }
-        let presenter = imp.presenter.borrow().clone()?;
-        let mut content = ItemContent::default();
-        presenter.content(position, &presented(&item), &mut content);
-        search(&content)
+        })?
     }
 
     /// Where the name of the item at `position` is drawn, in the view's
