@@ -171,7 +171,8 @@ pub struct ItemContent {
 /// A button drawn on a corner of an item's picture: a star that marks a
 /// favorite, a button that opens the item's actions.
 ///
-/// A press on it emits `control-pressed` and does nothing else to the item.
+/// A press released on it emits `control-pressed` and does nothing else to the
+/// item; it answers over 32 pixels, so two side by side leave no gap between.
 /// Assistive technology finds it inside the item, as a button with its own
 /// name and action. What it does must also be reachable from the keyboard (a
 /// key, the context menu), as with [`ColumnShows::Button`]. Its colors are
@@ -198,7 +199,7 @@ pub struct ItemControl {
     /// pressed when on; `None` for a plain button.
     pub on: Option<bool>,
     /// Shown on every item; otherwise only on the hovered item, the
-    /// keyboard's item, and while it is on.
+    /// keyboard's item, and while it is on or held down.
     pub always: bool,
 }
 
@@ -308,10 +309,10 @@ pub enum Composition {
 pub enum TickMode {
     /// None.
     None,
-    /// Shown while the pointer is on the item; pressing it adds the item to the
+    /// Shown while the pointer is on the item; a click on it adds the item to the
     /// selection or takes it out, without touching the rest.
     Selection,
-    /// The item's own check ([`ItemContent::checked`]); pressing it emits
+    /// The item's own check ([`ItemContent::checked`]); a click on it emits
     /// `check-toggled`.
     Check,
 }
@@ -397,15 +398,15 @@ pub enum ColumnShows {
     Primary,
     /// [`ItemContent::cells`]`[index]`.
     Cell(usize),
-    /// [`ItemContent::ratings`]`[index]` as five stars. A press on the `n`th
+    /// [`ItemContent::ratings`]`[index]` as five stars. A click on the `n`th
     /// star emits `cell-pressed` with `n`.
     Stars(usize),
     /// A symbolic icon drawn on the hovered item and the keyboard's item. A
-    /// press on it emits `cell-pressed` with 0. What it does must also be
+    /// click on it emits `cell-pressed` with 0. What it does must also be
     /// reachable without a pointer (a key, the context menu).
     Button(&'static str),
     /// [`ItemContent::cells`]`[index]` written on a button, on every item
-    /// whose words there are not empty. A press on it emits `cell-pressed`
+    /// whose words there are not empty. A click on it emits `cell-pressed`
     /// with 0. What it does must also be reachable without a pointer.
     CellButton(usize),
 }

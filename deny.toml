@@ -20,9 +20,6 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "glycin needs zbus 5; revisit 2027-01-19" },
     { id = "RUSTSEC-2026-0371", reason = "glycin needs zbus 5; revisit 2027-01-19" },
     { id = "RUSTSEC-2026-0372", reason = "glycin needs zbus 5; revisit 2027-01-19" },
-    # One message with an unknown header field cuts a program off the bus. The
-    # fix is in zbus 6.9 alone, and glycin 3.1 needs zbus 5.
-    { id = "RUSTSEC-2026-0724", reason = "fixed in zbus 6.9 only, glycin needs zbus 5; revisit 2027-01-19" },
 ]
 
 [licenses]

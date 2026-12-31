@@ -11,11 +11,11 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, pango};
 
 use crate::draw;
-use crate::icons::{IconKey, IconState, Icons};
+use crate::icons::{Asked, IconKey, IconPicture, Icons};
 use crate::layout;
 use crate::{IconFrame, IconSource, ItemContent};
 
-use super::{HEADING_BELOW, Under, imp, tree_of};
+use super::{HEADING_BELOW, Part, Pending, Under, imp, tree_of};
 
 /// Past this many items the drawing cache starts evicting the least recently
 /// drawn; a screenful is a few hundred.
@@ -107,8 +107,25 @@ impl imp::ItemView {
     pub(crate) fn state_of(&self, position: u32) -> draw::State {
         let obj = self.obj();
         let focused = obj.has_focus();
+        let item = self.model().and_then(|model| model.item(position));
+        let (hovered, pressed) = match self.pending.get() {
+            // The pointer counts as on the item of a held part, wherever it
+            // goes.
+            Some(Pending::Part(part)) => {
+                let held = item.is_some() && *self.press_item.borrow() == item;
+                let control = match part {
+                    Part::Control(id) if held => Some(id),
+                    _ => None,
+                };
+                (held, control)
+            }
+            _ => {
+                let under = self.under.get().map(Under::position);
+                (under == Some(position), None)
+            }
+        };
         draw::State {
-            hovered: self.under.get().map(Under::position) == Some(position),
+            hovered,
             selected: self
                 .model()
                 .is_some_and(|model| model.is_selected(position)),
@@ -125,10 +142,8 @@ impl imp::ItemView {
                 .as_ref()
                 .is_some_and(|(edited, _, _)| edited.get() == Some(position)),
             toggling: self.toggle_selection.get(),
-            tree: self
-                .model()
-                .and_then(|model| model.item(position))
-                .and_then(|item| tree_of(&item)),
+            tree: item.as_ref().and_then(tree_of),
+            pressed,
         }
     }
 
@@ -214,7 +229,7 @@ impl imp::ItemView {
         let obj = self.obj();
         let scale = obj.scale_factor().max(1);
         let icon_size = self.geometry.borrow().icon_size;
-        let (icon_key, icon_state) = match &icon_source {
+        let (icon_key, icon_picture) = match &icon_source {
             IconSource::Gicon(gicon) => {
                 let key = Icons::key(gicon, icon_size, scale);
                 (Some(key.clone()), self.icon(gicon, key))
@@ -252,29 +267,15 @@ impl imp::ItemView {
                 .iter()
                 .zip(draw::column_spans(&geometry, size.0, rtl))
                 .map(|(column, (_, width))| {
-                    let (index, room) = match column.shows {
-                        crate::ColumnShows::Primary
-                        | crate::ColumnShows::Stars(_)
-                        | crate::ColumnShows::Button(_) => return None,
-                        crate::ColumnShows::Cell(index) => (index, width),
-                        crate::ColumnShows::CellButton(index) => {
-                            (index, width - 2.0 * draw::CELL_BUTTON_PAD.0)
-                        }
-                    };
-                    Some(draw::cell_layout(
-                        &contexts.0,
-                        &geometry,
-                        entry.content.cells.get(index).map_or("", String::as_str),
-                        room,
-                    ))
+                    draw::column_words(&contexts.0, &geometry, column, &entry.content, width)
                 })
                 .collect();
             entry.layouts_for = layouts_for;
         }
-        let picture = match (&entry.content.icon, &icon_state) {
+        let picture = match (&entry.content.icon, &icon_picture) {
             (IconSource::Texture(texture), _) => draw::Picture::Texture(texture),
-            (_, Some(IconState::Texture(texture))) => draw::Picture::Texture(texture),
-            (_, Some(IconState::Paintable(paintable))) => draw::Picture::Paintable(paintable),
+            (_, Some(IconPicture::Texture(texture))) => draw::Picture::Texture(texture),
+            (_, Some(IconPicture::Paintable(paintable))) => draw::Picture::Paintable(paintable),
             (IconSource::Gicon(_), _) => draw::Picture::Placeholder,
             (IconSource::None, _)
                 if matches!(entry.content.frame, IconFrame::Cover | IconFrame::Fill) =>
@@ -317,14 +318,16 @@ impl imp::ItemView {
         node
     }
 
-    /// What is known of `gicon` at this size, asking for it the first time.
-    fn icon(&self, gicon: &gtk::gio::Icon, key: IconKey) -> Option<IconState> {
-        if let Some(state) = self.icons.borrow().get(&key) {
-            return Some(state);
+    /// The picture of `gicon` at this size, asked for where it was not yet.
+    fn icon(&self, gicon: &gtk::gio::Icon, key: IconKey) -> Option<IconPicture> {
+        let asked = self.icons.borrow_mut().begin(&key);
+        if let Some(asked) = asked {
+            self.ask_icon(gicon, &key, asked);
         }
-        if !self.icons.borrow_mut().begin(key.clone()) {
-            return self.icons.borrow().get(&key);
-        }
+        self.icons.borrow().picture(&key)
+    }
+
+    fn ask_icon(&self, gicon: &gtk::gio::Icon, key: &IconKey, asked: Asked) {
         let obj = self.obj();
         let (size, scale) = (key.1, key.2);
         let view = obj.downgrade();
@@ -333,9 +336,9 @@ impl imp::ItemView {
             let Some(view) = view.upgrade() else {
                 return;
             };
-            let state = match answer {
-                Ok(texture) => IconState::Texture(texture),
-                Err(icon) => IconState::Paintable(crate::icons::paintable(
+            let picture = match answer {
+                Ok(texture) => IconPicture::Texture(texture),
+                Err(icon) => IconPicture::Paintable(crate::icons::paintable(
                     &view.display(),
                     &icon,
                     size,
@@ -343,48 +346,61 @@ impl imp::ItemView {
                     view.direction() == gtk::TextDirection::Rtl,
                 )),
             };
-            view.imp().icon_arrived(wanted, state);
+            view.imp().icon_arrived(&wanted, asked, picture);
         };
         match self.icon_loader.get() {
             Some(load) => load(&obj.display(), gicon, size, scale, Box::new(deliver)),
             None => deliver(Err(gicon.clone())),
         }
-        self.icons.borrow().get(&key)
     }
 
-    /// Read what `item` showed when last drawn; `None` for an item not
-    /// drawn, which is never pressed.
-    pub(crate) fn drawn<R>(
+    /// Read what `item` at `position` shows: what was last drawn, or the
+    /// presenter's word for one that has no drawing.
+    pub(crate) fn read_content<R>(
         &self,
+        position: u32,
         item: &glib::Object,
         read: impl FnOnce(&ItemContent) -> R,
     ) -> Option<R> {
-        self.cache
-            .borrow()
-            .entries
-            .get(&(item.as_ptr() as usize))
-            .map(|entry| read(&entry.content))
+        if let Some(entry) = self.cache.borrow().entries.get(&(item.as_ptr() as usize)) {
+            return Some(read(&entry.content));
+        }
+        let presenter = self.presenter.borrow().clone()?;
+        let mut content = ItemContent::default();
+        presenter.content(position, &crate::view::presented(item), &mut content);
+        Some(read(&content))
     }
 
-    /// The words the column `index` of `item` was last drawn with.
-    pub(crate) fn drawn_cell(&self, item: &glib::Object, index: usize) -> Option<pango::Layout> {
-        self.cache
-            .borrow()
-            .entries
-            .get(&(item.as_ptr() as usize))?
-            .cells
-            .get(index)?
-            .clone()
+    /// The words of the column `index`, `width` wide, of `item` at `position`: the
+    /// ones last drawn, or laid out now for an item whose drawing was just
+    /// dropped by a refresh.
+    pub(crate) fn cell_words(
+        &self,
+        position: u32,
+        item: &glib::Object,
+        geometry: &crate::Geometry,
+        index: usize,
+        width: f32,
+    ) -> Option<pango::Layout> {
+        if let Some(entry) = self.cache.borrow().entries.get(&(item.as_ptr() as usize)) {
+            return entry.cells.get(index)?.clone();
+        }
+        let column = geometry.columns.get(index)?;
+        self.read_content(position, item, |content| {
+            draw::column_words(&self.font_contexts().0, geometry, column, content, width)
+        })?
     }
 
-    fn icon_arrived(&self, key: IconKey, state: IconState) {
-        self.icons.borrow_mut().settle(key.clone(), state);
+    fn icon_arrived(&self, key: &IconKey, asked: Asked, picture: IconPicture) {
+        if !self.icons.borrow_mut().settle(key, asked, picture) {
+            return;
+        }
         // Only the items drawing this icon are drawn again. The cache may be
         // borrowed when a cached icon answers at once, inside `item_node`;
         // that item picks the icon up itself.
         if let Ok(mut cache) = self.cache.try_borrow_mut() {
             for entry in cache.entries.values_mut() {
-                if entry.icon.as_ref() == Some(&key) {
+                if entry.icon.as_ref() == Some(key) {
                     entry.node = None;
                 }
             }

@@ -36,7 +36,7 @@ pub fn install() {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION - 1,
     );
     crate::css::install(
-        include_str!("floating_header.css"),
+        include_str!("floating_over_theme.css"),
         gtk::STYLE_PROVIDER_PRIORITY_USER + 1,
     );
 }
@@ -50,7 +50,7 @@ mod tests {
     fn sheets_parse_cleanly() {
         big_testkit::harness::require_gtk_test(|| {
             big_testkit::harness::assert_css_parses(include_str!("floating.css"));
-            big_testkit::harness::assert_css_parses(include_str!("floating_header.css"));
+            big_testkit::harness::assert_css_parses(include_str!("floating_over_theme.css"));
         });
     }
 
@@ -61,10 +61,14 @@ mod tests {
           background-image: linear-gradient(red, red);
           box-shadow: inset 0 0 0 9px red;
         }
-        headerbar button:not(.circular):not(.osd):focus-visible { outline: none; }";
+        headerbar button:not(.circular):not(.osd):focus-visible { outline: none; }
+        button.big-float { background-color: transparent; box-shadow: none; color: rgb(255, 255, 0); }
+        popover > arrow, popover > contents { background-color: alpha(red, 0.5); }";
     const COLORS: &str = "window.float-probe {
         --window-bg-color: rgb(0, 0, 255);
         --window-fg-color: rgb(0, 255, 0);
+        --destructive-bg-color: rgb(255, 0, 0);
+        --popover-bg-color: rgb(0, 0, 200);
         --big-float-opacity: 100%;
     }";
 
@@ -116,6 +120,72 @@ mod tests {
                 "the full ink"
             );
             settings.set_gtk_interface_contrast(gtk::InterfaceContrast::NoPreference);
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn button_keeps_its_plate_over_a_theme() {
+        big_testkit::harness::require_gtk_test(|| {
+            crate::css::install(RELIEF, gtk::STYLE_PROVIDER_PRIORITY_USER);
+            let plain = gtk::ToggleButton::new();
+            let destructive = gtk::ToggleButton::new();
+            destructive.add_css_class("destructive-action");
+            let both = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            for button in [&plain, &destructive] {
+                button.add_css_class("big-float");
+                button.set_size_request(120, 40);
+                both.append(button);
+            }
+            let window = shown(&both);
+            assert_eq!(pixel(&plain, 60, 20), [0, 0, 255, 255]);
+            assert_eq!(
+                plain.color(),
+                gtk::gdk::RGBA::new(1.0, 1.0, 0.0, 1.0),
+                "the theme's ink"
+            );
+            let resting = pixel(&destructive, 60, 20);
+            assert_eq!(resting[3], 255, "nothing behind shows through");
+            destructive.set_active(true);
+            assert!(
+                big_testkit::harness::pump_until(|| {
+                    let checked = pixel(&destructive, 60, 20);
+                    checked[3] == 255 && checked[0] > resting[0]
+                }),
+                "a stronger tint"
+            );
+            let settings = gtk::Settings::default().expect("a display");
+            settings.set_gtk_interface_contrast(gtk::InterfaceContrast::More);
+            for button in [&plain, &destructive] {
+                assert!(
+                    big_testkit::harness::pump_until(|| pixel(button, 60, 1) == [255, 255, 0, 255]),
+                    "an edge in the theme's ink"
+                );
+            }
+            settings.set_gtk_interface_contrast(gtk::InterfaceContrast::NoPreference);
+            window.destroy();
+        });
+    }
+
+    #[test]
+    fn popover_keeps_its_opacity_over_a_theme() {
+        big_testkit::harness::require_gtk_test(|| {
+            crate::css::install(RELIEF, gtk::STYLE_PROVIDER_PRIORITY_USER);
+            let content = gtk::Box::builder()
+                .width_request(80)
+                .height_request(40)
+                .build();
+            let popover = gtk::Popover::builder()
+                .css_classes(["big-float"])
+                .child(&content)
+                .build();
+            let button = gtk::MenuButton::builder().popover(&popover).build();
+            let window = shown(&button);
+            popover.popup();
+            let plate = content.parent().expect("the popover's contents");
+            assert!(big_testkit::harness::pump_until(
+                || pixel(&plate, 20, 20) == [0, 0, 200, 255]
+            ));
             window.destroy();
         });
     }

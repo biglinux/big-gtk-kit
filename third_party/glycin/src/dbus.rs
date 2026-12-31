@@ -202,10 +202,14 @@ impl<P: ZbusProxy<'static>> RemoteProcess<P> {
         );
 
         #[cfg(feature = "tokio")]
-        let unix_stream = tokio::net::UnixStream::from_std(unix_stream)?;
+        let connection = zbus::connection::Builder::unix_stream(
+            tokio::net::UnixStream::from_std(unix_stream)?,
+        );
+        #[cfg(not(feature = "tokio"))]
+        let connection = zbus::connection::Builder::async_io_unix_stream(unix_stream);
 
         let guid = zbus::Guid::generate();
-        let dbus_result = zbus::connection::Builder::unix_stream(unix_stream)
+        let dbus_result = connection
             .p2p()
             .server(guid)?
             .auth_mechanism(zbus::AuthMechanism::Anonymous)

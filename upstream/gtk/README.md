@@ -16,6 +16,9 @@ else its patch applies.
 | [selector-index](selector-index.md) | a restyle and a new window find their CSS rules by name, id and class instead of trying every one (BigLinux shell: restyle 76.8 → 26.2 million instructions, a second Files window 434 → 310) | ready, on main; its note says how to bring it to 4.24 |
 | [text-hinting-bounds](text-hinting-bounds.md) | a text that goes away takes its top and bottom row of pixels with it, with GTK's default hinting too (320 texts: 32 left a row → 0) | needs ten new reference pictures in GTK's tests; applies on 4.24 and main |
 | [label-focus-reference](label-focus-reference.md) | a selectable label that takes the focus from a widget just removed no longer reads freed memory (BigSound's Help with criticals fatal: 2 of 2 runs stopped → 0 of 4) | ready, on main with its test; the change alone applies on 4.24 |
+| [crossing-removed-target](crossing-removed-target.md) | a program no longer stops answering when a widget goes away as the keyboard or the pointer leaves it | finding only, no patch; our programs avoid it |
+| [lost-frame](lost-frame.md) | a window whose frame the NVIDIA driver drops for lack of memory no longer stops for good | finding only, no patch; the kit brings the window back |
+| [background-text-input](background-text-input.md) | accents typed in one window no longer land in a field of another window of the same program | finding only, no patch; the kit keeps the input in the window in use |
 | [fonts-at-startup](fonts-at-startup.md) | where the font cost of a start goes; cuts for Pango and fontconfig | finding only, no patch |
 
 `package/` builds Arch's `gtk4` 4.24.1 for testing (same split packages and file

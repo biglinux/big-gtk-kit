@@ -194,7 +194,7 @@ optional = true
 version = "6.0.0"
 
 [dependencies.zbus]
-version = "5.10.0"
+version = "5.19.2"
 features = [
     "p2p",
     "p2p",

@@ -60,7 +60,7 @@ serde_json = "1.0.25"
 thiserror = "2"
 wayland-backend = "0.3"
 wayland-client = { version = "0.31", features = ["dlopen"] }
-zbus = "5"
+zbus = "5.19.2"
 big-gtk-kit = { path = "." }
 big-os-kit = { path = "shared/big-os-kit", version = "0.1.0" }
 big-image = { path = "shared/big-image", version = "0.1.0" }
@@ -77,8 +77,11 @@ cairo-rs = { version = "0.22", features = ["pdf"] }
 futures-channel = "0.3"
 log = { version = "0.4", features = ["std"] }
 
-# The file dialog's portal request: a window handle exported over Wayland.
+# The file dialog's portal request, a window handle exported over Wayland, and the
+# surface of a window whose frame was lost, committed by a function of the libwayland
+# GDK loaded.
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
 gdk4-wayland = { version = "0.11", features = ["v4_12"] }
 
 [dev-dependencies]

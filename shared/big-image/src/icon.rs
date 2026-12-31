@@ -106,12 +106,65 @@ thread_local! {
     static WATCHING_THEME: Cell<bool> = const { Cell::new(false) };
     /// How many times the theme has changed.
     static THEME_CHANGES: Cell<u32> = const { Cell::new(0) };
+    /// The images [`set_gicon`] set from the theme.
+    static THEMED: RefCell<ThemedImages> = RefCell::new(ThemedImages::default());
     /// Keys the sandbox could not draw, and when it last tried.
     static FAILED: RefCell<HashMap<String, Instant>> = RefCell::new(HashMap::new());
 }
 
 /// Runs with the cache key of a file, or `None` when its stat did not end.
 type StampWaiter = Box<dyn FnOnce(Option<String>)>;
+
+/// The images showing an icon of the theme, set again when it changes.
+#[derive(Default)]
+struct ThemedImages {
+    /// By the image's address.
+    shown: HashMap<usize, ThemedImage>,
+    /// How many entries make [`Self::note`] drop those no longer on their image.
+    prune_at: usize,
+}
+
+struct ThemedImage {
+    image: glib::WeakRef<gtk::Image>,
+    gicon: gio::Icon,
+    /// What the image was given for `gicon`.
+    given: glib::WeakRef<glib::Object>,
+}
+
+impl ThemedImage {
+    /// The image and what it was given, while it still shows that.
+    fn unchanged(&self) -> Option<(gtk::Image, glib::Object)> {
+        let image = self.image.upgrade()?;
+        let given = self.given.upgrade()?;
+        (shown_by(&image).as_ref() == Some(&given)).then_some((image, given))
+    }
+}
+
+impl ThemedImages {
+    fn note(&mut self, image: &gtk::Image, gicon: &gio::Icon) {
+        let Some(given) = shown_by(image) else {
+            return;
+        };
+        if self.shown.len() >= self.prune_at {
+            self.shown.retain(|_, entry| entry.unchanged().is_some());
+            self.prune_at = (self.shown.len() * 2).max(64);
+        }
+        let entry = ThemedImage {
+            image: image.downgrade(),
+            gicon: gicon.clone(),
+            given: given.downgrade(),
+        };
+        self.shown.insert(image.as_ptr() as usize, entry);
+    }
+}
+
+/// The picture or the icon `image` holds.
+fn shown_by(image: &gtk::Image) -> Option<glib::Object> {
+    image
+        .paintable()
+        .map(Cast::upcast)
+        .or_else(|| image.gicon().map(Cast::upcast))
+}
 
 /// What the theme answered for one icon.
 #[derive(Clone)]
@@ -146,6 +199,11 @@ fn resolve(display: &gdk::Display, gicon: &gio::Icon, size: i32, scale: i32) -> 
             RESOLVED.with(|memo| memo.borrow_mut().clear());
             STAMPED.with(|memo| memo.borrow_mut().values_mut().for_each(|key| *key = None));
             THEME_CHANGES.set(THEME_CHANGES.get().wrapping_add(1));
+            for entry in THEMED.take().shown.into_values() {
+                if let Some((image, given)) = entry.unchanged() {
+                    replace_with_gicon(&image, given, &entry.gicon);
+                }
+            }
         });
     }
     // GTK draws an emblemed icon's own icon and leaves the emblems out.
@@ -306,23 +364,46 @@ pub fn set_icon_file(image: &gtk::Image, path: &Path) {
 /// thread and arrives a moment later, the image blank meanwhile; at once when
 /// the file was asked for before and its picture is still in memory. GTK draws
 /// what [`gicon_texture`] leaves to it. An answer that arrives after the image
-/// was set again, as a recycled list row is, is dropped.
+/// was set again, as a recycled list row is, is dropped. An image still showing the icon
+/// when the icon theme changes takes the new theme's, and keeps this one until it comes.
 pub fn set_gicon(image: &gtk::Image, gicon: &gio::Icon) {
     let size = image.pixel_size().max(16);
+    let blank = gdk::Paintable::new_empty(size, size);
+    image.set_paintable(Some(&blank));
+    replace_with_gicon(image, blank.upcast(), gicon);
+}
+
+/// Set `image` from `gicon` once its picture comes, if it still shows `shown` then.
+fn replace_with_gicon(image: &gtk::Image, shown: glib::Object, gicon: &gio::Icon) {
+    let size = image.pixel_size().max(16);
     let scale = image.scale_factor().max(1);
-    let asked = gdk::Paintable::new_empty(size, size);
-    image.set_paintable(Some(&asked));
     let weak = image.downgrade();
+    let theme_changes = THEME_CHANGES.get();
+    let wanted = gicon.clone();
     gicon_texture(&image.display(), gicon, size, scale, move |answer| {
         let Some(image) = weak.upgrade() else {
             return;
         };
-        if image.paintable().as_ref() != Some(&asked) {
+        if shown_by(&image).as_ref() != Some(&shown) {
             return;
         }
-        match answer {
-            Ok(texture) => image.set_paintable(Some(&texture)),
-            Err(icon) => image.set_from_gicon(&icon),
+        if THEME_CHANGES.get() != theme_changes {
+            replace_with_gicon(&image, shown, &wanted);
+            return;
+        }
+        let given: glib::Object = match answer {
+            Ok(texture) => {
+                image.set_paintable(Some(&texture));
+                texture.upcast()
+            }
+            Err(icon) => {
+                image.set_from_gicon(&icon);
+                icon.upcast()
+            }
+        };
+        // Whoever watches the image may have set it again from its notification.
+        if !wanted.is::<gio::FileIcon>() && shown_by(&image).as_ref() == Some(&given) {
+            THEMED.with(|themed| themed.borrow_mut().note(&image, &wanted));
         }
     });
 }
@@ -984,6 +1065,8 @@ fn prune_disk_cache(directory: &Path, now: SystemTime) {
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use super::*;
 
     /// A folder of its own under the temporary directory, for icon files.
@@ -995,7 +1078,11 @@ mod tests {
 
     /// A valid 8×8 PNG, encoded by GTK.
     fn png() -> Vec<u8> {
-        let pixels = glib::Bytes::from_owned(vec![200u8; 8 * 8 * 4]);
+        gray_png(200)
+    }
+
+    fn gray_png(level: u8) -> Vec<u8> {
+        let pixels = glib::Bytes::from_owned([level, level, level, 255].repeat(8 * 8));
         gdk::MemoryTexture::new(8, 8, gdk::MemoryFormat::R8g8b8a8, &pixels, 8 * 4)
             .save_to_png_bytes()
             .to_vec()
@@ -1032,6 +1119,87 @@ mod tests {
             .is_some_and(|icon| {
                 icon.names().first().map(glib::GString::as_str) == Some("image-missing-symbolic")
             })
+    }
+
+    /// An icon theme called `name` in `dir`, its `folder` icon the PNG `picture`.
+    fn icon_theme(dir: &Path, name: &str, picture: &[u8]) {
+        let theme = dir.join(name);
+        std::fs::create_dir_all(theme.join("places")).unwrap();
+        std::fs::write(
+            theme.join("index.theme"),
+            format!("[Icon Theme]\nName={name}\nDirectories=places\n\n[places]\nSize=32\n"),
+        )
+        .unwrap();
+        std::fs::write(theme.join("places/folder.png"), picture).unwrap();
+    }
+
+    #[test]
+    fn shown_icon_follows_theme() {
+        big_testkit::harness::require_gtk_test(|| {
+            let dir = scratch("themes");
+            icon_theme(&dir, "light-theme", &gray_png(200));
+            icon_theme(&dir, "dark-theme", &gray_png(60));
+            let display = gdk::Display::default().expect("a display");
+            let settings = gtk::Settings::for_display(&display);
+            settings.set_gtk_icon_theme_name(Some("light-theme"));
+            gtk::IconTheme::for_display(&display).add_search_path(&dir);
+            let folder: gio::Icon = gio::ThemedIcon::new("folder").upcast();
+            let shows = |image: &gtk::Image, level: u8| {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                loop {
+                    let picture = image.paintable().and_downcast::<gdk::Texture>();
+                    if picture.is_some_and(|picture| {
+                        let mut pixels = vec![0; (picture.width() * picture.height() * 4) as usize];
+                        picture.download(&mut pixels, picture.width() as usize * 4);
+                        pixels.first() == Some(&level)
+                    }) {
+                        return true;
+                    }
+                    if Instant::now() > deadline {
+                        return false;
+                    }
+                    glib::MainContext::default().iteration(false);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            let [kept, replaced] = [(); 2].map(|()| {
+                let image = gtk::Image::builder().pixel_size(32).build();
+                set_gicon(&image, &folder);
+                assert!(shows(&image, 200));
+                image
+            });
+            set_gicon(&kept, &folder);
+            assert!(shows(&kept, 200));
+            let turned = gtk::Image::builder().pixel_size(32).build();
+            turned.connect_paintable_notify(|image| {
+                if image.paintable().and_downcast::<gdk::Texture>().is_some() {
+                    image.set_from_gicon(&gio::ThemedIcon::new("edit-find-symbolic"));
+                }
+            });
+            set_gicon(&turned, &folder);
+            assert!(turned.gicon().is_some(), "set again as its picture came");
+            assert_eq!(THEMED.with_borrow(|themed| themed.shown.len()), 2);
+            replaced.set_icon_name(Some("edit-find-symbolic"));
+            let blank = Rc::new(Cell::new(false));
+            kept.connect_paintable_notify(glib::clone!(
+                #[strong]
+                blank,
+                move |image| {
+                    blank.set(
+                        blank.get() || image.paintable().and_downcast::<gdk::Texture>().is_none(),
+                    );
+                }
+            ));
+            settings.set_gtk_icon_theme_name(Some("dark-theme"));
+            assert!(shows(&kept, 60), "the old theme's icon stayed");
+            assert!(!blank.get(), "blank until the new theme's icon came");
+            assert_eq!(
+                replaced.icon_name().as_deref(),
+                Some("edit-find-symbolic"),
+                "an image set to something else is left alone"
+            );
+            std::fs::remove_dir_all(&dir).unwrap();
+        });
     }
 
     /// A file the sandbox cannot decode, or will not read, comes back as

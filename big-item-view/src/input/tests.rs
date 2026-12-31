@@ -11,6 +11,8 @@ use crate::{Column, ColumnShows, Geometry, ItemContent, ItemPresenter};
 #[derive(Default)]
 struct Named {
     seen: RefCell<Vec<String>>,
+    /// Takes the buttons away.
+    restored: Cell<bool>,
 }
 
 impl ItemPresenter for Named {
@@ -22,8 +24,8 @@ impl ItemPresenter for Named {
             .to_string();
         self.seen.borrow_mut().push(name.clone());
         out.ratings = vec![u8::try_from(name.len()).unwrap_or(5).min(5)];
-        out.hides_button = name == "b";
-        out.cells = vec![if name == "a" {
+        out.hides_button = name == "b" || self.restored.get();
+        out.cells = vec![if name == "a" && !self.restored.get() {
             "Restore".into()
         } else {
             String::new()
@@ -113,10 +115,15 @@ fn tree_toggles_and_star_rates() {
         f64::from(cell.x() + spot.x() + 2.0),
         f64::from(cell.y() + spot.y() + 2.0),
     );
-    match row_control_at(&view, 0, x, y) {
-        Some(RowControl::Expander(row)) => row.set_expanded(true),
-        _ => panic!("the expander of a is under the press"),
-    }
+    assert_eq!(row_control_at(&view, 0, x, y), Some(Part::Expander));
+    let click: gtk::GestureClick = controller(&view);
+    let tap = |position: u32, (x, y): (f64, f64)| {
+        primary_pressed(&view, &click, 1, Some(Under::Item(position)), x, y);
+        // A picture that arrives meanwhile leaves the row only the press holds.
+        view.refresh_all();
+        primary_released(&view, &click, 1, x, y);
+    };
+    tap(0, (x, y));
     pump();
     assert_eq!(model.n_items(), 4);
     // "b" has no children: no expander to press.
@@ -151,14 +158,22 @@ fn tree_toggles_and_star_rates() {
     let y = f64::from(cell.y() + first.y() + 2.0);
     assert!(matches!(
         row_control_at(&view, 2, x, y),
-        Some(RowControl::Cell {
+        Some(Part::Cell {
             column: 9,
             value: 3
         })
     ));
 
+    let cells = Rc::new(RefCell::new(Vec::new()));
+    view.connect_cell_pressed({
+        let cells = Rc::clone(&cells);
+        move |_, position, column, value| cells.borrow_mut().push((position, column, value))
+    });
+    tap(2, (x, y));
+    assert_eq!(cells.take(), [(2, 9, 3)]);
+
     // The button of "a2" answers; "b" has none.
-    let button = |position: u32| {
+    let button_at = |position: u32| {
         let cell = view.item_rect(position).expect("shown");
         let spans = crate::draw::column_spans(&geometry, cell.width(), false);
         let spot = crate::draw::cell_icons(
@@ -169,16 +184,30 @@ fn tree_toggles_and_star_rates() {
             1,
             false,
         );
-        row_control_at(
-            &view,
-            position,
+        (
             f64::from(cell.x() + spot.x() + 2.0),
             f64::from(cell.y() + spot.y() + 2.0),
         )
     };
+    let button = |position: u32| {
+        let (x, y) = button_at(position);
+        row_control_at(&view, position, x, y)
+    };
+    tap(2, button_at(2));
+    assert_eq!(cells.take(), [(2, 8, 0)]);
+    pump();
+    let (x, y) = button_at(2);
+    primary_pressed(&view, &click, 1, Some(Under::Item(2)), x, y);
+    presenter.restored.set(true);
+    view.refresh_all();
+    primary_released(&view, &click, 1, x, y);
+    assert!(cells.take().is_empty(), "the button left while it was held");
+    presenter.restored.set(false);
+    view.refresh_all();
+    pump();
     assert!(matches!(
         button(2),
-        Some(RowControl::Cell {
+        Some(Part::Cell {
             column: 8,
             value: 0
         })
@@ -1110,6 +1139,275 @@ fn control_press_reports_item() {
     window.destroy();
 }
 
+/// A control acts when the press is released on it, a hand's tremor aside: a
+/// press that slides off it is taken back.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn control_acts_on_release() {
+    let (view, selection, window) = gallery();
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = control_middle(&view, 1, ACTIONS);
+    let press = || primary_pressed(&view, &click, 1, Some(Under::Item(1)), x, y);
+
+    press();
+    assert!(pressed.borrow().is_empty(), "nothing before the release");
+    assert_eq!(view.imp().state_of(1).pressed, Some(ACTIONS));
+    assert_eq!(view.imp().state_of(0).pressed, None);
+    let (away_x, away_y) = middle(&view, 1);
+    primary_released(&view, &click, 1, away_x, away_y);
+    assert!(pressed.borrow().is_empty(), "released off the control");
+    assert_eq!(view.imp().state_of(1).pressed, None);
+    assert_eq!(selection.selection().size(), 0, "nothing selected");
+
+    press();
+    primary_released(&view, &click, 1, x + 1.0, y);
+    assert_eq!(*pressed.borrow(), [(1, ACTIONS)]);
+    window.destroy();
+}
+
+/// A tremor that takes the pointer off the item keeps the press of a control
+/// shown only under the pointer, which stays drawn until the release.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn hovered_control_outlives_tremor() {
+    let (view, _selection, window) = gallery();
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = control_middle(&view, 0, STAR);
+    let off = x + 23.0;
+    assert_ne!(view.position_at(off, y), Some(0), "off the item");
+    view.set_hover(Some(Under::Item(0)));
+    primary_pressed(&view, &click, 1, Some(Under::Item(0)), x + 15.0, y);
+    view.set_hover(view.under(off, y));
+    let star = |view: &ItemView| item_control_at(view, 0, x, y).map(|(id, _)| id);
+    assert_eq!(star(&view), Some(STAR), "drawn while it is held");
+    primary_released(&view, &click, 1, off, y);
+    assert_eq!(*pressed.borrow(), [(0, STAR)]);
+    assert_eq!(star(&view), None, "gone with the pointer");
+    window.destroy();
+}
+
+/// The controls reported by a press on the one of "b" whose release comes
+/// after `change`.
+fn controls_after(
+    change: impl FnOnce(&ItemView, &gtk::StringList, &gtk::GestureClick),
+) -> Vec<(u32, u32)> {
+    let (view, selection, window) = gallery();
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let list = selection.model().and_downcast().expect("the names");
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = control_middle(&view, 1, ACTIONS);
+    primary_pressed(&view, &click, 1, Some(Under::Item(1)), x, y);
+    change(&view, &list, &click);
+    primary_released(&view, &click, 1, x, y);
+    let marked = (0..list.n_items()).any(|item| view.imp().state_of(item).pressed.is_some());
+    assert!(!marked, "drawn pressed after the release");
+    window.destroy();
+    pressed.take()
+}
+
+/// A held control acts for the item it was pressed on, never for one that took
+/// its place, and not once the press ended without a release.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn held_control_keeps_its_item() {
+    assert_eq!(
+        controls_after(|view, _, _| view.refresh_all()),
+        [(1, ACTIONS)]
+    );
+    assert_eq!(controls_after(|_, list, _| list.splice(0, 0, &["new"])), []);
+    assert_eq!(
+        controls_after(|_, list, _| list.splice(1, 1, &["other"])),
+        []
+    );
+    let replace = |view: &ItemView, _: &gtk::StringList, _: &gtk::GestureClick| {
+        let names = gtk::StringList::new(&["x", "y", "z"]);
+        view.set_model(Some(&gtk::MultiSelection::new(Some(names))));
+    };
+    assert_eq!(controls_after(replace), []);
+    let end = |view: &ItemView, _: &gtk::StringList, click: &gtk::GestureClick| {
+        click.emit_by_name::<()>("end", &[&None::<gdk::EventSequence>]);
+        assert_eq!(view.imp().state_of(1).pressed, None);
+    };
+    assert_eq!(controls_after(end), []);
+}
+
+/// A finger brings no pointer, so the tick beside a control that is on shows only
+/// once the control is held, and leaves it the press.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn held_control_outranks_the_tick() {
+    let (view, selection, window) = gallery();
+    view.set_geometry(Geometry {
+        tick: crate::TickMode::Selection,
+        ..view.geometry()
+    });
+    view.set_tick_placement(crate::Corner::TopEnd, 29);
+    pump();
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, position, id| pressed.borrow_mut().push((position, id))
+    });
+    let rect = view.item_rect(1).expect("b is shown");
+    let points: Vec<_> = (0..(rect.height() * 4.0) as i32)
+        .flat_map(|y| (0..(rect.width() * 4.0) as i32).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            (
+                f64::from(rect.x()) + f64::from(x) / 4.0,
+                f64::from(rect.y()) + f64::from(y) / 4.0,
+            )
+        })
+        .filter(|(x, y)| part_at(&view, 1, *x, *y) == Some(Part::Control(STAR)))
+        .collect();
+    view.set_hover(Some(Under::Item(1)));
+    let (x, y) = points
+        .into_iter()
+        .find(|(x, y)| part_at(&view, 1, *x, *y) == Some(Part::Tick))
+        .expect("the tick reaches over the control's target");
+    view.set_hover(None);
+    let click: gtk::GestureClick = controller(&view);
+    primary_pressed(&view, &click, 1, Some(Under::Item(1)), x, y);
+    primary_released(&view, &click, 1, x, y);
+    assert_eq!(pressed.take(), [(1, STAR)]);
+    assert_eq!(selection.selection().size(), 0, "the tick took nothing");
+    window.destroy();
+}
+
+/// A tick takes its item into the selection when it is released, and not when
+/// the press slid off it.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn tick_selects_on_release() {
+    let (view, selection, window) = gallery();
+    view.set_geometry(Geometry {
+        tick: crate::TickMode::Selection,
+        title_lines: 1,
+        ..view.geometry()
+    });
+    view.set_tick_placement(crate::Corner::BottomStart, 26);
+    pump();
+    let rect = view.item_rect(1).expect("b is shown");
+    let shown = |x: i32, y: i32| on_tick(&view, 1, f64::from(x), f64::from(y));
+    view.set_hover(Some(Under::Item(1)));
+    let (left, top) = (rect.x() as i32, rect.y() as i32);
+    let (x, y) = (top..top + rect.height() as i32)
+        .flat_map(|y| (left..left + rect.width() as i32).map(move |x| (x, y)))
+        .find(|(x, y)| shown(x - 5, y - 5) && shown(x + 5, y + 5))
+        .map(|(x, y)| (f64::from(x), f64::from(y)))
+        .expect("the tick is on the item");
+    let click: gtk::GestureClick = controller(&view);
+    let press = || primary_pressed(&view, &click, 1, Some(Under::Item(1)), x, y);
+
+    press();
+    assert_eq!(
+        selection.selection().size(),
+        0,
+        "nothing before the release"
+    );
+    let (away_x, away_y) = middle(&view, 1);
+    primary_released(&view, &click, 1, away_x, away_y);
+    assert_eq!(selection.selection().size(), 0, "released off the tick");
+    press();
+    view.set_hover(None);
+    primary_released(&view, &click, 1, x, y);
+    assert_eq!(selected(&selection), [1], "a tremor off the item keeps it");
+
+    view.set_hover(Some(Under::Item(1)));
+    press();
+    view.begin_editing(1, &gtk::Entry::new());
+    primary_released(&view, &click, 1, x, y);
+    assert_eq!(selected(&selection), [1], "a renamed item shows no tick");
+    window.destroy();
+}
+
+/// A press on an item right after one its control took is no double click.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn control_click_starts_no_double() {
+    let (view, _selection, window) = gallery();
+    let activations = Rc::new(std::cell::Cell::new(0));
+    view.connect_activate({
+        let activations = Rc::clone(&activations);
+        move |_, _| activations.set(activations.get() + 1)
+    });
+    let click: gtk::GestureClick = controller(&view);
+    let tap = |n_press: i32, (x, y): (f64, f64)| {
+        primary_pressed(&view, &click, n_press, Some(Under::Item(1)), x, y);
+        primary_released(&view, &click, n_press, x, y);
+    };
+    tap(1, control_middle(&view, 1, ACTIONS));
+    tap(2, middle(&view, 1));
+    assert_eq!(activations.get(), 0);
+    tap(1, middle(&view, 1));
+    tap(2, middle(&view, 1));
+    assert_eq!(activations.get(), 1);
+    window.destroy();
+}
+
+/// A control answers two pixels past its disc, over 32 pixels in all.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn control_answers_past_its_disc() {
+    let (view, _selection, window) = gallery();
+    let (x, y) = control_middle(&view, 1, ACTIONS);
+    let at = |away: f64| item_control_at(&view, 1, x + away, y).map(|(id, _)| id);
+    assert_eq!((at(-15.5), at(15.5)), (Some(ACTIONS), Some(ACTIONS)));
+    assert_eq!((at(-16.5), at(16.5)), (None, None));
+    window.destroy();
+}
+
+/// On a picture 69 pixels wide the two discs stand a pixel apart, and each
+/// answers at its own edge, where the other's target reaches.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn disc_answers_before_a_neighbor() {
+    let (view, _selection, window) = gallery();
+    view.set_geometry(Geometry {
+        cell_width: 75,
+        icon_size: 60,
+        ..view.geometry()
+    });
+    view.set_size_request(7 * 75, -1);
+    pump();
+    let disc = |id: u32| {
+        view.find_control(1, |control, spot| (control.id == id).then_some(spot))
+            .expect("the item has the control")
+    };
+    let (actions, star) = (disc(ACTIONS), disc(STAR));
+    let actions_end = actions.x() + actions.width();
+    assert_eq!((star.x() - actions_end, star.y()), (1.0, actions.y()));
+    let y = f64::from(star.y() + star.height() / 2.0);
+    let at = |x: f32| item_control_at(&view, 1, f64::from(x), y).map(|(id, _)| id);
+    assert_eq!(at(actions_end - 0.5), Some(ACTIONS));
+    assert_eq!(at(star.x() + 0.5), Some(STAR));
+
+    let pressed = Rc::new(Cell::new(None));
+    view.connect_control_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, _, id| pressed.set(Some(id))
+    });
+    let click: gtk::GestureClick = controller(&view);
+    let (x, slid) = (star.x() + star.width() / 2.0, actions_end - 0.5);
+    primary_pressed(&view, &click, 1, Some(Under::Item(1)), f64::from(x), y);
+    primary_released(&view, &click, 1, f64::from(slid), y);
+    assert_eq!(pressed.get(), None, "released on the other disc");
+    window.destroy();
+}
+
 /// The proxy assistive technology finds where the item at `position` is.
 fn proxy_of(view: &ItemView, position: u32) -> gtk::Accessible {
     let cell = view.item_rect(position).expect("the item is shown");
@@ -1449,6 +1747,28 @@ fn control_press_never_activates() {
     window.destroy();
 }
 
+/// A click on an item opens it though a hand's tremor ends it on a control; a
+/// press dragged onto the control opens nothing.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn tremor_onto_control_opens() {
+    let (view, _selection, window) = gallery();
+    view.set_single_click_activate(true);
+    let opened = activations(&view);
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = control_middle(&view, 1, ACTIONS);
+    assert_eq!(part_at(&view, 1, x + 15.0, y), Some(Part::Control(ACTIONS)));
+    let slide = |from: f64| {
+        primary_pressed(&view, &click, 1, Some(Under::Item(1)), from, y);
+        primary_released(&view, &click, 1, x + 15.0, y);
+    };
+    slide(x + 18.0);
+    assert_eq!(opened.get(), 1);
+    slide(x + 50.0);
+    assert_eq!(opened.get(), 1);
+    window.destroy();
+}
+
 /// Space selects in a view that toggles on a click, though its items carry
 /// checks of their own.
 #[gtk::test]
@@ -1600,7 +1920,8 @@ fn cell_button_needs_its_words() {
             sort: None,
         },
     ];
-    let view = ItemView::new(Rc::new(Named::default()), geometry.clone());
+    let presenter = Rc::new(Named::default());
+    let view = ItemView::new(presenter.clone(), geometry.clone());
     let model = gtk::StringList::new(&["a", "b"]);
     view.set_model(Some(&gtk::SingleSelection::new(Some(model))));
     let window = gtk::Window::builder()
@@ -1610,19 +1931,19 @@ fn cell_button_needs_its_words() {
         .build();
     window.present();
     pump();
-    let press = |position: u32| {
+    let spot = |position: u32| {
         let cell = view.item_rect(position).expect("shown");
         let (x, width) = crate::draw::column_spans(&geometry, cell.width(), false)[1];
-        let (x, y) = (
-            // The button stands at its column's end.
+        // The button stands at its column's end.
+        (
             f64::from(cell.x() + x + width) - 12.0,
             f64::from(cell.y() + cell.height() / 2.0),
-        );
-        assert_eq!(
-            view.position_at(x - f64::from(width) + 24.0, y),
-            None,
-            "beside the button"
-        );
+        )
+    };
+    let press = |position: u32| {
+        let (x, y) = spot(position);
+        let start = x + 12.0 - f64::from(geometry.columns[1].width);
+        assert_eq!(view.position_at(start + 12.0, y), None, "beside the button");
         let control = row_control_at(&view, position, x, y);
         assert_eq!(
             view.position_at(x, y),
@@ -1633,7 +1954,7 @@ fn cell_button_needs_its_words() {
     };
     assert!(matches!(
         press(0),
-        Some(RowControl::Cell {
+        Some(Part::Cell {
             column: 7,
             value: 0
         })
@@ -1642,6 +1963,32 @@ fn cell_button_needs_its_words() {
         press(1).is_none(),
         "an item without the words has no button"
     );
+
+    // A refresh while the button is held leaves its row undrawn, whether the
+    // pointer rests or slides within the button before the release.
+    let cells = Rc::new(RefCell::new(Vec::new()));
+    view.connect_cell_pressed({
+        let cells = Rc::clone(&cells);
+        move |_, position, column, value| cells.borrow_mut().push((position, column, value))
+    });
+    let click: gtk::GestureClick = controller(&view);
+    let (x, y) = spot(0);
+    primary_pressed(&view, &click, 1, view.under(x, y), x, y);
+    view.refresh_all();
+    primary_released(&view, &click, 1, x, y);
+    assert_eq!(cells.take(), [(0, 7, 0)]);
+    pump();
+    let slid = x - f64::from(view.settings().gtk_dnd_drag_threshold()) - 2.0;
+    primary_pressed(&view, &click, 1, view.under(x, y), x, y);
+    view.refresh_all();
+    primary_released(&view, &click, 1, slid, y);
+    assert_eq!(cells.take(), [(0, 7, 0)]);
+    pump();
+    primary_pressed(&view, &click, 1, view.under(x, y), x, y);
+    presenter.restored.set(true);
+    view.refresh_all();
+    primary_released(&view, &click, 1, x, y);
+    assert!(cells.take().is_empty(), "the button left while it was held");
     window.destroy();
 }
 

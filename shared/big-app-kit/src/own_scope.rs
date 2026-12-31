@@ -75,10 +75,6 @@ pub async fn can_ask_for_program() -> bool {
 /// GPU that does not drive the screens, as [`launch_on`] with
 /// [`Renderer::NonDefaultGpu`] does.
 ///
-/// While this process asks programs for their accessibility tree
-/// (`GNOME_ACCESSIBILITY=1`), a Chromium-family browser starts with the flag that
-/// makes it build the tree of web pages too.
-///
 /// # Errors
 ///
 /// The program could not be started.
@@ -99,8 +95,6 @@ pub fn launch(
             failed,
         );
     }
-    let accessible = with_page_accessibility(application);
-    let application = accessible.as_ref().unwrap_or(application);
     let context = launch_context(Renderer::DefaultGpu, token, started);
     // A given token travels in the context's environment, which D-Bus
     // activation does not pass on: such an entry is started by its command.
@@ -108,60 +102,6 @@ pub fn launch(
         return start(application, files, Some(&context));
     }
     application.launch(files, Some(&context))
-}
-
-/// Chromium-family browsers, by the program their entry runs. They build a web
-/// page's accessibility tree only when started with `--force-renderer-accessibility`,
-/// whatever the environment and `org.a11y.Status` say.
-const CHROMIUM_FAMILY: &[&str] = &[
-    "chromium",
-    "chromium-browser",
-    "google-chrome",
-    "google-chrome-stable",
-    "brave",
-    "brave-browser",
-    "vivaldi-stable",
-    "microsoft-edge-stable",
-    "opera",
-];
-
-/// `application` started with `--force-renderer-accessibility` when it is a
-/// Chromium-family browser and this process asks programs for their
-/// accessibility tree (`GNOME_ACCESSIBILITY=1`). A browser that is already
-/// running keeps the flags it started with. The copy has no desktop id.
-///
-/// Reads the entry on the calling thread, as [`prefers_non_default_gpu`] does:
-/// [`launch`] answers whether the program started, and the shell tells the
-/// person when it did not.
-fn with_page_accessibility(application: &gio::AppInfo) -> Option<gio::AppInfo> {
-    std::env::var_os("GNOME_ACCESSIBILITY").filter(|value| value == "1")?;
-    // Parsed from `Exec`: GIO's executable keeps the quotes of a quoted
-    // program, and an entry without `Exec` has none.
-    let argv = glib::shell_parse_argv(application.commandline()?).ok()?;
-    let program = std::path::Path::new(argv.first()?);
-    if !CHROMIUM_FAMILY.contains(&program.file_name()?.to_str()?) {
-        return None;
-    }
-    forcing_page_accessibility(&entry(application)?)
-}
-
-/// The program of the entry `keys` holds, `--force-renderer-accessibility` after
-/// its own name.
-fn forcing_page_accessibility(keys: &glib::KeyFile) -> Option<gio::AppInfo> {
-    let exec = keys.string("Desktop Entry", "Exec").ok()?;
-    // The program is the first argument, quoted when it holds a space; the field
-    // codes after it stay unquoted for GIO to expand.
-    let end = match exec.strip_prefix('"') {
-        Some(quoted) => quoted.find('"')? + 2,
-        None => exec.find(' ').unwrap_or(exec.len()),
-    };
-    let (program, arguments) = exec.split_at(end);
-    keys.set_string(
-        "Desktop Entry",
-        "Exec",
-        &format!("{program} --force-renderer-accessibility{arguments}"),
-    );
-    big_relm4_components::desktop_entry::app_info_from_keyfile(keys)
 }
 
 /// Start the desktop entry `Exec` value `exec` in the desktop's terminal, in a
@@ -227,8 +167,7 @@ const SOFTWARE_RENDERING: [(&str, &str); 8] = [
 ];
 
 /// [`launch`] drawing with `renderer`, whatever the desktop entry prefers. The
-/// command line is the entry's own for every renderer, with [`launch`]'s
-/// accessibility flag.
+/// command line is the entry's own for every renderer.
 ///
 /// A GPU takes the variables switcheroo-control names for it, which also keep
 /// a Vulkan program that picks the dedicated GPU by itself (DXVK) on the
@@ -250,7 +189,6 @@ pub fn launch_on(
     started: Option<Started>,
     failed: Option<Failed>,
 ) -> Result<(), glib::Error> {
-    let application = &with_page_accessibility(application).unwrap_or_else(|| application.clone());
     let context = launch_context(renderer, token, started);
     if renderer != Renderer::Software {
         let application = application.clone();

@@ -76,14 +76,18 @@ pub struct ItemView {
     pub(crate) pending: Cell<Option<Pending>>,
     /// The item the last primary press landed on, its position then, where in
     /// the view, and whether the model changed since, after which a release
-    /// opens only that same item.
-    pub(crate) press_item: glib::WeakRef<glib::Object>,
+    /// opens only that same item. Held until the release: a tree's model makes
+    /// a row anew once nothing holds it.
+    pub(crate) press_item: RefCell<Option<glib::Object>>,
     pub(crate) press_position: Cell<Option<u32>>,
     pub(crate) press_point: Cell<(f64, f64)>,
+    /// Where the press was on the surface, which stays when a page scrolls the
+    /// view under a still pointer.
+    pub(crate) press_on_surface: Cell<(f64, f64)>,
     pub(crate) press_disturbed: Cell<bool>,
-    /// The first press of a double click was on another model, whose items the
-    /// second one does not open.
-    pub(crate) model_swapped: Cell<bool>,
+    /// Whether the second press of a double click opens its item: not after a
+    /// first one a part of the item took, or on the items of another model.
+    pub(crate) second_opens: Cell<bool>,
     pub(crate) single_click: Cell<bool>,
     pub(crate) toggle_selection: Cell<bool>,
     /// Every other row shaded, for a long list of rows read across.
@@ -174,11 +178,12 @@ impl Default for ItemView {
             offset_after_layout: Cell::new(None),
             band: Cell::new(None),
             pending: Cell::new(None),
-            press_item: glib::WeakRef::new(),
+            press_item: RefCell::new(None),
             press_position: Cell::new(None),
             press_point: Cell::default(),
+            press_on_surface: Cell::default(),
             press_disturbed: Cell::new(false),
-            model_swapped: Cell::new(false),
+            second_opens: Cell::new(false),
             single_click: Cell::new(false),
             toggle_selection: Cell::new(false),
             stripes: Cell::new(false),
@@ -334,6 +339,15 @@ impl WidgetImpl for ItemView {
         // screenful again from the model.
         self.cache.borrow_mut().entries.clear();
         self.icons.borrow_mut().clear();
+    }
+
+    fn system_setting_changed(&self, setting: &gtk::SystemSetting) {
+        self.parent_system_setting_changed(setting);
+        if *setting == gtk::SystemSetting::IconTheme {
+            self.icons.borrow_mut().renew();
+            self.cache.borrow_mut().entries.clear();
+            self.obj().queue_draw();
+        }
     }
 
     fn request_mode(&self) -> gtk::SizeRequestMode {
@@ -757,9 +771,9 @@ impl ItemView {
         self.reveal_after_layout.set(None);
         // A press under way was on an item of the old model.
         self.pending.set(None);
-        self.press_item.set(None);
+        self.press_item.take();
         self.press_disturbed.set(true);
-        self.model_swapped.set(true);
+        self.second_opens.set(false);
         let gone = self.a11y.borrow_mut().clear();
         for proxy in gone {
             proxy.unparent();

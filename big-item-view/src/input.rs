@@ -16,7 +16,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
 
 use crate::layout::{Rect, Step};
-use crate::view::{ItemView, Pending, Under};
+use crate::view::{ItemView, Part, Pending, Under};
 use crate::{Flow, ItemPresenter, TickMode};
 
 /// How close to an edge a rubber band has to be for the view to scroll under it.
@@ -118,6 +118,15 @@ fn modifiers(controller: &impl IsA<gtk::EventController>) -> (bool, bool) {
     )
 }
 
+/// Where the event `gesture` handles is on the surface; `in_view`, its place in
+/// the view, for one that has none.
+fn on_surface(gesture: &gtk::GestureClick, in_view: (f64, f64)) -> (f64, f64) {
+    gesture
+        .current_event()
+        .and_then(|event| event.position())
+        .unwrap_or(in_view)
+}
+
 fn select_range(view: &ItemView, from: u32, to: u32, unselect_rest: bool) {
     if let Some(model) = view.model() {
         let (start, end) = (from.min(to), from.max(to));
@@ -141,9 +150,7 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
     let geometry = imp.geometry.borrow();
     let shown = match geometry.tick {
         TickMode::None => false,
-        TickMode::Selection => {
-            imp.under.get() == Some(Under::Item(position)) || imp.toggle_selection.get()
-        }
+        TickMode::Selection => crate::draw::selection_tick_shown(imp.state_of(position)),
         TickMode::Check => true,
     };
     let Some(rect) = view.item_rect(position) else {
@@ -160,8 +167,9 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
 }
 
 /// The id of the item control shown at `(x, y)` in view coordinates on the
-/// item at `position`, and where it is drawn. Controls never overlap
-/// (`draw::control_boxes`), so the first is the only one there.
+/// item at `position`, and where it is drawn. A small picture brings two discs
+/// closer than their targets are wide, so the disc under the point answers
+/// before a target that reaches over it.
 fn item_control_at(
     view: &ItemView,
     position: u32,
@@ -170,20 +178,22 @@ fn item_control_at(
 ) -> Option<(u32, graphene::Rect)> {
     let state = view.imp().state_of(position);
     let point = graphene::Point::new(x as f32, y as f32);
-    view.find_control(position, |control, spot| {
-        (crate::draw::control_shown(control, state) && spot.contains_point(&point))
-            .then_some((control.id, spot))
-    })
+    let mut reached = None;
+    let on_disc = view.find_control(position, |control, spot| {
+        if !crate::draw::control_shown(control, state) {
+            return None;
+        }
+        if reached.is_none() && crate::draw::control_target(&spot).contains_point(&point) {
+            reached = Some((control.id, spot));
+        }
+        spot.contains_point(&point).then_some((control.id, spot))
+    });
+    on_disc.or(reached)
 }
 
-/// What a press at `(x, y)` in view coordinates lands on in a row besides the
-/// item: a tree row's expander, or a cell that acts.
-pub(crate) enum RowControl {
-    Expander(gtk::TreeListRow),
-    Cell { column: u32, value: u32 },
-}
-
-pub(crate) fn row_control_at(view: &ItemView, position: u32, x: f64, y: f64) -> Option<RowControl> {
+/// The expander or the acting cell at `(x, y)` in view coordinates in the row
+/// at `position`.
+pub(crate) fn row_control_at(view: &ItemView, position: u32, x: f64, y: f64) -> Option<Part> {
     let imp = view.imp();
     let rect = view.item_rect(position)?;
     let geometry = imp.geometry.borrow();
@@ -197,7 +207,7 @@ pub(crate) fn row_control_at(view: &ItemView, position: u32, x: f64, y: f64) -> 
         let outer = crate::draw::primary_span(&geometry, size, rtl);
         let depth = u16::try_from(row.depth()).unwrap_or(u16::MAX);
         if crate::draw::expander_box(&geometry, outer, depth, rtl).contains_point(&point) {
-            return Some(RowControl::Expander(row.clone()));
+            return Some(Part::Expander);
         }
     }
     let spans = crate::draw::column_spans(&geometry, size.0, rtl);
@@ -212,23 +222,52 @@ pub(crate) fn row_control_at(view: &ItemView, position: u32, x: f64, y: f64) -> 
             crate::draw::star_at(&geometry, column, span, size.1, point.x(), rtl)?
         }
         crate::ColumnShows::Button(_)
-            if imp.drawn(&item, |content| content.hides_button) == Some(true) =>
+            if imp.read_content(position, &item, |content| content.hides_button) == Some(true) =>
         {
             return None;
         }
         crate::ColumnShows::Button(_) => 0,
         crate::ColumnShows::CellButton(_) => {
-            let words = imp.drawn_cell(&item, index)?;
+            let words = imp.cell_words(position, &item, &geometry, index, span.1)?;
             crate::draw::cell_button_box(&geometry, column, span, size.1, &words, rtl)
                 .filter(|button| button.contains_point(&point))?;
             0
         }
         crate::ColumnShows::Primary | crate::ColumnShows::Cell(_) => return None,
     };
-    Some(RowControl::Cell {
+    Some(Part::Cell {
         column: column.id,
         value: u32::from(value),
     })
+}
+
+/// The part of the item at `position` that takes a press at `(x, y)` in view
+/// coordinates for itself.
+fn part_at(view: &ItemView, position: u32, x: f64, y: f64) -> Option<Part> {
+    row_control_at(view, position, x, y)
+        .or_else(|| on_tick(view, position, x, y).then_some(Part::Tick))
+        .or_else(|| item_control_at(view, position, x, y).map(|(id, _)| Part::Control(id)))
+}
+
+/// Whether the item at `position` still shows `part`, the one a press took, at
+/// `(x, y)` in view coordinates. Asked of that part alone: while it is held, its item
+/// also shows what only the pointer brings, which may reach over it.
+fn shows_part(view: &ItemView, position: u32, part: Part, x: f64, y: f64) -> bool {
+    match part {
+        Part::Tick => on_tick(view, position, x, y),
+        Part::Control(id) => {
+            let state = view.imp().state_of(position);
+            let point = graphene::Point::new(x as f32, y as f32);
+            view.find_control(position, |control, spot| {
+                (control.id == id
+                    && crate::draw::control_shown(control, state)
+                    && crate::draw::control_target(&spot).contains_point(&point))
+                .then_some(())
+            })
+            .is_some()
+        }
+        Part::Expander | Part::Cell { .. } => row_control_at(view, position, x, y) == Some(part),
+    }
 }
 
 fn install_click(view: &ItemView) {
@@ -269,6 +308,23 @@ fn install_click(view: &ItemView) {
             primary_released(&view, gesture, n_press, x, y);
         }
     });
+    let weak = view.downgrade();
+    // After the release, and also where none comes: a second finger, a gesture of
+    // the page around the view and a cancel end the press without one.
+    click.connect_closure(
+        "end",
+        true,
+        glib::closure_local!(move |_: gtk::GestureClick, _: Option<gdk::EventSequence>| {
+            let Some(view) = weak.upgrade() else {
+                return;
+            };
+            view.imp().press_item.take();
+            if let Some(Pending::Part(_)) = view.imp().pending.get() {
+                view.imp().pending.set(None);
+                view.queue_draw();
+            }
+        }),
+    );
     view.add_controller(click);
 }
 
@@ -327,15 +383,16 @@ fn primary_pressed(
     let toggling = imp.toggle_selection.get();
     let ctrl = ctrl || toggling;
     if n_press == 1 {
-        imp.model_swapped.set(false);
+        imp.second_opens.set(true);
     }
-    let opens = n_press == 2 && !imp.model_swapped.get() && !imp.single_click.get() && !toggling;
+    let opens = n_press == 2 && imp.second_opens.get() && !imp.single_click.get() && !toggling;
     let item = under.and_then(Under::item);
     imp.pending.set(None);
     let pressed = item.and_then(|position| view.model()?.item(position));
-    imp.press_item.set(pressed.as_ref());
+    imp.press_item.replace(pressed);
     imp.press_position.set(item);
     imp.press_point.set((x, y));
+    imp.press_on_surface.set(on_surface(gesture, (x, y)));
     imp.press_disturbed.set(false);
     let position = match under {
         Some(Under::Item(position)) => position,
@@ -353,14 +410,18 @@ fn primary_pressed(
             return;
         }
     };
-    if take_press(view, position, x, y) {
+    if let Some(part) = part_at(view, position, x, y) {
         gesture.set_state(gtk::EventSequenceState::Claimed);
-        imp.pending.set(Some(Pending::Taken));
+        imp.pending.set(Some(Pending::Part(part)));
+        imp.second_opens.set(false);
+        if matches!(part, Part::Control(_)) {
+            view.queue_draw();
+        }
         return;
     }
     imp.set_cursor(Some(position));
     select_on_press(view, position, ctrl, shift);
-    if opens && !imp.model_swapped.get() {
+    if opens && imp.second_opens.get() {
         imp.pending.set(None);
         view.emit_by_name::<()>("activate", &[&position]);
     }
@@ -385,39 +446,56 @@ fn press_empty_part(view: &ItemView, position: u32, opens: bool, (ctrl, shift): 
     }));
 }
 
-/// Act on what a press on `position` lands on inside the item: a tree row's
-/// expander, a row's cell, the tick or an item control. Whether one took the
-/// press, which then selects nothing.
-fn take_press(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
+/// The release of the press that `part` of an item took, which acts while that
+/// item still shows it where it was pressed. One that slid to `slid_to` acts only
+/// over the same part, so sliding off it takes the press back.
+fn release_part(view: &ItemView, part: Part, slid_to: Option<(f64, f64)>) {
     let imp = view.imp();
-    match row_control_at(view, position, x, y) {
-        Some(RowControl::Expander(row)) => {
-            row.set_expanded(!row.is_expanded());
+    let pressed = imp.press_item.borrow().clone();
+    let (x, y) = slid_to.unwrap_or(imp.press_point.get());
+    // A row just refreshed has no drawing to tell its empty part by.
+    let under = view.under(x, y).map(Under::position);
+    let released_on = under.filter(|position| {
+        pressed.is_some()
+            && view.model().and_then(|model| model.item(*position)) == pressed
+            && if slid_to.is_some() {
+                part_at(view, *position, x, y) == Some(part)
+            } else {
+                shows_part(view, *position, part, x, y)
+            }
+    });
+    // Cleared only now: what shows under the pointer alone counts as shown while its
+    // press is pending.
+    imp.pending.set(None);
+    imp.press_item.take();
+    view.queue_draw();
+    let Some(position) = released_on else {
+        return;
+    };
+    match part {
+        Part::Expander => {
+            if let Some(row) = pressed.and_downcast::<gtk::TreeListRow>() {
+                row.set_expanded(!row.is_expanded());
+            }
             imp.set_cursor(Some(position));
-            return true;
         }
-        Some(RowControl::Cell { column, value }) => {
+        Part::Cell { column, value } => {
             imp.set_cursor(Some(position));
             view.emit_by_name::<()>("cell-pressed", &[&position, &column, &value]);
-            return true;
         }
-        None => {}
-    }
-    if on_tick(view, position, x, y) {
-        go_on_from(view, position);
-        if imp.geometry.borrow().tick == TickMode::Check {
-            view.emit_by_name::<()>("check-toggled", &[&position]);
-        } else {
-            toggle(view, position);
+        Part::Tick => {
+            go_on_from(view, position);
+            if imp.geometry.borrow().tick == TickMode::Check {
+                view.emit_by_name::<()>("check-toggled", &[&position]);
+            } else {
+                toggle(view, position);
+            }
         }
-        return true;
+        Part::Control(id) => {
+            imp.set_cursor(Some(position));
+            view.emit_by_name::<()>("control-pressed", &[&position, &id]);
+        }
     }
-    let Some((id, _)) = item_control_at(view, position, x, y) else {
-        return false;
-    };
-    imp.set_cursor(Some(position));
-    view.emit_by_name::<()>("control-pressed", &[&position, &id]);
-    true
 }
 
 /// The selection a press on `position` makes now, or leaves for the release.
@@ -446,7 +524,15 @@ fn select_on_press(view: &ItemView, position: u32, ctrl: bool, shift: bool) {
 fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, x: f64, y: f64) {
     let imp = view.imp();
     let (press_x, press_y) = imp.press_point.get();
-    let dragged = view.drag_check_threshold(press_x as i32, press_y as i32, x as i32, y as i32);
+    let is_drag = |from: (f64, f64), to: (f64, f64)| {
+        view.drag_check_threshold(from.0 as i32, from.1 as i32, to.0 as i32, to.1 as i32)
+    };
+    if let Some(Pending::Part(part)) = imp.pending.get() {
+        let slid = is_drag(imp.press_on_surface.get(), on_surface(gesture, (x, y)));
+        release_part(view, part, slid.then_some((x, y)));
+        return;
+    }
+    let dragged = is_drag((press_x, press_y), (x, y));
     // A press on the empty part of a row that went on as a drag was no click.
     let pending = imp
         .pending
@@ -482,22 +568,17 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
             {
                 model.select_item(position, true);
             }
-            if !imp.model_swapped.get() {
+            if imp.second_opens.get() {
                 view.emit_by_name::<()>("activate", &[&position]);
             }
         }
-        Some(Pending::Taken) => {
-            imp.press_item.set(None);
-            return;
-        }
-        None => {}
+        Some(Pending::Part(_)) | None => {}
     }
     // After a change to the model, only the pressed item itself opens; the
     // selection above may have changed it too, through its handlers, and a
     // new model forgets the pressed item.
     disturbed |= imp.press_disturbed.replace(false);
-    let pressed = imp.press_item.upgrade();
-    imp.press_item.set(None);
+    let pressed = imp.press_item.take();
     // A hand's tremor may slip off the item it pressed, which opens all the
     // same; a press dragged further opens it only when released over it.
     let opened = view
@@ -520,9 +601,7 @@ fn primary_released(view: &ItemView, gesture: &gtk::GestureClick, n_press: i32, 
         && !ctrl
         && !shift
         && let Some(position) = opened
-        && !on_tick(view, position, x, y)
-        && row_control_at(view, position, x, y).is_none()
-        && item_control_at(view, position, x, y).is_none()
+        && (!dragged || part_at(view, position, x, y).is_none())
     {
         view.emit_by_name::<()>("activate", &[&position]);
     }

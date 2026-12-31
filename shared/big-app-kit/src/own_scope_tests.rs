@@ -350,45 +350,6 @@ fn bus_activated_entry_gets_environment() {
     assert!(environment.contains(&"LIBGL_ALWAYS_SOFTWARE=1".to_owned()));
 }
 
-#[test]
-fn chromium_starts_with_page_tree() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::temp_dir().join(format!("big-page-tree-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let program = dir.join("chromium");
-    std::fs::write(
-        &program,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.part\" && mv \"$0.part\" \"$0.args\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let keys = glib::KeyFile::new();
-    keys.load_from_data(
-        &format!(
-            "[Desktop Entry]\nType=Application\nName=Web\nExec=\"{}\" --incognito %U\n",
-            program.display()
-        ),
-        glib::KeyFileFlags::NONE,
-    )
-    .unwrap();
-
-    forcing_page_accessibility(&keys)
-        .expect("an entry")
-        .launch_uris(&["https://example.org/"], gio::AppLaunchContext::NONE)
-        .unwrap();
-    let args = dir.join("chromium.args");
-    let start = std::time::Instant::now();
-    while !args.exists() && start.elapsed() < std::time::Duration::from_secs(5) {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    let args = std::fs::read_to_string(args);
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(
-        args.unwrap(),
-        "--force-renderer-accessibility\n--incognito\nhttps://example.org/\n"
-    );
-}
-
 /// Run `test` again in a child with `variables`, for what this process reads
 /// once: its environment, GIO's index of desktop files.
 fn run_in_child(test: &str, variables: &[(&str, &std::ffi::OsStr)]) {
@@ -471,55 +432,8 @@ fn given_token_reaches_bus_activatable_handler() {
     );
 }
 
-/// A Chromium entry whose `Exec` quotes the program still gets the page tree.
-#[test]
-fn quoted_chromium_gets_page_tree() {
-    use std::os::unix::fs::PermissionsExt as _;
-    if std::env::var_os("GNOME_ACCESSIBILITY").is_none_or(|value| value != "1") {
-        run_in_child(
-            "own_scope::tests::quoted_chromium_gets_page_tree",
-            &[("GNOME_ACCESSIBILITY", std::ffi::OsStr::new("1"))],
-        );
-        return;
-    }
-    let dir = glib::mkdtemp(std::env::temp_dir().join("big-app-kit-chromium-XXXXXX"))
-        .expect("temporary directory");
-    let program = dir.join("chromium");
-    std::fs::write(&program, "#!/bin/sh\n").expect("program");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("executable");
-    let entry = dir.join("org.example.Web.desktop");
-    std::fs::write(
-        &entry,
-        format!(
-            "[Desktop Entry]\nType=Application\nName=Web\nExec=\"{}\" %U\n",
-            program.display()
-        ),
-    )
-    .expect("desktop file");
-    let application =
-        big_testkit::desktop_entry::app_info_from_file(&entry).expect("valid desktop file");
-    let accessible = with_page_accessibility(&application).and_then(|copy| copy.commandline());
-    std::fs::remove_dir_all(&dir).expect("temporary directory removed");
-    let commandline = accessible.expect("a Chromium-family entry");
-    assert!(
-        commandline
-            .to_string_lossy()
-            .contains("--force-renderer-accessibility"),
-        "{commandline:?}"
-    );
-}
-
 #[test]
 fn entry_without_exec_is_refused() {
-    if std::env::var_os("GNOME_ACCESSIBILITY").is_none_or(|value| value != "1") {
-        // Only read while programs are asked for their accessibility tree:
-        // run this test again in a child that asks.
-        run_in_child(
-            "own_scope::tests::entry_without_exec_is_refused",
-            &[("GNOME_ACCESSIBILITY", std::ffi::OsStr::new("1"))],
-        );
-        return;
-    }
     let keys = glib::KeyFile::new();
     keys.load_from_data(
         "[Desktop Entry]\nType=Application\nName=Broken\n",

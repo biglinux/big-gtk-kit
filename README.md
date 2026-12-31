@@ -121,7 +121,19 @@ This turns on what needs no change at the call sites:
   after that (GTK 4.24);
 - keeping the widget that loses the keyboard until the change of focus is over:
   a selectable label that takes the focus from a button just removed reads that
-  button after it was freed (GTK 4.24, still so on `main`).
+  button after it was freed (GTK 4.24, still so on `main`);
+- bringing back a window whose frame the graphics driver lost: NVIDIA's EGL,
+  refused memory by the kernel, drops a frame and reports it shown, and GDK
+  waits without end for the answer to it, so the window neither draws nor
+  follows a resize (`upstream/gtk/lost-frame.md`). A window or a menu that
+  stopped has its request sent again and is drawn whole, within five seconds;
+  the check wakes a program that draws once in two seconds at most, and ends
+  seconds after the last frame. A window stays out when the frame lost was its
+  first, or the one the check itself had it draw;
+- typing accents, emoji and input methods in the window in use: a program's
+  windows share one text input, and a field that gets the focus in a window
+  behind takes it, so what the compositor composes goes there unseen (GTK 4.24,
+  still so on `main`; `upstream/gtk/background-text-input.md`).
 
 ## Workarounds
 
