@@ -1309,6 +1309,33 @@ fn control_answers_past_its_disc() {
     window.destroy();
 }
 
+/// On a picture 69 pixels wide the two discs stand a pixel apart, and each
+/// answers at its own edge, where the other's target reaches.
+#[gtk::test]
+#[ignore = "needs a display"]
+fn disc_answers_before_a_neighbor() {
+    let (view, _selection, window) = gallery();
+    view.set_geometry(Geometry {
+        cell_width: 75,
+        icon_size: 60,
+        ..view.geometry()
+    });
+    view.set_size_request(7 * 75, -1);
+    pump();
+    let disc = |id: u32| {
+        view.find_control(1, |control, spot| (control.id == id).then_some(spot))
+            .expect("the item has the control")
+    };
+    let (actions, star) = (disc(ACTIONS), disc(STAR));
+    let actions_end = actions.x() + actions.width();
+    assert_eq!((star.x() - actions_end, star.y()), (1.0, actions.y()));
+    let y = f64::from(star.y() + star.height() / 2.0);
+    let at = |x: f32| item_control_at(&view, 1, f64::from(x), y).map(|(id, _)| id);
+    assert_eq!(at(actions_end - 0.5), Some(ACTIONS));
+    assert_eq!(at(star.x() + 0.5), Some(STAR));
+    window.destroy();
+}
+
 /// The proxy assistive technology finds where the item at `position` is.
 fn proxy_of(view: &ItemView, position: u32) -> gtk::Accessible {
     let cell = view.item_rect(position).expect("the item is shown");
@@ -1864,7 +1891,8 @@ fn cell_button_needs_its_words() {
         "an item without the words has no button"
     );
 
-    // A picture that arrives while the button is held leaves its row undrawn.
+    // A refresh while the button is held leaves its row undrawn, whether the
+    // pointer rests or slides within the button before the release.
     let cells = Rc::new(RefCell::new(Vec::new()));
     view.connect_cell_pressed({
         let cells = Rc::clone(&cells);
@@ -1875,6 +1903,12 @@ fn cell_button_needs_its_words() {
     primary_pressed(&view, &click, 1, view.under(x, y), x, y);
     view.refresh_all();
     primary_released(&view, &click, 1, x, y);
+    assert_eq!(cells.take(), [(0, 7, 0)]);
+    pump();
+    let slid = x - f64::from(view.settings().gtk_dnd_drag_threshold()) - 2.0;
+    primary_pressed(&view, &click, 1, view.under(x, y), x, y);
+    view.refresh_all();
+    primary_released(&view, &click, 1, slid, y);
     assert_eq!(cells.take(), [(0, 7, 0)]);
     window.destroy();
 }

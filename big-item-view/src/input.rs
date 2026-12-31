@@ -169,8 +169,9 @@ fn on_tick(view: &ItemView, position: u32, x: f64, y: f64) -> bool {
 }
 
 /// The id of the item control shown at `(x, y)` in view coordinates on the
-/// item at `position`, and where it is drawn. Discs never overlap
-/// (`draw::control_boxes`); on the edge two targets share, the first answers.
+/// item at `position`, and where it is drawn. A small picture brings two discs
+/// closer than their targets are wide, so the disc under the point answers
+/// before a target that reaches over it.
 fn item_control_at(
     view: &ItemView,
     position: u32,
@@ -179,11 +180,17 @@ fn item_control_at(
 ) -> Option<(u32, graphene::Rect)> {
     let state = view.imp().state_of(position);
     let point = graphene::Point::new(x as f32, y as f32);
-    view.find_control(position, |control, spot| {
-        (crate::draw::control_shown(control, state)
-            && crate::draw::control_target(&spot).contains_point(&point))
-        .then_some((control.id, spot))
-    })
+    let mut reached = None;
+    let on_disc = view.find_control(position, |control, spot| {
+        if !crate::draw::control_shown(control, state) {
+            return None;
+        }
+        if reached.is_none() && crate::draw::control_target(&spot).contains_point(&point) {
+            reached = Some((control.id, spot));
+        }
+        spot.contains_point(&point).then_some((control.id, spot))
+    });
+    on_disc.or(reached)
 }
 
 /// The expander or the acting cell at `(x, y)` in view coordinates in the row
@@ -223,7 +230,7 @@ pub(crate) fn row_control_at(view: &ItemView, position: u32, x: f64, y: f64) -> 
         }
         crate::ColumnShows::Button(_) => 0,
         crate::ColumnShows::CellButton(_) => {
-            let words = imp.drawn_cell(&item, index)?;
+            let words = imp.cell_words(position, &item, &geometry, index, span.1)?;
             crate::draw::cell_button_box(&geometry, column, span, size.1, &words, rtl)
                 .filter(|button| button.contains_point(&point))?;
             0

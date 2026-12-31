@@ -267,21 +267,7 @@ impl imp::ItemView {
                 .iter()
                 .zip(draw::column_spans(&geometry, size.0, rtl))
                 .map(|(column, (_, width))| {
-                    let (index, room) = match column.shows {
-                        crate::ColumnShows::Primary
-                        | crate::ColumnShows::Stars(_)
-                        | crate::ColumnShows::Button(_) => return None,
-                        crate::ColumnShows::Cell(index) => (index, width),
-                        crate::ColumnShows::CellButton(index) => {
-                            (index, width - 2.0 * draw::CELL_BUTTON_PAD.0)
-                        }
-                    };
-                    Some(draw::cell_layout(
-                        &contexts.0,
-                        &geometry,
-                        entry.content.cells.get(index).map_or("", String::as_str),
-                        room,
-                    ))
+                    draw::column_words(&contexts.0, &geometry, column, &entry.content, width)
                 })
                 .collect();
             entry.layouts_for = layouts_for;
@@ -382,15 +368,25 @@ impl imp::ItemView {
             .map(|entry| read(&entry.content))
     }
 
-    /// The words the column `index` of `item` was last drawn with.
-    pub(crate) fn drawn_cell(&self, item: &glib::Object, index: usize) -> Option<pango::Layout> {
-        self.cache
-            .borrow()
-            .entries
-            .get(&(item.as_ptr() as usize))?
-            .cells
-            .get(index)?
-            .clone()
+    /// The words of the column `index`, `width` wide, of `item` at `position`: the
+    /// ones last drawn, or laid out now for an item whose drawing was just
+    /// dropped by a refresh.
+    pub(crate) fn cell_words(
+        &self,
+        position: u32,
+        item: &glib::Object,
+        geometry: &crate::Geometry,
+        index: usize,
+        width: f32,
+    ) -> Option<pango::Layout> {
+        if let Some(entry) = self.cache.borrow().entries.get(&(item.as_ptr() as usize)) {
+            return entry.cells.get(index)?.clone();
+        }
+        let presenter = self.presenter.borrow().clone()?;
+        let mut content = ItemContent::default();
+        presenter.content(position, &crate::view::presented(item), &mut content);
+        let column = geometry.columns.get(index)?;
+        draw::column_words(&self.font_contexts().0, geometry, column, &content, width)
     }
 
     fn icon_arrived(&self, key: &IconKey, asked: Asked, picture: IconPicture) {

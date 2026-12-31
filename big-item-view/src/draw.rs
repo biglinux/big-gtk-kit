@@ -888,6 +888,24 @@ pub(crate) fn cell_layout(
     layout
 }
 
+/// The words `column`, `width` wide, draws from `content`; `None` for a column
+/// that draws none of its own.
+pub(crate) fn column_words(
+    context: &pango::Context,
+    geometry: &Geometry,
+    column: &crate::Column,
+    content: &ItemContent,
+    width: f32,
+) -> Option<pango::Layout> {
+    let (index, room) = match column.shows {
+        ColumnShows::Primary | ColumnShows::Stars(_) | ColumnShows::Button(_) => return None,
+        ColumnShows::Cell(index) => (index, width),
+        ColumnShows::CellButton(index) => (index, width - 2.0 * CELL_BUTTON_PAD.0),
+    };
+    let text = content.cells.get(index).map_or("", String::as_str);
+    Some(cell_layout(context, geometry, text, room))
+}
+
 /// How far a cell button's words sit from its edge, across and down.
 pub(crate) const CELL_BUTTON_PAD: (f32, f32) = (12.0, 6.0);
 
