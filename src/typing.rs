@@ -329,6 +329,7 @@ mod tests {
     #[test]
     fn client_keeps_its_floating_reference() {
         require_gtk_test(|| {
+            record_input();
             install();
             let context = glib::Type::from_name("GtkIMContextWayland").expect("GTK on Wayland");
             let context = glib::Object::with_type(context)
