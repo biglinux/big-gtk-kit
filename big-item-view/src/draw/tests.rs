@@ -327,7 +327,7 @@ fn texture_clip(nodes: &[gsk::RenderNode]) -> Option<gsk::RoundedRect> {
 
 /// The nodes of a selected photograph under the keyboard's cursor, filling
 /// a grid item with a 14 pixel radius and a badge, and the item's background.
-fn filled_nodes() -> (Vec<gsk::RenderNode>, graphene::Rect) {
+fn filled_nodes(state: State) -> (Vec<gsk::RenderNode>, graphene::Rect) {
     let geometry = Geometry {
         title_lines: 0,
         radius: 14.0,
@@ -343,13 +343,6 @@ fn filled_nodes() -> (Vec<gsk::RenderNode>, graphene::Rect) {
         }],
         ..ItemContent::default()
     };
-    let state = State {
-        selected: true,
-        cursor: true,
-        focus_visible: true,
-        view_focused: true,
-        ..State::default()
-    };
     let picture = texture(4, 3);
     let node = node_of(&geometry, &content, Picture::Texture(&picture), state, TICK);
     (flattened(&node), background(&geometry, size))
@@ -360,7 +353,7 @@ fn filled_nodes() -> (Vec<gsk::RenderNode>, graphene::Rect) {
 #[gtk::test]
 #[ignore = "needs a display"]
 fn fill_is_cut_to_the_item() {
-    let (nodes, bg) = filled_nodes();
+    let (nodes, bg) = filled_nodes(State::default());
     let clip = texture_clip(&nodes).expect("the picture is clipped");
     assert_eq!(*clip.bounds(), bg);
     assert_eq!(clip.corner()[0].width(), 14.0);
@@ -377,27 +370,48 @@ fn fill_is_cut_to_the_item() {
     );
 }
 
-/// The selected frame and the keyboard's ring are drawn over a filling
-/// picture, the keyboard's inside the frame.
+/// A filling picture shows the selection as a frame over it and the keyboard as a frame
+/// with a line inside, wider on a selected one.
 #[gtk::test]
 #[ignore = "needs a display"]
 fn fill_rings_over_the_picture() {
-    let (nodes, bg) = filled_nodes();
-    let textured = nodes
-        .iter()
-        .position(|node| node.node_type() == gsk::RenderNodeType::TextureScaleNode)
-        .expect("the picture is drawn");
-    let rings: Vec<graphene::Rect> = nodes
-        .iter()
-        .skip(textured)
-        .filter(|node| node.node_type() == gsk::RenderNodeType::BorderNode)
-        .map(gsk::RenderNode::bounds)
-        .collect();
-    assert!(
-        rings.contains(&bg.inset_r(4.0, 4.0)),
-        "the keyboard's ring: {rings:?}"
-    );
-    assert!(rings.contains(&bg), "the selected frame: {rings:?}");
+    let keyboard = State {
+        cursor: true,
+        focus_visible: true,
+        view_focused: true,
+        ..State::default()
+    };
+    let selected = State {
+        selected: true,
+        ..State::default()
+    };
+    let both = State {
+        selected: true,
+        ..keyboard
+    };
+    for (state, line) in [(selected, None), (keyboard, Some(3.0)), (both, Some(5.0))] {
+        let (nodes, bg) = filled_nodes(state);
+        let textured = nodes
+            .iter()
+            .position(|node| node.node_type() == gsk::RenderNodeType::TextureScaleNode)
+            .expect("the picture is drawn");
+        let rings: Vec<graphene::Rect> = nodes
+            .iter()
+            .skip(textured)
+            .filter(|node| node.node_type() == gsk::RenderNodeType::BorderNode)
+            .map(gsk::RenderNode::bounds)
+            .collect();
+        let expected: Vec<_> = line
+            .map(|inset| bg.inset_r(inset, inset))
+            .into_iter()
+            .chain([bg])
+            .collect();
+        // The badge's own border follows.
+        assert!(
+            rings.starts_with(&expected),
+            "with the line at {line:?}: {rings:?}"
+        );
+    }
 }
 
 /// Unless placed, the tick keeps its hotspot 3 pixels in from the top start

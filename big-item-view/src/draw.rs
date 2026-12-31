@@ -625,6 +625,38 @@ pub(crate) fn control_shown(control: &ItemControl, state: State) -> bool {
 /// How big a [`Corner::Trailing`] mark is; the name leaves room for it.
 pub(crate) const TRAILING_BADGE: f32 = 16.0;
 
+/// How wide the frame at a picture's edge is, for the selection and the keyboard.
+const PICTURE_FRAME: f32 = 3.0;
+
+/// How wide it is on a selected picture the keyboard is on, so selecting it shows.
+const CHOSEN_FRAME: f32 = 5.0;
+
+/// The keyboard's ring over a picture: a frame `frame` wide with a white line inside
+/// it, and a shadow inside that. The line tells it from the selection's frame, and shows
+/// on a dark picture as the frame and the shadow do on a light one.
+fn picture_ring(
+    snapshot: &gtk::Snapshot,
+    picture: &graphene::Rect,
+    radius: f32,
+    frame: f32,
+    color: gdk::RGBA,
+) {
+    let inside = |inset: f32| (picture.inset_r(inset, inset), radius - inset);
+    let line = 2.0;
+    let (shaded, shaded_radius) = inside(frame + line);
+    snapshot.append_inset_shadow(
+        &rounded(&shaded, shaded_radius),
+        &gdk::RGBA::BLACK.with_alpha(0.45),
+        0.0,
+        0.0,
+        0.0,
+        6.0,
+    );
+    let (lined, lined_radius) = inside(frame);
+    ring(snapshot, &lined, lined_radius, line, gdk::RGBA::WHITE);
+    ring(snapshot, picture, radius, frame, color);
+}
+
 /// Draw `item` and return its node.
 pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     let snapshot = gtk::Snapshot::new();
@@ -758,12 +790,12 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
     }
     // A cover is a photograph, and a tint over it hides the thing being
     // chosen: the chosen one is framed as well, focused or not.
-    if photograph && state.selected {
+    if photograph && state.selected && !(ring_over_picture && ring_role.is_some()) {
         ring(
             &snapshot,
             &icon,
             picture_radius(geometry, item.content.frame),
-            3.0,
+            PICTURE_FRAME,
             palette.get(Role::SelectedFocusRing),
         );
     }
@@ -771,19 +803,15 @@ pub(crate) fn item_node(item: &Item<'_>) -> Option<gsk::RenderNode> {
         snapshot.pop();
         snapshot.pop();
     }
-    // Inside the selected frame, so the keyboard's ring and the selection
-    // read apart on one item.
     if let Some(role) = ring_role
         && ring_over_picture
     {
-        let inset = 4.0;
-        ring(
-            &snapshot,
-            &icon.inset_r(inset, inset),
-            (geometry.radius - inset).max(0.0),
-            2.0,
-            palette.get(role),
-        );
+        let frame = if state.selected {
+            CHOSEN_FRAME
+        } else {
+            PICTURE_FRAME
+        };
+        picture_ring(&snapshot, &icon, geometry.radius, frame, palette.get(role));
     }
     for badge in &item.content.badges {
         draw_badge(&snapshot, item, &icon, badge);
