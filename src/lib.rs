@@ -45,6 +45,7 @@ pub mod task;
 pub mod timer;
 pub mod toggle;
 pub mod tooltip;
+mod typing;
 pub mod view_switcher;
 pub mod widget_tree;
 pub mod window_handle;
@@ -58,8 +59,8 @@ use gtk::prelude::*;
 /// focus has left it, the popup-parent release, a window brought back after the
 /// graphics driver lost one of its frames, the Cairo window shadows, switches
 /// that turn while their window is not drawn, the whole outline of a card that
-/// scrolls, Enter on a font of the font dialog and one popover with the
-/// pointer's grab at a time.
+/// scrolls, Enter on a font of the font dialog, one popover with the
+/// pointer's grab at a time and accents that type in the window in use.
 ///
 /// Call once, after GTK and libadwaita are initialized (an application's
 /// `startup`). Idempotent.
@@ -75,6 +76,7 @@ pub fn install() {
     list::install();
     font_dialog::install();
     popover::install();
+    typing::install();
 }
 
 /// Run `callback` with the object and the parameters of every `signal` emission

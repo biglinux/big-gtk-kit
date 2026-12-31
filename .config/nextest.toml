@@ -18,7 +18,7 @@ command = { command-line = "tools/headless-gate.sh", relative-to = "workspace-ro
 filter = """
 (package(big-relm4-components) & test(/::(context_menu::tests::.*|pointer_rest_marks_graph|row_acts_on_context_released_at_close)$/))
 | (package(big-app-kit) & test(/::(focused_window_takes_its_keys|own_popover_is_no_activation)$/))
-| (package(big-gtk-kit) & test(/::(answered_frame_draws_nothing_more|focus_held_in_inactive_window|loss_found_beside_an_animation|menu_and_window_outlive_each_loss|popover_in_header_keeps_theme_buttons|popover_keeps_its_opacity_over_a_theme|emptied_list_says_so|choice_popup_focuses_current_item|second_popup_replaces_the_first|search_finds_choice_without_accents|row_expression_after_showing_keeps_whole)$/))
+| (package(big-gtk-kit) & test(/::(answered_frame_draws_nothing_more|background_field_waits_for_its_window|capturing_field_takes_the_input|field_left_behind_is_forgotten|field_taken_away_is_forgotten|focus_held_in_inactive_window|loss_found_beside_an_animation|menu_and_window_outlive_each_loss|popover_in_header_keeps_theme_buttons|popover_keeps_its_opacity_over_a_theme|emptied_list_says_so|choice_popup_focuses_current_item|second_popup_replaces_the_first|search_finds_choice_without_accents|row_expression_after_showing_keeps_whole)$/))
 """
 run-wrapper = "own-kwin-session"
 
